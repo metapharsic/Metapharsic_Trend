@@ -2,8 +2,13 @@ import jwt from "jsonwebtoken";
 import crypto from "crypto";
 import { Role } from "@prisma/client";
 
-const ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || "trend-mr-secure-access-token-secret-2026";
-const REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || "trend-mr-secure-refresh-token-secret-2026";
+// No built-in fallback: a secret that lives in the source lets anyone forge tokens.
+// Read on use so that `next build` does not need the secrets.
+function secret(name: "JWT_ACCESS_SECRET" | "JWT_REFRESH_SECRET"): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is not set`);
+  return value;
+}
 const ACCESS_EXPIRES = process.env.JWT_ACCESS_EXPIRES_IN ?? "7d";
 const REFRESH_EXPIRES = process.env.JWT_REFRESH_EXPIRES_IN ?? "7d";
 
@@ -15,19 +20,19 @@ export interface JWTPayload {
 }
 
 export function signAccessToken(payload: Omit<JWTPayload, "iat" | "exp">): string {
-  return jwt.sign(payload, ACCESS_SECRET, { expiresIn: ACCESS_EXPIRES } as jwt.SignOptions);
+  return jwt.sign(payload, secret("JWT_ACCESS_SECRET"), { expiresIn: ACCESS_EXPIRES } as jwt.SignOptions);
 }
 
 export function signRefreshToken(payload: Omit<JWTPayload, "iat" | "exp">): string {
-  return jwt.sign({ ...payload, jti: crypto.randomUUID() }, REFRESH_SECRET, { expiresIn: REFRESH_EXPIRES } as jwt.SignOptions);
+  return jwt.sign({ ...payload, jti: crypto.randomUUID() }, secret("JWT_REFRESH_SECRET"), { expiresIn: REFRESH_EXPIRES } as jwt.SignOptions);
 }
 
 export function verifyAccessToken(token: string): JWTPayload {
-  return jwt.verify(token, ACCESS_SECRET) as JWTPayload;
+  return jwt.verify(token, secret("JWT_ACCESS_SECRET")) as JWTPayload;
 }
 
 export function verifyRefreshToken(token: string): JWTPayload {
-  return jwt.verify(token, REFRESH_SECRET) as JWTPayload;
+  return jwt.verify(token, secret("JWT_REFRESH_SECRET")) as JWTPayload;
 }
 
 export function extractBearerToken(authHeader: string | null): string | null {

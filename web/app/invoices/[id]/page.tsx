@@ -2,7 +2,8 @@
 
 import React, { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { Printer, ArrowLeft, Download, Layers, FileText, CheckCircle2, Scissors, Pencil } from "lucide-react";
+import { Printer, ArrowLeft, Download, Layers, FileText, CheckCircle2, Scissors, Pencil, Send } from "lucide-react";
+import { sendInvoiceOnWhatsApp } from "@/lib/send-invoice-whatsapp";
 import QRCode from "qrcode";
 import { apiClient } from "@/lib/api-client";
 import { SearchableSelect } from "@/components/searchable-select";
@@ -704,6 +705,8 @@ export default function InvoicePage() {
   const [rightCopy, setRightCopy] = useState<"ORIGINAL" | "DUPLICATE" | "TRIPLICATE">("DUPLICATE");
   const [role, setRole] = useState<string | null>(null);
   const [editingInvoice, setEditingInvoice] = useState(false);
+  const [waStatus, setWaStatus] = useState<string | null>(null);
+  const [waBusy, setWaBusy] = useState(false);
 
   const loadData = () => {
     if (!orderId) return;
@@ -1126,6 +1129,21 @@ export default function InvoicePage() {
             >
               <Layers size={13} /> All 3 Copies (Bundle)
             </button>
+            {order.invoice && (
+              <button
+                disabled={waBusy}
+                onClick={async () => {
+                  setWaBusy(true);
+                  setWaStatus(await sendInvoiceOnWhatsApp(order.id, order.invoice!.invoiceNo));
+                  setWaBusy(false);
+                }}
+                className="flex items-center gap-1.5 bg-green-600 hover:bg-green-500 text-white px-3 py-1 text-xs font-mono font-bold transition disabled:opacity-50"
+                title="Send invoice amount and details to the party on WhatsApp"
+              >
+                <Send size={13} /> Send WhatsApp
+              </button>
+            )}
+            {waStatus && <span className="text-[11px] font-mono text-emerald-300">{waStatus}</span>}
             {isAdmin && order?.invoice && (
               <button
                 onClick={() => setEditingInvoice(true)}

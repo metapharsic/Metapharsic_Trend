@@ -52,9 +52,18 @@ async function getInvoice(
 ) {
   try {
     const id = String(params.id ?? "");
+    // Same scope as GET /api/invoices: an MR only sees invoices for orders they booked.
+    let employeeScopeId: string | undefined;
+    if (req.user.role === Role.MR) {
+      const employee = await db.employee.findUnique({ where: { userId: req.user.sub } });
+      if (!employee) return forbidden("Employee record not found");
+      employeeScopeId = employee.id;
+    }
+
     const invoice = await db.invoice.findFirst({
       where: {
         OR: [{ id }, { orderId: id }],
+        ...(employeeScopeId ? { order: { employeeId: employeeScopeId } } : {}),
       },
       include: {
         order: {

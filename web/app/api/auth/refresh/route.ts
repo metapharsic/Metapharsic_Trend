@@ -31,7 +31,7 @@ export async function POST(req: NextRequest) {
       return unauthorized("User account is inactive or has been disabled");
     }
 
-    const newAccessToken = signAccessToken({ sub: payload.sub, role: payload.role });
+    const newAccessToken = signAccessToken({ sub: user.id, role: user.role });
     return ok({ accessToken: newAccessToken });
   } catch (err) {
     console.error("[POST /api/auth/refresh]", err);

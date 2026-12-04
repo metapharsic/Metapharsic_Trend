@@ -1,11 +1,21 @@
 import { NextResponse } from "next/server";
 
+// Credential fields must never leave the server, whichever query loaded them.
+const SECRET_FIELDS = new Set(["passwordHash"]);
+
+function safeJson(body: unknown, status: number) {
+  return new NextResponse(
+    JSON.stringify(body, (key, value) => (SECRET_FIELDS.has(key) ? undefined : value)),
+    { status, headers: { "content-type": "application/json" } }
+  );
+}
+
 export function ok(data: unknown) {
-  return NextResponse.json({ success: true, data }, { status: 200 });
+  return safeJson({ success: true, data }, 200);
 }
 
 export function created(data: unknown) {
-  return NextResponse.json({ success: true, data }, { status: 201 });
+  return safeJson({ success: true, data }, 201);
 }
 
 export function apiError(code: string, message: string, status: number, details?: unknown) {

@@ -13,7 +13,7 @@ const CheckOutBodySchema = z.object({
 
 async function handler(req: AuthedRequest) {
   try {
-    const userId = req.headers.get("x-user-id") || req.user.sub;
+    const userId = req.user.sub;
     if (!userId) return unauthorized("Authentication required");
 
     const employee = await db.employee.findUnique({ where: { userId } });

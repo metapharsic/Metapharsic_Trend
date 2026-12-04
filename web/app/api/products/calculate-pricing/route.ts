@@ -1,4 +1,4 @@
-import { NextRequest } from "next/server";
+import { withAuth, AuthedRequest } from "@/lib/with-auth";
 import { ok, badRequest, apiError } from "@/lib/api-response";
 import { ProductPricingAgentsService } from "@/services/product-pricing-agents.service";
 
@@ -6,7 +6,7 @@ import { ProductPricingAgentsService } from "@/services/product-pricing-agents.s
  * POST /api/products/calculate-pricing
  * Fast, stateless commercial pricing calculation and multi-agent compliance validation
  */
-export async function POST(req: NextRequest) {
+async function calculate(req: AuthedRequest) {
   try {
     const body = await req.json().catch(() => ({}));
     const result = ProductPricingAgentsService.calculatePricing({
@@ -27,3 +27,5 @@ export async function POST(req: NextRequest) {
     return apiError("INTERNAL_SERVER_ERROR", err?.message || "Failed to calculate product pricing", 500);
   }
 }
+
+export const POST = withAuth(calculate);

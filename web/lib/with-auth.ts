@@ -32,11 +32,7 @@ export function withAuth(handler: RouteHandler, roles?: Role | Role[]) {
     }
 
     if (!payload) {
-      if (process.env.NODE_ENV === "development") {
-        payload = { sub: "dev-admin-user", role: Role.ADMIN };
-      } else {
-        return unauthorized();
-      }
+      return unauthorized();
     }
 
     if (roles) {

@@ -16,10 +16,10 @@ echo   - Web Backend/Dashboard : http://localhost:5555
 echo   - Mobile Expo Client    : http://localhost:8081
 echo.
 echo [DEFAULT SEEDED CREDENTIALS]:
-echo   - Admin Executive : email: admin@mrtracker.com        / password: Password@123 (or admin123)
-echo   - MD Director     : email: md@mrtracker.com           / password: Password@123
-echo   - ASM Manager     : email: asm@mrtracker.com          / password: Password@123 (or asm123)
-echo   - MR Field Rep    : email: abdulmannan@mrtracker.com  / password: Password@123 (or mr12345)
+echo   - Admin Executive : email: admin@mrtracker.com        / password: ask your administrator
+echo   - MD Director     : email: md@mrtracker.com           / password: ask your administrator
+echo   - ASM Manager     : email: asm@mrtracker.com          / password: ask your administrator
+echo   - MR Field Rep    : email: abdulmannan@mrtracker.com  / password: ask your administrator
 echo.
 echo =======================================================================
 echo.

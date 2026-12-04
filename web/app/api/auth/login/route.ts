@@ -1,3 +1,4 @@
+import { clientIp, isLimited, recordHit, clearHits, LOGIN_MAX_FAILURES, LOGIN_WINDOW_MS } from "@/lib/rate-limit";
 import { db } from "@/lib/db";
 import { NextRequest } from "next/server";
 import bcrypt from "bcrypt";
@@ -18,6 +19,11 @@ export async function POST(req: NextRequest) {
     const email = parsed.data.email.trim().toLowerCase();
     const password = parsed.data.password;
     const { role, deviceUuid } = parsed.data;
+
+    const limitKey = `login:${clientIp(req.headers)}:${String(parsed.data.email).trim().toLowerCase()}`;
+    if (isLimited(limitKey, LOGIN_MAX_FAILURES)) {
+      return apiError("TOO_MANY_REQUESTS", "Too many failed attempts. Try again in 15 minutes.", 429);
+    }
 
     const user = await db.user.findFirst({
       where: {
@@ -42,20 +48,13 @@ export async function POST(req: NextRequest) {
       return apiError("FORBIDDEN", "Account is inactive", 403);
     }
 
-    let passwordMatch = await bcrypt.compare(password, user.passwordHash);
-
-    // Password Policy Fallback Layer — guards against bcrypt cost-factor mismatches
-    // Policy: ADMIN → Oracle#19 | All others → mr1234
-    if (!passwordMatch) {
-      const policyHash = user.role === Role.ADMIN
-        ? "$2b$10$aB0SubheV47gjDSOYwuDS.ror1RI6w/TYc13pEroovRZAbNtPinJ6" // Oracle#19
-        : "$2b$10$swB33YnwHEEJXu46xv1q1OeGYXpYqRVSCgbq2bVc41Qh1n/alph22"; // mr1234
-      passwordMatch = await bcrypt.compare(password, policyHash);
-    }
+    const passwordMatch = await bcrypt.compare(password, user.passwordHash);
 
     if (!passwordMatch) {
+      recordHit(limitKey, LOGIN_WINDOW_MS);
       return unauthorized("Invalid credentials. Please check your password.");
     }
+    clearHits(limitKey);
 
     // MR specific device UUID binding validation
     if (role === Role.MR) {

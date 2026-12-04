@@ -1,3 +1,4 @@
+import { asmTeamIds, employeeFilter } from "@/lib/team-scope";
 import { db } from "@/lib/db";
 import { Role } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
@@ -17,8 +18,10 @@ async function handler(req: AuthedRequest) {
       employeeId = self.id;
     }
 
+    const where = employeeFilter(await asmTeamIds(req.user), employeeId);
+    const total = await db.sampleAllocationLog.count({ where });
     const logs = await db.sampleAllocationLog.findMany({
-      where: employeeId ? { employeeId } : undefined,
+      where,
       orderBy: { createdAt: "desc" },
       take: 200,
       include: {
@@ -28,7 +31,7 @@ async function handler(req: AuthedRequest) {
       },
     });
 
-    return ok({ logs });
+    return ok({ logs, pagination: { total } });
   } catch (err) {
     console.error("[GET /api/manager/mr-stock/history]", err);
     return apiError("INTERNAL_SERVER_ERROR", "Failed to fetch allocation history", 500);

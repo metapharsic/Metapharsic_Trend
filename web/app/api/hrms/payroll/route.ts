@@ -1,3 +1,4 @@
+import { asmTeamIds, employeeFilter } from "@/lib/team-scope";
 import { db } from "@/lib/db";
 import { Role } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
@@ -20,7 +21,7 @@ async function getPayrolls(req: AuthedRequest) {
     const employeeId = searchParams.get("employeeId") ?? undefined;
 
     const payrolls = await db.payroll.findMany({
-      where: { ...(employeeId ? { employeeId } : {}) },
+      where: employeeFilter(await asmTeamIds(req.user), employeeId),
       include: { employee: { select: { id: true, firstName: true, lastName: true } } },
       orderBy: { month: "desc" },
     });

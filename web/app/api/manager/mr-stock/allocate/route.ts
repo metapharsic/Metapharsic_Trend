@@ -1,7 +1,8 @@
+import { asmTeamIds } from "@/lib/team-scope";
 import { db } from "@/lib/db";
 import { Role } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
-import { ok, apiError, badRequest, notFound } from "@/lib/api-response";
+import { ok, apiError, badRequest, notFound, forbidden } from "@/lib/api-response";
 import { z } from "zod";
 
 const AllocateSchema = z.object({
@@ -16,6 +17,9 @@ async function handler(req: AuthedRequest) {
     const parsed = AllocateSchema.safeParse(body);
     if (!parsed.success) return badRequest("Validation error", parsed.error.flatten());
     const { employeeId, productId, quantity } = parsed.data;
+
+    const team = await asmTeamIds(req.user);
+    if (team && !team.includes(employeeId)) return forbidden("This rep is not in your team");
 
     const [employee, product] = await Promise.all([
       db.employee.findUnique({ where: { id: employeeId } }),

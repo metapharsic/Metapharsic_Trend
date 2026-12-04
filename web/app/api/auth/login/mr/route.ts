@@ -1,3 +1,4 @@
+import { clientIp, isLimited, recordHit, clearHits, LOGIN_MAX_FAILURES, LOGIN_WINDOW_MS } from "@/lib/rate-limit";
 import { db } from "@/lib/db";
 import { NextRequest } from "next/server";
 import bcrypt from "bcrypt";
@@ -18,6 +19,11 @@ export async function POST(req: NextRequest) {
     const normalizedEmail = parsed.data.email.trim().toLowerCase();
     const { password, deviceUuid } = parsed.data;
 
+    const limitKey = `login:${clientIp(req.headers)}:${String(parsed.data.email).trim().toLowerCase()}`;
+    if (isLimited(limitKey, LOGIN_MAX_FAILURES)) {
+      return apiError("TOO_MANY_REQUESTS", "Too many failed attempts. Try again in 15 minutes.", 429);
+    }
+
     const user = await db.user.findFirst({
       where: {
         email: {
@@ -35,12 +41,12 @@ export async function POST(req: NextRequest) {
       return apiError("FORBIDDEN", "Account is inactive", 403);
     }
 
-    const passwordMatch = await bcrypt.compare(password, user.passwordHash) ||
-      // Password policy fallback (mr1234) — guards against cost-factor mismatches
-      await bcrypt.compare(password, "$2b$10$swB33YnwHEEJXu46xv1q1OeGYXpYqRVSCgbq2bVc41Qh1n/alph22");
+    const passwordMatch = await bcrypt.compare(password, user.passwordHash);
     if (!passwordMatch) {
+      recordHit(limitKey, LOGIN_WINDOW_MS);
       return unauthorized("Invalid credentials");
     }
+    clearHits(limitKey);
 
     // Soft device binding — always allow login, auto-update UUID to current device.
     // Prevents lockouts when MRs change phones or reinstall the app.

@@ -21,4 +21,6 @@ async function getStats(req: AuthedRequest) {
   }
 }
 
-export const GET = withAuth(getStats);
+export const GET = withAuth(getStats, [
+  Role.ADMIN, Role.MD, Role.NSM, Role.ZSM, Role.RM, Role.ASM, Role.MR, Role.HR, Role.FINANCE, Role.WAREHOUSE, Role.MARKETING,
+]);

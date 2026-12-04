@@ -39,6 +39,7 @@ import {
   ShieldAlert,
   Share2,
 } from "lucide-react";
+import { sendInvoiceOnWhatsApp } from "@/lib/send-invoice-whatsapp";
 import { apiClient } from "@/lib/api-client";
 import { SearchableSelect } from "@/components/searchable-select";
 import { EditInvoiceModal } from "@/components/edit-invoice-modal";
@@ -713,24 +714,7 @@ export default function OrdersDashboard() {
   };
 
   const handleShareInvoiceWhatsApp = async (inv: InvoiceRow) => {
-    const text = [
-      `*GST TAX INVOICE — ${inv.invoiceNo}*`,
-      `Customer: *${inv.order?.chemist?.name || "Valued Chemist"}*`,
-      `Distributor: ${inv.order?.distributor?.name || "—"}`,
-      inv.order?.doctor ? `Prescriber: Dr. ${inv.order.doctor.fullName}` : "",
-      `Date: ${new Date(inv.createdAt).toLocaleDateString("en-IN")}`,
-      `Amount: *₹${Number(inv.amount).toLocaleString("en-IN")}*`,
-      `Status: *${inv.paid ? "PAID" : "UNPAID / DUE"}*`,
-    ]
-      .filter(Boolean)
-      .join("\n");
-
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast(`Copied ${inv.invoiceNo} WhatsApp bill summary to clipboard.`);
-    } catch {
-      showToast(`Prepared summary for ${inv.invoiceNo}.`);
-    }
+    showToast(await sendInvoiceOnWhatsApp(inv.id, inv.invoiceNo));
   };
 
   const handleExportWorkbook = async () => {
@@ -2766,7 +2750,7 @@ export default function OrdersDashboard() {
                                         type="button"
                                         onClick={() => handleShareInvoiceWhatsApp(inv)}
                                         className="text-emerald-600 hover:bg-emerald-50 p-1.5 rounded-lg transition-colors"
-                                        title="Copy WhatsApp Bill Summary"
+                                        title="Send Invoice on WhatsApp"
                                       >
                                         <Share2 size={14} />
                                       </button>

@@ -2,7 +2,7 @@ import { db } from "@/lib/db";
 import { NextRequest } from "next/server";
 import { Role } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
-import { ok, badRequest, notFound, apiError } from "@/lib/api-response";
+import { ok, badRequest, notFound, forbidden, apiError } from "@/lib/api-response";
 import { z } from "zod";
 
 
@@ -27,6 +27,10 @@ async function updateMR(
 
     const existing = await db.user.findFirst({ where: { id, role: Role.MR } });
     if (!existing) return notFound("MR not found");
+
+    if (req.user.role !== Role.ADMIN && req.user.role !== Role.MD && isActive !== undefined && isActive !== existing.isActive) {
+      return forbidden("Only Admin or MD may activate or deactivate staff");
+    }
 
     const updated = await db.$transaction(async (tx) => {
       const u = await tx.user.update({
@@ -79,5 +83,5 @@ async function deactivateMR(
   }
 }
 
-export const PUT = withAuth(updateMR, [Role.ASM, Role.ADMIN]);
-export const DELETE = withAuth(deactivateMR, [Role.ASM, Role.ADMIN]);
+export const PUT = withAuth(updateMR, [Role.ASM, Role.ADMIN, Role.MD]);
+export const DELETE = withAuth(deactivateMR, [Role.ADMIN, Role.MD]);

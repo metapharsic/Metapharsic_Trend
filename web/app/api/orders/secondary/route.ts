@@ -8,6 +8,7 @@ import { outstandingBalance, canPlaceOrder } from "@/lib/credit";
 import { computeInvoiceTotals } from "@/lib/gst";
 import { postAutoLedger, SYSTEM_ACCOUNT_CODES } from "@/lib/ledger";
 import { CacheService } from "@/services/cache.service";
+import { autoSendInvoiceWhatsApp } from "@/services/invoice-whatsapp.service";
 
 
 async function getOrders(req: AuthedRequest) {
@@ -378,6 +379,7 @@ async function createOrder(req: AuthedRequest) {
     });
 
     CacheService.invalidate("invoices_totals_");
+    autoSendInvoiceWhatsApp(invoice.id, req.user.sub);
     return created({ order, invoice, appliedSchemes });
   } catch (err) {
     if (err instanceof Error && err.message.startsWith("Insufficient stock")) {

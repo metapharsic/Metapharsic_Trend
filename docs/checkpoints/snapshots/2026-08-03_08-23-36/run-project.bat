@@ -16,9 +16,9 @@ echo  - Frontend Mobile Logs  : C:\Trend_MR\logs\frontend\
 echo  - Backend Database Logs : C:\Trend_MR\logs\backend\
 echo.
 echo [SEEDED CREDENTIALS]:
-echo  - Admin Manager: email: admin@mrtracker.com | password: admin123
-echo  - ASM Manager:   email: asm@mrtracker.com   | password: asm123
-echo  - MR Field Rep:  email: mr@mrtracker.com    | password: mr12345
+echo  - Admin Manager: email: admin@mrtracker.com | password: ask your administrator
+echo  - ASM Manager:   email: asm@mrtracker.com   | password: ask your administrator
+echo  - MR Field Rep:  email: mr@mrtracker.com    | password: ask your administrator
 echo.
 echo =======================================================================
 echo.

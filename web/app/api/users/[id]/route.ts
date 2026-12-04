@@ -29,6 +29,9 @@ const UpdateUserSchema = z.object({
 async function getUser(req: AuthedRequest, context: { params: Record<string, string | string[] | undefined> }) {
   try {
     const id = String(context?.params?.id ?? "");
+    if (id !== req.user.sub && req.user.role !== Role.ADMIN && req.user.role !== Role.HR) {
+      return forbidden("You do not have permission to view other users' profiles");
+    }
     const user = await db.user.findUnique({
       where: { id },
       include: {

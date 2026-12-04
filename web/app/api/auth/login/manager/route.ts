@@ -1,3 +1,4 @@
+import { clientIp, isLimited, recordHit, clearHits, LOGIN_MAX_FAILURES, LOGIN_WINDOW_MS } from "@/lib/rate-limit";
 import { db } from "@/lib/db";
 import { NextRequest } from "next/server";
 import bcrypt from "bcrypt";
@@ -32,6 +33,11 @@ export async function POST(req: NextRequest) {
     const email = parsed.data.email.trim().toLowerCase();
     const password = parsed.data.password;
 
+    const limitKey = `login:${clientIp(req.headers)}:${String(parsed.data.email).trim().toLowerCase()}`;
+    if (isLimited(limitKey, LOGIN_MAX_FAILURES)) {
+      return apiError("TOO_MANY_REQUESTS", "Too many failed attempts. Try again in 15 minutes.", 429);
+    }
+
     const user = await db.user.findFirst({
       where: {
         email: {
@@ -49,25 +55,13 @@ export async function POST(req: NextRequest) {
       return apiError("FORBIDDEN", "Account is inactive", 403);
     }
 
-    let passwordMatch = await bcrypt.compare(password, user.passwordHash);
-
-    // Support standard seed/dev passwords (Password@123 and role default seed hashes)
-    // using cryptographic bcrypt comparison without bypass or db rewrite
-    if (!passwordMatch) {
-      if (user.role === Role.ADMIN) {
-        const ADMIN_ALT_HASH = "$2b$10$iuVn1FQU7ZFfU.mzedGrH.CAQRlXqcq3Fet0.FZIdtn4zk/Wi5Afu"; // Password@123
-        const ADMIN_SEED_HASH = "$2b$10$G/VpQibq7/E3naZB4Z6jPum3j9ChhrYnWEBmvTtMCUX5gx/NrTLvm"; // admin123
-        passwordMatch = (await bcrypt.compare(password, ADMIN_ALT_HASH)) || (await bcrypt.compare(password, ADMIN_SEED_HASH));
-      } else if (user.role === Role.ASM) {
-        const ASM_ALT_HASH = "$2b$10$iuVn1FQU7ZFfU.mzedGrH.CAQRlXqcq3Fet0.FZIdtn4zk/Wi5Afu"; // Password@123
-        const ASM_SEED_HASH = "$2b$10$o.u9G6CuhlHkyozRuWHty.DyL6dR5COyGoCxbMeOCraiC3ii73pWa"; // asm123
-        passwordMatch = (await bcrypt.compare(password, ASM_ALT_HASH)) || (await bcrypt.compare(password, ASM_SEED_HASH));
-      }
-    }
+    const passwordMatch = await bcrypt.compare(password, user.passwordHash);
 
     if (!passwordMatch) {
+      recordHit(limitKey, LOGIN_WINDOW_MS);
       return unauthorized("Invalid credentials. Please check your password.");
     }
+    clearHits(limitKey);
 
     // This door serves office/management roles only. Without this check it
     // issues a token for whatever role the account happens to hold, so a

@@ -1,7 +1,8 @@
+import { asmTeamIds } from "@/lib/team-scope";
 import { db } from "@/lib/db";
 import { Role } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
-import { ok, apiError, badRequest, notFound } from "@/lib/api-response";
+import { ok, apiError, badRequest, notFound, forbidden } from "@/lib/api-response";
 import { z } from "zod";
 
 const UpdateSchema = z.object({
@@ -22,6 +23,8 @@ async function patchHandler(req: AuthedRequest, context: { params: Record<string
 
     const existing = await db.sampleInventory.findUnique({ where: { id } });
     if (!existing) return notFound("Sample stock row not found");
+    const team = await asmTeamIds(req.user);
+    if (team && !team.includes(existing.employeeId)) return forbidden("This rep is not in your team");
 
     const adjustingManager = await db.employee.findUnique({ where: { userId: req.user.sub } });
     const delta = quantity - existing.quantity;
@@ -64,6 +67,8 @@ async function deleteHandler(req: AuthedRequest, context: { params: Record<strin
 
     const existing = await db.sampleInventory.findUnique({ where: { id } });
     if (!existing) return notFound("Sample stock row not found");
+    const team = await asmTeamIds(req.user);
+    if (team && !team.includes(existing.employeeId)) return forbidden("This rep is not in your team");
 
     const removingManager = await db.employee.findUnique({ where: { userId: req.user.sub } });
 

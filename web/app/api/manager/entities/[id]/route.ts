@@ -1,7 +1,8 @@
+import { creditLimitChangeBlocked, sameLimit } from "@/lib/credit-permission";
 import { db } from "@/lib/db";
 import { Role } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
-import { ok, badRequest, notFound, apiError } from "@/lib/api-response";
+import { ok, badRequest, notFound, apiError, forbidden } from "@/lib/api-response";
 import { z } from "zod";
 
 const UpdateEntityBodySchema = z.object({
@@ -291,6 +292,18 @@ async function updateEntity(
       return badRequest("Medical Representatives cannot modify employee internal records");
     }
 
+    if (creditLimitChangeBlocked(req.user.role, parsed.data.creditLimit)) {
+      const current =
+        type === "CHEMIST"
+          ? await db.chemist.findUnique({ where: { id }, select: { creditLimit: true } })
+          : type === "DISTRIBUTOR"
+            ? await db.distributor.findUnique({ where: { id }, select: { creditLimit: true } })
+            : null;
+      if (current && !sameLimit(current.creditLimit, parsed.data.creditLimit)) {
+        return forbidden("Only Admin, MD or Finance may change a credit limit");
+      }
+    }
+
     const {
       name,
       address,
@@ -468,6 +481,11 @@ async function updateEntity(
       });
       if (!employee) return notFound("Employee not found");
 
+      const isStaffAdmin = req.user.role === Role.ADMIN || req.user.role === Role.MD;
+      if (!isStaffAdmin && isActive !== undefined && isActive !== employee.user.isActive) {
+        return forbidden("Only Admin or MD may activate or deactivate staff");
+      }
+
       const [fn, ...rest] = (name || "").trim().split(" ");
       const inferredFirst = firstName || (name ? fn : undefined);
       const inferredLast = lastName || (name ? (rest.join(" ") || "") : undefined);
@@ -565,6 +583,9 @@ async function deactivateEntity(
       await db.hospital.delete({ where: { id } });
       return ok({ message: "Hospital deleted" });
     } else if (type === "EMPLOYEE") {
+      if (req.user.role !== Role.ADMIN && req.user.role !== Role.MD) {
+        return forbidden("Only Admin or MD may deactivate or delete staff");
+      }
       const employee = await db.employee.findUnique({
         where: { id },
         include: {

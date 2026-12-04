@@ -23,6 +23,7 @@ async function getInvoices(req: AuthedRequest) {
         : notFound("No distributor account is linked to this login");
     }
 
+    const total = await db.invoice.count({ where: { order: { distributorId: distributor.id } } });
     const invoices = await db.invoice.findMany({
       where: { order: { distributorId: distributor.id } },
       include: {
@@ -39,7 +40,7 @@ async function getInvoices(req: AuthedRequest) {
       take: 500,
     });
 
-    return ok({ invoices });
+    return ok({ invoices, pagination: { total } });
   } catch (err) {
     console.error("[GET /api/distributor/invoices]", err);
     return apiError("INTERNAL_SERVER_ERROR", "Failed to fetch invoices", 500);

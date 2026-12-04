@@ -102,6 +102,7 @@ export default function DistributorPortalPage() {
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [invoiceTotal, setInvoiceTotal] = useState(0);
   const [claims, setClaims] = useState<Claim[]>([]);
   const [loading, setLoading] = useState(true);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
@@ -119,6 +120,7 @@ export default function DistributorPortalPage() {
       setDashboard(d.data.data);
       setOrders(o.data.data.orders || []);
       setInvoices(i.data.data.invoices || []);
+      setInvoiceTotal(i.data.data.pagination?.total ?? 0);
       setClaims(c.data.data.claims || []);
     } catch (err: any) {
       console.error("Failed to load distributor portal:", err);
@@ -295,6 +297,9 @@ export default function DistributorPortalPage() {
 
       <section className="space-y-3">
         <h2 className="text-sm font-bold text-gray-700 uppercase tracking-wider">Invoices</h2>
+        {invoiceTotal > invoices.length && (
+          <p className="text-xs text-amber-700">Showing latest {invoices.length} of {invoiceTotal} invoices.</p>
+        )}
         {invoices.length === 0 ? (
           <EmptyCard message="No invoices raised yet." />
         ) : (

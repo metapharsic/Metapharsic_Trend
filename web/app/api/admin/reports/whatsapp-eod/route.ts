@@ -1,7 +1,8 @@
+import { asmTeamIds } from "@/lib/team-scope";
 import { db } from "@/lib/db";
 import { Role } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
-import { ok, badRequest, notFound, apiError } from "@/lib/api-response";
+import { ok, badRequest, notFound, apiError, forbidden } from "@/lib/api-response";
 import { z } from "zod";
 import {
   compileIndividualMrEodData,
@@ -31,6 +32,11 @@ async function getEodReportsPreview(req: AuthedRequest) {
     const employeeId = url.searchParams.get("employeeId");
 
     const targetDate = dateParam ? new Date(dateParam) : new Date();
+
+    const team = await asmTeamIds(req.user);
+    if (team && !(employeeId && team.includes(employeeId))) {
+      return forbidden("You may only preview reports for your own team");
+    }
 
     if (employeeId) {
       const eodData = await compileIndividualMrEodData(employeeId, targetDate);

@@ -1,7 +1,8 @@
+import { creditLimitChangeBlocked } from "@/lib/credit-permission";
 import { db } from "@/lib/db";
 import { Role } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
-import { ok, created, badRequest, conflict, apiError } from "@/lib/api-response";
+import { ok, created, badRequest, conflict, apiError, forbidden } from "@/lib/api-response";
 import { PaginationSchema } from "@/lib/validators";
 import { z } from "zod";
 import bcrypt from "bcrypt";
@@ -350,6 +351,10 @@ async function createEntity(req: AuthedRequest) {
     const body = await req.json();
     const parsed = CreateEntityBodySchema.safeParse(body);
     if (!parsed.success) return badRequest("Validation error", parsed.error.flatten());
+
+    if (parsed.data.creditLimit != null && creditLimitChangeBlocked(req.user.role, parsed.data.creditLimit)) {
+      return forbidden("Only Admin, MD or Finance may set a credit limit. Leave the field blank.");
+    }
 
     const {
       name,

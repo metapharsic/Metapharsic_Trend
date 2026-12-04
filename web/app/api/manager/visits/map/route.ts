@@ -1,3 +1,4 @@
+import { asmTeamIds, employeeFilter } from "@/lib/team-scope";
 import { db } from "@/lib/db";
 import { NextRequest } from "next/server";
 import { Role } from "@prisma/client";
@@ -22,12 +23,12 @@ async function handler(req: AuthedRequest) {
       }
     }
 
-    const visits = await db.visit.findMany({
-      where: {
+    const team = await asmTeamIds(req.user);
+    const where = {
         locationUnavailable: false,
         latitude: { not: 0 }, // non-zero coords
         longitude: { not: 0 },
-        ...(employeeId ? { employeeId } : {}),
+        ...employeeFilter(team, employeeId),
         ...(territoryId ? { employee: { territories: { some: { id: territoryId } } } } : {}),
         ...(startDate || endDate
           ? {
@@ -37,7 +38,10 @@ async function handler(req: AuthedRequest) {
               },
             }
           : {}),
-      },
+    };
+    const total = await db.visit.count({ where });
+    const visits = await db.visit.findMany({
+      where,
       select: {
         id: true,
         latitude: true,
@@ -54,6 +58,7 @@ async function handler(req: AuthedRequest) {
     });
 
     return ok({
+      pagination: { total },
       visits: visits.map((v) => ({
         id: v.id,
         latitude: v.latitude,

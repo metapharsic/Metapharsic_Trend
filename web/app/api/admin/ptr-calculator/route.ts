@@ -1,4 +1,5 @@
-import { NextRequest } from "next/server";
+import { Role } from "@prisma/client";
+import { withAuth, AuthedRequest } from "@/lib/with-auth";
 import { ok, apiError } from "@/lib/api-response";
 import { CommercialAgentsService } from "@/services/commercial-agents.service";
 
@@ -6,7 +7,7 @@ import { CommercialAgentsService } from "@/services/commercial-agents.service";
  * GET /api/admin/ptr-calculator
  * Fetches 100% live database invoices, inventory, doctors, chemists, and MRs
  */
-export async function GET(req: NextRequest) {
+async function getCalculator(_req: AuthedRequest) {
   try {
     const result = await CommercialAgentsService.executePipeline();
     return ok(result);
@@ -20,7 +21,7 @@ export async function GET(req: NextRequest) {
  * POST /api/admin/ptr-calculator
  * Accepts dynamic simulation inputs and returns 100% reconciled live database intelligence + simulation
  */
-export async function POST(req: NextRequest) {
+async function runSimulation(req: AuthedRequest) {
   try {
     const body = await req.json().catch(() => ({}));
     const result = await CommercialAgentsService.executePipeline(body);
@@ -30,3 +31,7 @@ export async function POST(req: NextRequest) {
     return apiError("INTERNAL_SERVER_ERROR", err?.message || "Failed to process commercial data", 500);
   }
 }
+
+const ALLOWED_ROLES = [Role.ADMIN, Role.MD, Role.FINANCE];
+export const GET = withAuth(getCalculator, ALLOWED_ROLES);
+export const POST = withAuth(runSimulation, ALLOWED_ROLES);

@@ -1,3 +1,4 @@
+import { asmTeamIds, employeeFilter } from "@/lib/team-scope";
 import { db } from "@/lib/db";
 import { Role } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
@@ -9,7 +10,7 @@ async function handler(req: AuthedRequest) {
     const employeeId = searchParams.get("employeeId") ?? undefined;
 
     const inventory = await db.sampleInventory.findMany({
-      where: { quantity: { gt: 0 }, ...(employeeId ? { employeeId } : {}) },
+      where: { quantity: { gt: 0 }, ...employeeFilter(await asmTeamIds(req.user), employeeId) },
       include: {
         employee: { select: { id: true, firstName: true, lastName: true } },
         product: { select: { id: true, name: true, ptr: true, mrp: true, price: true } },
