@@ -44,6 +44,14 @@ import {
 import { apiClient } from "@/lib/api-client";
 import { VisitDetailModal } from "@/components/mr/visit-detail-modal";
 import { RaiseClaimModal } from "@/components/mr/claim-modal";
+import { TeamFieldCommand } from "@/components/mr/team-field-command";
+import type {
+  PeriodBounds,
+  TeamCommandPreset,
+  TeamCommandRow,
+  TeamCommandSummary,
+} from "@/lib/team-command-logic";
+import type { TeamCommandFilterOptions } from "@/services/team-command.service";
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 interface Notification {
@@ -232,7 +240,15 @@ export default function MrDashboardPage() {
   const [lastRefresh, setLastRefresh] = useState<Date | null>(null);
   const [openVisitId, setOpenVisitId] = useState<string | null>(null);
   const [showClaimModal, setShowClaimModal] = useState(false);
-  const [team, setTeam] = useState<TeamRow[]>([]);
+  const [team, setTeam] = useState<TeamCommandRow[]>([]);
+  const [teamSummary, setTeamSummary] = useState<TeamCommandSummary | null>(null);
+  const [teamPeriod, setTeamPeriod] = useState<PeriodBounds | null>(null);
+  const [teamFilterOptions, setTeamFilterOptions] = useState<TeamCommandFilterOptions | null>(null);
+  const [teamPreset, setTeamPreset] = useState<TeamCommandPreset>("TODAY");
+  const [teamStartDate, setTeamStartDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [teamEndDate, setTeamEndDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [teamManagerId, setTeamManagerId] = useState<string>("");
+  const [teamTerritoryId, setTeamTerritoryId] = useState<string>("");
   const [teamLoading, setTeamLoading] = useState(true);
   const [teamSummaryOnly, setTeamSummaryOnly] = useState(false);
 
@@ -259,22 +275,41 @@ export default function MrDashboardPage() {
   const fetchTeam = useCallback(() => {
     setTeamLoading(true);
     setTeamSummaryOnly(false);
+    const hasCustomQuery =
+      teamPreset !== "TODAY" || Boolean(teamManagerId) || Boolean(teamTerritoryId);
+    let url = "/api/manager/dashboard/team-today";
+    if (hasCustomQuery) {
+      const qs = new URLSearchParams({ preset: teamPreset });
+      if (teamPreset === "CUSTOM" && teamStartDate && teamEndDate) {
+        qs.set("startDate", teamStartDate);
+        qs.set("endDate", teamEndDate);
+      }
+      if (teamManagerId) qs.set("managerId", teamManagerId);
+      if (teamTerritoryId) qs.set("territoryId", teamTerritoryId);
+      url = `/api/manager/dashboard/team-today?${qs.toString()}`;
+    }
+
     apiClient
-      .get("/api/manager/dashboard/team-today")
+      .get(url)
       .then((res) => {
-        setTeam(res.data.data?.team ?? []);
+        const d = res.data.data;
+        setTeam(d?.team ?? []);
+        setTeamSummary(d?.summary ?? null);
+        setTeamPeriod(d?.period ?? null);
+        setTeamFilterOptions(d?.filterOptions ?? null);
       })
       .catch(() => {
-        // Senior managers (MD, NSM, ZSM, RM) may not be authorized on /team-today;
-        // fall back cleanly to directory selection via /api/manager/mrs.
+        // Fallback cleanly to directory selection via /api/manager/mrs when unavailable.
         setTeam([]);
+        setTeamSummary(null);
+        setTeamPeriod(null);
         setTeamSummaryOnly(true);
       })
       .finally(() => {
         setTeamLoading(false);
         setLastRefresh(new Date());
       });
-  }, []);
+  }, [teamPreset, teamStartDate, teamEndDate, teamManagerId, teamTerritoryId]);
 
   useEffect(() => {
     apiClient
@@ -372,12 +407,27 @@ export default function MrDashboardPage() {
   // ─── Team View (Managers default view) ──────────────────────────────────────
   if (showTeamView) {
     return (
-      <TeamActivityView
+      <TeamFieldCommand
         team={team}
+        summary={teamSummary}
+        period={teamPeriod}
+        filterOptions={teamFilterOptions}
         fallbackReps={reps}
         summaryOnly={teamSummaryOnly}
         loading={teamLoading}
         lastRefresh={lastRefresh}
+        preset={teamPreset}
+        startDate={teamStartDate}
+        endDate={teamEndDate}
+        managerId={teamManagerId}
+        territoryId={teamTerritoryId}
+        onChangePreset={(p) => setTeamPreset(p)}
+        onChangeDateRange={(s, e) => {
+          setTeamStartDate(s);
+          setTeamEndDate(e);
+        }}
+        onChangeManagerId={(mId) => setTeamManagerId(mId)}
+        onChangeTerritoryId={(tId) => setTeamTerritoryId(tId)}
         onRefresh={fetchTeam}
         onSelectRep={(employeeId) => setSelectedRep(employeeId)}
       />
@@ -1664,308 +1714,6 @@ function CoverageCard({
           {visited}
           <span className="text-xs text-slate-400 font-normal"> / {total}</span>
         </p>
-      </div>
-    </div>
-  );
-}
-
-// ─── Team Activity View (Managers Default Landing) ─────────────────────────────
-function TeamActivityView({
-  team,
-  fallbackReps,
-  summaryOnly,
-  loading,
-  lastRefresh,
-  onRefresh,
-  onSelectRep,
-}: {
-  team: TeamRow[];
-  fallbackReps: MrOption[];
-  summaryOnly: boolean;
-  loading: boolean;
-  lastRefresh: Date | null;
-  onRefresh: () => void;
-  onSelectRep: (employeeId: string) => void;
-}) {
-  const now = useLiveClock();
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "OUT" | "NOT_IN" | "GPS_ALERT">("ALL");
-
-  // If senior manager role doesn't have /team-today live rows, render searchable fallback rep list
-  const effectiveRows: TeamRow[] = useMemo(() => {
-    if (!summaryOnly && team.length > 0) return team;
-    if (team.length > 0) return team;
-    return fallbackReps
-      .filter((r) => r.employeeId)
-      .map((r) => ({
-        employeeId: r.employeeId!,
-        name: `${r.firstName} ${r.lastName}`,
-        territory: r.territories?.[0] ?? "Assigned Territory",
-        checkedIn: false,
-        checkInTime: null,
-        checkedOut: false,
-        callsToday: 0,
-        salesToday: 0,
-        collectionToday: 0,
-        gpsStatus: "NO_SIGNAL" as const,
-      }));
-  }, [team, fallbackReps, summaryOnly]);
-
-  const checkedInCount = effectiveRows.filter((t) => t.checkedIn && !t.checkedOut).length;
-  const totalCalls = effectiveRows.reduce((s, t) => s + t.callsToday, 0);
-  const totalSales = effectiveRows.reduce((s, t) => s + t.salesToday, 0);
-  const totalCollection = effectiveRows.reduce((s, t) => s + t.collectionToday, 0);
-  const gpsAlerts = effectiveRows.filter((t) => t.gpsStatus === "MOCKED" || t.gpsStatus === "STALE").length;
-
-  const filteredRows = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return effectiveRows.filter((t) => {
-      if (q && !t.name.toLowerCase().includes(q) && !t.territory.toLowerCase().includes(q)) {
-        return false;
-      }
-      if (statusFilter === "ACTIVE") return t.checkedIn && !t.checkedOut;
-      if (statusFilter === "OUT") return t.checkedOut;
-      if (statusFilter === "NOT_IN") return !t.checkedIn && !t.checkedOut;
-      if (statusFilter === "GPS_ALERT") return t.gpsStatus === "MOCKED" || t.gpsStatus === "STALE";
-      return true;
-    });
-  }, [effectiveRows, search, statusFilter]);
-
-  return (
-    <div className="space-y-5 pb-12">
-      {/* Hero */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 border border-slate-800 shadow-2xl">
-        <div className="pointer-events-none absolute -top-24 -right-24 w-72 h-72 rounded-full bg-emerald-500/15 blur-3xl" />
-        <div className="relative p-6 sm:p-7">
-          <div className="flex items-center justify-between gap-4 flex-wrap">
-            <div className="flex items-center gap-4">
-              <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-indigo-500 to-emerald-500 flex items-center justify-center shadow-lg">
-                <Users size={26} className="text-white" />
-              </div>
-              <div>
-                <h1 className="text-white text-xl sm:text-2xl font-display font-bold tracking-tight">
-                  Team Field Command
-                </h1>
-                <p className="text-slate-400 text-xs mt-1">
-                  {effectiveRows.length} Medical Representative{effectiveRows.length === 1 ? "" : "s"} ·{" "}
-                  {now ? now.toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" }) : "Today"}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2.5">
-              <p className="text-slate-400 text-[11px]">
-                {lastRefresh ? `Synced ${timeStr(lastRefresh.toISOString())}` : "Syncing…"}
-              </p>
-              <button
-                onClick={onRefresh}
-                disabled={loading}
-                className="p-2.5 bg-white/10 hover:bg-white/20 border border-white/15 rounded-xl transition-colors"
-                title="Refresh Team Activity"
-              >
-                <RefreshCw size={14} className={`text-white ${loading ? "animate-spin" : ""}`} />
-              </button>
-            </div>
-          </div>
-
-          {!summaryOnly && (
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 mt-6 pt-5 border-t border-white/10">
-              {[
-                { label: "Active In Field", value: `${checkedInCount}/${effectiveRows.length}`, color: "text-emerald-400" },
-                { label: "Calls Today", value: String(totalCalls), color: "text-sky-400" },
-                { label: "Sales Booked", value: currency(totalSales), color: "text-emerald-400" },
-                { label: "Collections", value: currency(totalCollection), color: "text-teal-400" },
-                { label: "GPS Alerts", value: String(gpsAlerts), color: gpsAlerts > 0 ? "text-amber-400" : "text-slate-400" },
-              ].map((chip) => (
-                <div key={chip.label} className="bg-white/[0.06] border border-white/10 rounded-xl px-3.5 py-2.5">
-                  <p className={`text-lg font-display font-bold tabular-nums ${chip.color}`}>{chip.value}</p>
-                  <p className="text-[10px] text-slate-400 uppercase tracking-wider mt-0.5">{chip.label}</p>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Team Directory Table / Cards */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-3 bg-slate-50/50">
-          <div>
-            <h2 className="text-sm font-display font-bold text-slate-900">Field Force Roster</h2>
-            <p className="text-[11px] text-slate-500">Click any representative to open their live MR dashboard</p>
-          </div>
-
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-            <div className="relative">
-              <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search MR or territory…"
-                className="w-full sm:w-52 pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-              />
-            </div>
-
-            {!summaryOnly && (
-              <div className="inline-flex rounded-xl bg-slate-100 p-0.5 flex-wrap">
-                {[
-                  { key: "ALL", label: "All" },
-                  { key: "ACTIVE", label: "Active" },
-                  { key: "OUT", label: "Out" },
-                  { key: "NOT_IN", label: "Not In" },
-                  { key: "GPS_ALERT", label: "GPS Alert" },
-                ].map((f) => (
-                  <button
-                    key={f.key}
-                    onClick={() => setStatusFilter(f.key as typeof statusFilter)}
-                    className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition-colors ${
-                      statusFilter === f.key ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Desktop Table */}
-        <div className="hidden md:block overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="bg-slate-50 border-b border-slate-100">
-                <th className="px-5 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-wider">MR</th>
-                <th className="px-5 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-wider">Territory</th>
-                {!summaryOnly && (
-                  <>
-                    <th className="px-5 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-wider">Attendance</th>
-                    <th className="px-5 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-wider text-right">Calls</th>
-                    <th className="px-5 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-wider text-right">Sales</th>
-                    <th className="px-5 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-wider text-right">Collections</th>
-                    <th className="px-5 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-wider">GPS</th>
-                  </>
-                )}
-                <th className="px-5 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-wider text-right">Inspect</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {loading ? (
-                <tr>
-                  <td colSpan={summaryOnly ? 3 : 8} className="px-5 py-12 text-center">
-                    <div className="animate-spin rounded-full h-6 w-6 border-2 border-emerald-500 border-t-transparent mx-auto" />
-                  </td>
-                </tr>
-              ) : filteredRows.length === 0 ? (
-                <tr>
-                  <td colSpan={summaryOnly ? 3 : 8} className="px-5 py-12 text-center text-slate-400 text-sm font-medium">
-                    No matching representatives found.
-                  </td>
-                </tr>
-              ) : (
-                filteredRows.map((t) => {
-                  const gpsDot =
-                    {
-                      ACTIVE: "bg-emerald-400",
-                      STALE: "bg-amber-400",
-                      MOCKED: "bg-red-500",
-                      NO_SIGNAL: "bg-slate-400",
-                    }[t.gpsStatus] ?? "bg-slate-400";
-                  const gpsLabel =
-                    { ACTIVE: "Active", STALE: "Stale", MOCKED: "Mocked", NO_SIGNAL: "No signal" }[t.gpsStatus] ?? "Unknown";
-
-                  return (
-                    <tr
-                      key={t.employeeId}
-                      onClick={() => onSelectRep(t.employeeId)}
-                      className="hover:bg-slate-50 cursor-pointer transition-colors group"
-                    >
-                      <td className="px-5 py-3.5 font-bold text-slate-900 text-sm">{t.name}</td>
-                      <td className="px-5 py-3.5 text-xs text-slate-500">{t.territory}</td>
-                      {!summaryOnly && (
-                        <>
-                          <td className="px-5 py-3.5">
-                            <span
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold ${
-                                t.checkedOut
-                                  ? "bg-slate-100 text-slate-600"
-                                  : t.checkedIn
-                                  ? "bg-emerald-100 text-emerald-700"
-                                  : "bg-amber-100 text-amber-800"
-                              }`}
-                            >
-                              <span
-                                className={`w-1.5 h-1.5 rounded-full ${
-                                  t.checkedOut
-                                    ? "bg-slate-400"
-                                    : t.checkedIn
-                                    ? "bg-emerald-500 animate-pulse"
-                                    : "bg-amber-500"
-                                }`}
-                              />
-                              {t.checkedOut ? "Out" : t.checkedIn ? `In · ${timeStr(t.checkInTime)}` : "Not in"}
-                            </span>
-                          </td>
-                          <td className="px-5 py-3.5 text-right font-bold text-slate-800 tabular-nums">{t.callsToday}</td>
-                          <td className="px-5 py-3.5 text-right font-bold text-emerald-700 tabular-nums">
-                            {currency(t.salesToday)}
-                          </td>
-                          <td className="px-5 py-3.5 text-right font-bold text-teal-700 tabular-nums">
-                            {currency(t.collectionToday)}
-                          </td>
-                          <td className="px-5 py-3.5">
-                            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
-                              <span className={`w-1.5 h-1.5 rounded-full ${gpsDot}`} />
-                              {gpsLabel}
-                            </span>
-                          </td>
-                        </>
-                      )}
-                      <td className="px-5 py-3.5 text-right">
-                        <span className="inline-flex items-center gap-1 text-xs font-bold text-indigo-600 group-hover:translate-x-0.5 transition-transform">
-                          Open <ChevronRight size={13} />
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Mobile Cards */}
-        <div className="md:hidden divide-y divide-slate-100">
-          {loading ? (
-            <div className="p-10 text-center">
-              <div className="animate-spin rounded-full h-6 w-6 border-2 border-emerald-500 border-t-transparent mx-auto" />
-            </div>
-          ) : filteredRows.length === 0 ? (
-            <div className="p-10 text-center text-slate-400 text-sm">No matching representatives found.</div>
-          ) : (
-            filteredRows.map((t) => (
-              <button
-                key={t.employeeId}
-                onClick={() => onSelectRep(t.employeeId)}
-                className="w-full p-4 text-left hover:bg-slate-50 transition-colors flex items-center justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <p className="font-bold text-sm text-slate-900 truncate">{t.name}</p>
-                  <p className="text-xs text-slate-500 truncate">{t.territory}</p>
-                  {!summaryOnly && (
-                    <div className="flex items-center gap-3 mt-1.5 text-[11px] font-semibold">
-                      <span className="text-slate-700">{t.callsToday} calls</span>
-                      <span className="text-emerald-700">{currency(t.salesToday)}</span>
-                      <span className="text-teal-700">{currency(t.collectionToday)}</span>
-                    </div>
-                  )}
-                </div>
-                <ChevronRight size={16} className="text-slate-400 flex-shrink-0" />
-              </button>
-            ))
-          )}
-        </div>
       </div>
     </div>
   );

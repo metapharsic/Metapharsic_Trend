@@ -1,93 +1,63 @@
 import { db } from "@/lib/db";
-import { Role } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
 import { ok, apiError } from "@/lib/api-response";
-import { startOfUtcDay, addUtcDays } from "@/lib/date";
-import { evaluateGpsStatus } from "@/lib/field-tracking";
+import {
+  COMMAND_ALLOWED_ROLES,
+  getTeamCommandSnapshot,
+  TeamCommandAccessError,
+} from "@/services/team-command.service";
 
 /**
- * One row per MR, today's activity — the default admin/ASM landing view.
- * No per-rep selection needed to see what the whole field force is doing.
+ * Hierarchy-scoped Team Field Command snapshot.
+ * Strictly READ-ONLY: supports ADMIN/MD (global) and NSM/ZSM/RM/ASM (org subtree),
+ * flexible date periods, and optional rep drill-down call logs.
  */
 async function handler(req: AuthedRequest) {
   try {
-    const today = startOfUtcDay();
-    const tomorrow = addUtcDays(today, 1);
-    const now = new Date();
+    const { searchParams } = new URL(req.url);
+    const preset = searchParams.get("preset");
+    const startDate = searchParams.get("startDate");
+    const endDate = searchParams.get("endDate");
+    const managerId = searchParams.get("managerId");
+    const territoryId = searchParams.get("territoryId");
+    const employeeId = searchParams.get("employeeId");
+    const includeCallLogs =
+      searchParams.get("includeCallLogs") === "1" ||
+      searchParams.get("includeCallLogs") === "true";
 
-    const employees = await db.employee.findMany({
-      where: { user: { role: Role.MR } },
-      select: {
-        id: true,
-        firstName: true,
-        lastName: true,
-        territories: { select: { name: true } },
-      },
-      orderBy: { firstName: "asc" },
+    const result = await getTeamCommandSnapshot(db, req.user, {
+      preset,
+      startDate,
+      endDate,
+      managerId,
+      territoryId,
+      employeeIds: employeeId ? [employeeId] : undefined,
+      includeCallLogs,
     });
 
-    const employeeIds = employees.map((e) => e.id);
-
-    const [attendanceToday, visitsToday, orderItemsToday, collectionsToday, locationLogsToday] = await Promise.all([
-      db.attendance.findMany({ where: { employeeId: { in: employeeIds }, date: today }, orderBy: { checkIn: "asc" } }),
-      db.visit.findMany({
-        where: { employeeId: { in: employeeIds }, createdAt: { gte: today, lt: tomorrow } },
-        select: { employeeId: true },
-      }),
-      db.orderItem.findMany({
-        where: { order: { employeeId: { in: employeeIds }, createdAt: { gte: today, lt: tomorrow } } },
-        select: { price: true, quantity: true, order: { select: { employeeId: true } } },
-      }),
-      db.collection.groupBy({
-        by: ["employeeId"],
-        where: { employeeId: { in: employeeIds }, createdAt: { gte: today, lt: tomorrow } },
-        _sum: { amount: true },
-      }),
-      db.locationLog.findMany({
-        where: { employeeId: { in: employeeIds }, recordedAt: { gte: today, lt: tomorrow } },
-        select: { employeeId: true, latitude: true, longitude: true, isMocked: true, recordedAt: true },
-        orderBy: { recordedAt: "asc" },
-      }),
-    ]);
-
-    const attendanceByEmp = new Map(attendanceToday.map((a) => [a.employeeId, a]));
-    const visitCountByEmp = new Map<string, number>();
-    for (const v of visitsToday) visitCountByEmp.set(v.employeeId, (visitCountByEmp.get(v.employeeId) ?? 0) + 1);
-    const salesByEmp = new Map<string, number>();
-    for (const item of orderItemsToday) {
-      const key = item.order.employeeId;
-      if (!key) continue;
-      salesByEmp.set(key, (salesByEmp.get(key) ?? 0) + Number(item.price) * item.quantity);
-    }
-    const collectionByEmp = new Map(collectionsToday.map((c) => [c.employeeId, Number(c._sum.amount ?? 0)]));
-    const locationsByEmp = new Map<string, typeof locationLogsToday>();
-    for (const log of locationLogsToday) {
-      if (!locationsByEmp.has(log.employeeId)) locationsByEmp.set(log.employeeId, []);
-      locationsByEmp.get(log.employeeId)!.push(log);
-    }
-
-    const team = employees.map((emp) => {
-      const attendance = attendanceByEmp.get(emp.id) ?? null;
-      const gps = evaluateGpsStatus(locationsByEmp.get(emp.id) ?? [], now);
-      return {
-        employeeId: emp.id,
-        name: `${emp.firstName} ${emp.lastName}`,
-        territory: emp.territories[0]?.name ?? "Unassigned",
-        checkedIn: Boolean(attendance) && !attendance?.checkOut,
-        checkInTime: attendance?.checkIn ?? null,
-        checkedOut: Boolean(attendance?.checkOut),
-        callsToday: visitCountByEmp.get(emp.id) ?? 0,
-        salesToday: salesByEmp.get(emp.id) ?? 0,
-        collectionToday: collectionByEmp.get(emp.id) ?? 0,
-        gpsStatus: gps.status,
-      };
+    return ok({
+      team: result.payload.team,
+      date: result.payload.date,
+      period: result.payload.period,
+      summary: result.payload.summary,
+      territoryRollup: result.payload.territoryRollup,
+      ...(includeCallLogs
+        ? {
+            callLogs: result.payload.callLogs,
+            callLogsTotalCount: result.payload.callLogsTotalCount,
+            callLogsTruncated: result.payload.callLogsTruncated,
+          }
+        : {}),
+      filterOptions: result.filterOptions,
+      caller: result.caller,
     });
-
-    return ok({ team, date: today.toISOString() });
   } catch (err) {
+    if (err instanceof TeamCommandAccessError) {
+      return apiError(err.code, err.message, err.status);
+    }
     console.error("[GET /api/manager/dashboard/team-today]", err);
     return apiError("INTERNAL_SERVER_ERROR", "Failed to fetch team activity", 500);
   }
 }
 
-export const GET = withAuth(handler, [Role.ASM, Role.ADMIN]);
+export const GET = withAuth(handler, [...COMMAND_ALLOWED_ROLES]);
