@@ -78,14 +78,13 @@ async function runPostCommitSync() {
       packageChanged = true;
     }
 
-    // Determine target relative path inside VPS web directory
-    let vpsRelPath = relPath;
-    if (vpsRelPath.startsWith("web/")) {
-      vpsRelPath = vpsRelPath.substring(4);
-    }
-
-    const remoteRelDir = path.dirname(vpsRelPath).replace(/\\/g, "/");
-    const remoteFullDir = `${VPS_WEB_DIR}/${remoteRelDir}`;
+    // Map committed path to the matching VPS repo path so non-web files (e.g. mobile/)
+    // land at /u01/apps/Metapharsic_MrTracker/mobile/... instead of inside web/.
+    const normalizedRel = relPath.replace(/\\/g, "/");
+    const remoteRelDir = path.dirname(normalizedRel);
+    const VPS_ROOT_DIR = "/u01/apps/Metapharsic_MrTracker";
+    const remoteFullDir =
+      remoteRelDir === "." ? VPS_ROOT_DIR : `${VPS_ROOT_DIR}/${remoteRelDir}`;
 
     // Ensure remote directory exists
     const mkdirCmd = `"${PLINK_PATH}" -batch -i "${SSH_KEY_PATH}" ${VPS_HOST} "mkdir -p '${remoteFullDir}'"`;
@@ -96,7 +95,7 @@ async function runPostCommitSync() {
     try {
       execSync(pscpCmd, { stdio: "ignore" });
       syncedCount++;
-      log(`  \x1b[32m✔ Auto-Transferred: ${relPath} -> VPS:${VPS_WEB_DIR}/${vpsRelPath}\x1b[0m`);
+      log(`  \x1b[32m✔ Auto-Transferred: ${relPath} -> VPS:${VPS_ROOT_DIR}/${normalizedRel}\x1b[0m`);
     } catch (err: any) {
       log(`  \x1b[31m✖ Transfer error for ${relPath}: ${err.message}\x1b[0m`);
     }
