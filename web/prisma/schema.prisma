@@ -122,6 +122,7 @@ model Employee {
   sampleAllocationsReceived SampleAllocationLog[] @relation("SampleRecipient")
   sampleAllocationsGiven    SampleAllocationLog[] @relation("SampleAllocator")
   whatsAppLogs      WhatsAppDispatchLog[]
+  chemistStockAudits ChemistStockAudit[]
   createdAt         DateTime          @default(now())
   updatedAt         DateTime          @updatedAt
 }
@@ -266,6 +267,7 @@ model Chemist {
   claims        Claim[]
   visits        Visit[]
   ledgers       EntityLedger[]
+  stockAudits   ChemistStockAudit[]
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
 }
@@ -401,6 +403,7 @@ model Product {
   formularyEntries      HospitalFormulary[]
   discountSchemes       DiscountScheme[]
   movements             InventoryMovement[]
+  chemistStockAudits    ChemistStockAudit[]
   createdAt             DateTime              @default(now())
   updatedAt             DateTime              @updatedAt
 }
@@ -558,6 +561,7 @@ model Visit {
   gifts               Gift[]
   competitorLogs      CompetitorLog[]
   anomalyReviews      AnomalyReview[]
+  stockAudits         ChemistStockAudit[]
   lead                Lead?
   createdAt           DateTime        @default(now())
   updatedAt           DateTime        @updatedAt
@@ -566,6 +570,30 @@ model Visit {
   @@index([employeeId, createdAt])
   @@index([doctorId])
   @@index([chemistId])
+}
+
+/// Physical shelf/leftover count captured by an MR during a Chemist visit
+/// exclusively for products previously invoiced to that Chemist.
+model ChemistStockAudit {
+  id                  String   @id @default(uuid())
+  visitId             String
+  visit               Visit    @relation(fields: [visitId], references: [id], onDelete: Cascade)
+  chemistId           String
+  chemist             Chemist  @relation(fields: [chemistId], references: [id], onDelete: Cascade)
+  productId           String
+  product             Product  @relation(fields: [productId], references: [id])
+  employeeId          String
+  employee            Employee @relation(fields: [employeeId], references: [id])
+  leftoverQty         Int
+  invoicedQtyToDate   Int
+  previousLeftoverQty Int?
+  notes               String?
+  recordedAt          DateTime @default(now())
+
+  @@unique([visitId, productId])
+  @@index([chemistId, productId, recordedAt])
+  @@index([visitId])
+  @@index([employeeId, recordedAt])
 }
 
 enum LeadStatus {

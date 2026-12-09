@@ -44,6 +44,7 @@ export interface OfflineQueuedVisit {
     longitude: number;
     durationMinutes?: number;
     samples?: { productId: string; quantity: number }[];
+    leftoverStock?: { productId: string; leftoverQty: number; notes?: string }[];
   };
 }
 

@@ -30,6 +30,8 @@ import {
 import { apiClient } from "@/lib/api-client";
 import { SearchableSelect } from "@/components/searchable-select";
 import { ScrollSearchBar } from "@/components/ui/scroll-search-bar";
+import { ChemistLeftoverStockCard } from "@/components/mr/chemist-leftover-stock-card";
+import type { InvoicedChemistStockContext } from "@/lib/chemist-stock";
 
 interface Entity {
   id: string;
@@ -117,6 +119,7 @@ interface CompletedReceipt {
   tourPlanSynced: boolean;
   prescribedDoctorName?: string | null;
   taggedChemistName?: string | null;
+  stockAuditsCount?: number;
 }
 
 const PURPOSE_PRESETS = [
@@ -279,6 +282,33 @@ function NewCallForm() {
   const [doctorLockedFixed, setDoctorLockedFixed] = useState(false);
   const [chemistDoctorSearch, setChemistDoctorSearch] = useState("");
 
+  // Compulsory Chemist Leftover Medicine Stock Audit (Invoiced Chemists only)
+  const [invoicedStockContext, setInvoicedStockContext] = useState<InvoicedChemistStockContext | null>(null);
+  const [loadingInvoicedStock, setLoadingInvoicedStock] = useState(false);
+  const [invoicedStockError, setInvoicedStockError] = useState<string | null>(null);
+  const [leftoverCountsByProduct, setLeftoverCountsByProduct] = useState<Record<string, string>>({});
+  const [leftoverNotesByProduct, setLeftoverNotesByProduct] = useState<Record<string, string>>({});
+  const [showMissingLeftoverHighlight, setShowMissingLeftoverHighlight] = useState(false);
+
+  const loadChemistInvoicedStock = (chemistId: string) => {
+    setLoadingInvoicedStock(true);
+    setInvoicedStockError(null);
+    setShowMissingLeftoverHighlight(false);
+    setLeftoverCountsByProduct({});
+    setLeftoverNotesByProduct({});
+    apiClient
+      .get("/api/chemists/invoiced-medicines", { params: { chemistId } })
+      .then((res) => {
+        setInvoicedStockContext(res.data?.data ?? null);
+      })
+      .catch((err) => {
+        console.error("Failed to load invoiced medicines:", err);
+        setInvoicedStockContext(null);
+        setInvoicedStockError("Could not verify chemist invoice history. Retry before submitting.");
+      })
+      .finally(() => setLoadingInvoicedStock(false));
+  };
+
   // Hydrate presetDoctorId / presetChemistId from API on mount
   useEffect(() => {
     const idToLoad = presetDoctorId || presetChemistId;
@@ -354,6 +384,11 @@ function NewCallForm() {
       setPrescribedDoctorPhone("");
       setIsChemistDoctorOptionOpen(false);
       setDoctorLockedFixed(false);
+      setInvoicedStockContext(null);
+      setInvoicedStockError(null);
+      setLeftoverCountsByProduct({});
+      setLeftoverNotesByProduct({});
+      setShowMissingLeftoverHighlight(false);
       return;
     }
 
@@ -364,6 +399,11 @@ function NewCallForm() {
       setPrescribedDoctorPhone("");
       setIsChemistDoctorOptionOpen(false);
       setDoctorLockedFixed(false);
+      setInvoicedStockContext(null);
+      setInvoicedStockError(null);
+      setLeftoverCountsByProduct({});
+      setLeftoverNotesByProduct({});
+      setShowMissingLeftoverHighlight(false);
       apiClient
         .get("/api/mr/nearby-chemists", {
           params: { doctorId: selected.id, latitude: gps.lat, longitude: gps.lon },
@@ -380,6 +420,7 @@ function NewCallForm() {
     } else if (selected.type === "CHEMIST") {
       setNearbyChemists([]);
       setSelectedNearbyChemistId("");
+      loadChemistInvoicedStock(selected.id);
       setLoadingChemistDoctors(true);
       setChemistDoctors([]);
       setSelectedChemistDoctor(null);
@@ -760,6 +801,41 @@ function NewCallForm() {
       return setError("A visit verification photo is required by workflow settings.");
     }
 
+    let leftoverPayload: Array<{ productId: string; leftoverQty: number; notes?: string }> = [];
+    if (selected.type === "CHEMIST") {
+      if (loadingInvoicedStock) {
+        return setError("Checking chemist invoice records — please wait a moment before submitting.");
+      }
+      if (invoicedStockError) {
+        return setError(invoicedStockError);
+      }
+      if (invoicedStockContext?.requiresLeftoverCount && invoicedStockContext.items.length > 0) {
+        const missingItems: string[] = [];
+        const entries: Array<{ productId: string; leftoverQty: number; notes?: string }> = [];
+        for (const item of invoicedStockContext.items) {
+          const rawStr = leftoverCountsByProduct[item.productId];
+          const num = rawStr !== undefined && rawStr.trim() !== "" ? Number(rawStr) : NaN;
+          if (!Number.isInteger(num) || num < 0 || num > 100000) {
+            missingItems.push(item.productName);
+          } else {
+            const note = leftoverNotesByProduct[item.productId]?.trim();
+            entries.push({
+              productId: item.productId,
+              leftoverQty: num,
+              ...(note ? { notes: note } : {}),
+            });
+          }
+        }
+        if (missingItems.length > 0) {
+          setShowMissingLeftoverHighlight(true);
+          return setError(
+            `Compulsory: enter exact leftover medicine counts (0 or more) for all ${invoicedStockContext.items.length} invoiced SKU(s). Missing: ${missingItems.slice(0, 3).join(", ")}${missingItems.length > 3 ? ` (+${missingItems.length - 3} more)` : ""}.`
+          );
+        }
+        leftoverPayload = entries;
+      }
+    }
+
     const formData = new FormData();
     if (selected.type === "DOCTOR") formData.append("doctorId", selected.id);
     else formData.append("chemistId", selected.id);
@@ -842,6 +918,9 @@ function NewCallForm() {
       if (chemistDlNumber.trim()) {
         formData.append("dlNumber", chemistDlNumber.trim());
       }
+      if (leftoverPayload.length > 0) {
+        formData.append("leftoverStock", JSON.stringify(leftoverPayload));
+      }
     }
 
     if (selected.type === "DOCTOR" && nearbyPlacementType !== "NONE") {
@@ -892,6 +971,7 @@ function NewCallForm() {
         tourPlanSynced: Boolean(data?.tourPlanSync?.tourPlanSynced),
         prescribedDoctorName: selectedChemistDoctor?.fullName ?? null,
         taggedChemistName: chosenChemistName,
+        stockAuditsCount: data?.stockAuditsCount ?? 0,
       });
 
       // Reset idempotency key for future call
@@ -929,6 +1009,11 @@ function NewCallForm() {
     setDoctorLockedFixed(false);
     setNearbyPlacementNotes("");
     setCustomNearbyChemistName("");
+    setInvoicedStockContext(null);
+    setInvoicedStockError(null);
+    setLeftoverCountsByProduct({});
+    setLeftoverNotesByProduct({});
+    setShowMissingLeftoverHighlight(false);
     setError(null);
     router.replace("/mr/calls/new");
   };
@@ -1072,6 +1157,11 @@ function NewCallForm() {
               {receipt.taggedChemistName && (
                 <span>
                   <strong>Tagged Chemist:</strong> {receipt.taggedChemistName}
+                </span>
+              )}
+              {(receipt.stockAuditsCount ?? 0) > 0 && (
+                <span className="text-amber-800 font-semibold">
+                  <strong>Leftover Stock Audited:</strong> {receipt.stockAuditsCount} invoiced medicine(s)
                 </span>
               )}
             </div>
@@ -1652,6 +1742,22 @@ function NewCallForm() {
                           )}
                         </div>
                       </div>
+
+                      <ChemistLeftoverStockCard
+                        context={invoicedStockContext}
+                        loading={loadingInvoicedStock}
+                        loadError={invoicedStockError}
+                        countsByProduct={leftoverCountsByProduct}
+                        notesByProduct={leftoverNotesByProduct}
+                        showMissingHighlight={showMissingLeftoverHighlight}
+                        onChangeCount={(productId, val) =>
+                          setLeftoverCountsByProduct((prev) => ({ ...prev, [productId]: val }))
+                        }
+                        onChangeNotes={(productId, notes) =>
+                          setLeftoverNotesByProduct((prev) => ({ ...prev, [productId]: notes }))
+                        }
+                        onRetryLoad={() => loadChemistInvoicedStock(selected.id)}
+                      />
                     </div>
                   )}
                 </div>

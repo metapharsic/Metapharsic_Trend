@@ -32,6 +32,12 @@ async function handler(
           },
         },
         competitorLogs: true,
+        stockAudits: {
+          include: {
+            product: { select: { id: true, name: true, sku: true, packSize: true } },
+          },
+          orderBy: { product: { name: "asc" } },
+        },
       },
     });
 

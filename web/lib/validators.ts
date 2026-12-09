@@ -78,6 +78,11 @@ export const CreateVisitSchema = z.object({
     activityIntensity: z.string().min(1),
     notes: z.string().optional(),
   })).optional(),
+  leftoverStock: z.array(z.object({
+    productId: z.string().uuid(),
+    leftoverQty: z.number().int().min(0).max(100000),
+    notes: z.string().max(300).optional(),
+  })).optional(),
   lead: z.object({
     status: z.enum(["NEW", "IN_PROGRESS", "CONVERTED", "LOST"]).default("NEW"),
     details: z.string().optional(),

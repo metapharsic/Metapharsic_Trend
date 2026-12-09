@@ -26,6 +26,14 @@ interface VisitDetail {
   chemist: { id: string; name: string; address: string | null; mobile?: string | null; licenseNo?: string | null } | null;
   lead: unknown | null;
   samples?: { id: string; quantity: number; product: { id: string; name: string } }[];
+  stockAudits?: Array<{
+    id: string;
+    leftoverQty: number;
+    invoicedQtyToDate: number;
+    previousLeftoverQty: number | null;
+    notes: string | null;
+    product: { id: string; name: string; sku: string; packSize: string | null };
+  }>;
 }
 
 function timeStr(iso: string) {
@@ -143,6 +151,49 @@ export function VisitDetailModal({ visitId, onClose }: { visitId: string; onClos
                         {s.product.name} × {s.quantity}
                       </span>
                     ))}
+                  </div>
+                </div>
+              )}
+
+              {visit.stockAudits && visit.stockAudits.length > 0 && (
+                <div>
+                  <p className="text-xs font-bold text-amber-700 uppercase tracking-wider mb-1.5">
+                    Chemist Leftover Medicine Audit
+                  </p>
+                  <div className="rounded-xl border border-amber-200 overflow-hidden">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-amber-50 text-[10px] uppercase text-amber-800">
+                        <tr>
+                          <th className="px-3 py-1.5">Medicine</th>
+                          <th className="px-3 py-1.5 text-right">Invoiced</th>
+                          <th className="px-3 py-1.5 text-right">Prev</th>
+                          <th className="px-3 py-1.5 text-right">Leftover</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-amber-100">
+                        {visit.stockAudits.map((a) => (
+                          <tr key={a.id}>
+                            <td className="px-3 py-1.5 font-semibold text-slate-800">
+                              {a.product.name}
+                              {a.notes && (
+                                <span className="block text-[10px] font-normal text-slate-500">
+                                  {a.notes}
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-3 py-1.5 text-right text-slate-500 tabular-nums">
+                              {a.invoicedQtyToDate}
+                            </td>
+                            <td className="px-3 py-1.5 text-right text-slate-500 tabular-nums">
+                              {a.previousLeftoverQty ?? "—"}
+                            </td>
+                            <td className="px-3 py-1.5 text-right font-bold text-slate-900 tabular-nums">
+                              {a.leftoverQty}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
               )}

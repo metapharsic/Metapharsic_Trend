@@ -12,6 +12,7 @@ export interface SubmitVisitPayload {
   durationMinutes?: number;
   boxesPlaced?: number;
   samples?: { productId: string; quantity: number }[];
+  leftoverStock?: { productId: string; leftoverQty: number; notes?: string }[];
   photoUri?: string;
 }
 
@@ -47,6 +48,9 @@ export const visitService = {
       if (payload.samples && payload.samples.length > 0) {
         formData.append("samples", JSON.stringify(payload.samples));
       }
+      if (payload.leftoverStock && payload.leftoverStock.length > 0) {
+        formData.append("leftoverStock", JSON.stringify(payload.leftoverStock));
+      }
 
       if (payload.photoUri) {
         formData.append("photo", {
@@ -76,6 +80,7 @@ export const visitService = {
           longitude: payload.longitude,
           durationMinutes: payload.durationMinutes,
           samples: payload.samples,
+          leftoverStock: payload.leftoverStock,
         },
       });
 
@@ -107,6 +112,9 @@ export const visitService = {
         }
         if (item.payload.samples) {
           formData.append("samples", JSON.stringify(item.payload.samples));
+        }
+        if (item.payload.leftoverStock) {
+          formData.append("leftoverStock", JSON.stringify(item.payload.leftoverStock));
         }
 
         await api.post("/mr/visits", formData, {

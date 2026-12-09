@@ -15,6 +15,12 @@ import { startOfUtcDay, addUtcDays } from "@/lib/date";
 import { VisitDeduplicationAgentsService } from "@/services/visit-deduplication-agents.service";
 import { CallComplianceAgentsService } from "@/services/call-compliance-agents.service";
 import { NearbyChemistAgentsService } from "@/services/nearby-chemist-agents.service";
+import { ChemistStockService } from "@/services/chemist-stock.service";
+import {
+  validateCompulsoryLeftoverCounts,
+  type LeftoverStockSubmissionItem,
+  type ValidatedLeftoverAuditEntry,
+} from "@/lib/chemist-stock";
 
 
 async function getVisits(req: AuthedRequest) {
@@ -128,6 +134,12 @@ async function getVisits(req: AuthedRequest) {
                 },
               },
             },
+          },
+          stockAudits: {
+            include: {
+              product: { select: { id: true, name: true, sku: true, packSize: true } },
+            },
+            orderBy: { recordedAt: "asc" },
           },
           employee: { select: { firstName: true, lastName: true } },
         },
@@ -326,6 +338,24 @@ async function createVisit(req: AuthedRequest) {
       }
     }
 
+    let rawLeftoverStock: LeftoverStockSubmissionItem[] = [];
+    const leftoverJson = formData.get("leftoverStock");
+    if (leftoverJson) {
+      try {
+        const parsedLeftover = JSON.parse(leftoverJson.toString());
+        if (!Array.isArray(parsedLeftover)) {
+          return badRequest("leftoverStock payload must be an array");
+        }
+        rawLeftoverStock = parsedLeftover.map((entry: any) => ({
+          productId: String(entry?.productId ?? ""),
+          leftoverQty: Number(entry?.leftoverQty),
+          notes: typeof entry?.notes === "string" ? entry.notes : undefined,
+        }));
+      } catch {
+        return badRequest("Invalid leftoverStock JSON payload");
+      }
+    }
+
     if (!doctorId && !chemistId && !hospitalId) {
       return badRequest("One of doctorId, chemistId, or hospitalId must be provided");
     }
@@ -336,6 +366,8 @@ async function createVisit(req: AuthedRequest) {
     let targetLon = 0;
     let doctorTier: string | null = null;
     let doctorSpecialty: string | null = null;
+
+    let leftoverAuditEntries: ValidatedLeftoverAuditEntry[] = [];
 
     // 1. Verify Target and fetch coordinates for proximity telemetry & TP enforcement
     if (doctorId) {
@@ -367,6 +399,20 @@ async function createVisit(req: AuthedRequest) {
       if (!chemist) return notFound("Chemist not found");
       targetLat = chemist.latitude;
       targetLon = chemist.longitude;
+
+      const invoicedContext = await ChemistStockService.getInvoicedMedicinesForChemist(chemistId);
+      const leftoverValidation = validateCompulsoryLeftoverCounts({
+        isChemistVisit: true,
+        requiredItems: invoicedContext.items,
+        submittedItems: rawLeftoverStock,
+      });
+      if (!leftoverValidation.valid) {
+        return badRequest(leftoverValidation.message, {
+          missingProductIds: leftoverValidation.missingProductIds,
+          missingProductNames: leftoverValidation.missingProductNames,
+        });
+      }
+      leftoverAuditEntries = leftoverValidation.entries;
     } else if (hospitalId) {
       const hospital = await db.hospital.findUnique({ where: { id: hospitalId } });
       if (!hospital) return notFound("Hospital not found");
@@ -650,6 +696,21 @@ async function createVisit(req: AuthedRequest) {
         });
       }
 
+      if (leftoverAuditEntries.length > 0 && chemistId) {
+        await tx.chemistStockAudit.createMany({
+          data: leftoverAuditEntries.map((entry) => ({
+            visitId,
+            chemistId,
+            productId: entry.productId,
+            employeeId: employee.id,
+            leftoverQty: entry.leftoverQty,
+            invoicedQtyToDate: entry.invoicedQtyToDate,
+            previousLeftoverQty: entry.previousLeftoverQty,
+            notes: entry.notes,
+          })),
+        });
+      }
+
       return createdVisit;
     });
 
@@ -757,6 +818,7 @@ async function createVisit(req: AuthedRequest) {
       tourPlanSync,
       nearbyChemistSync: nearbyChemistSyncResult,
       chemistDl: dlCopyResult,
+      stockAuditsCount: leftoverAuditEntries.length,
     });
   } catch (err) {
     if (uploadedPhotoDiskPath) {
