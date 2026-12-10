@@ -9,6 +9,7 @@ import { InternalAiService } from "@/services/internal-ai.service";
 const AskAiSchema = z.object({
   message: z.string().trim().min(1, "Please enter a question").max(1500),
   currentPath: z.string().max(240).optional(),
+  mode: z.enum(["QUICK", "DEEP"]).optional(),
   history: z
     .array(
       z.object({
@@ -49,6 +50,7 @@ async function askAssistant(req: AuthedRequest): Promise<NextResponse> {
       message: parsed.data.message,
       history: parsed.data.history,
       currentPath: parsed.data.currentPath,
+      mode: parsed.data.mode,
     });
 
     return ok(answer);

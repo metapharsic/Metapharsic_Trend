@@ -1,24 +1,30 @@
 import { ExpenseStatus, OrderStatus, Role, TourPlanStatus } from "@prisma/client";
 import { db } from "@/lib/db";
 import { startOfIstDay, startOfIstMonth } from "@/lib/date";
-import { resolveTeam } from "@/lib/hierarchy";
+import { achievementPercent, resolveTeam } from "@/lib/hierarchy";
 import { ModulesService } from "@/services/modules.service";
-import { CreditAgentsService } from "@/services/credit-agents.service";
+import { CreditAgentsService, type ChemistAgingBreakdown } from "@/services/credit-agents.service";
 import { AdminChemistMovementService } from "@/services/admin-chemist-movement.service";
 import {
-  buildGroundedFallbackAnswer,
+  buildPreciseInternalAnswer,
   buildRoleStarterPrompts,
   buildSystemPrompt,
+  classifyQuestionIntents,
   DEFAULT_OLLAMA_MODEL,
   evaluateInternalScope,
   extractSearchTokens,
   formatForSpeech,
   normalizeModelName,
   pickPreferredOllamaModels,
+  resolveFollowUpQuery,
   roleScopeDescription,
   type AccessibleModuleSummary,
+  type AiAnalysisMode,
+  type AiInsightMetric,
   type AiSearchMatch,
+  type AiStructuredTable,
   type InternalContextSnapshot,
+  type QuestionIntent,
 } from "@/lib/internal-ai";
 
 export interface AiChatHistoryMessage {
@@ -44,9 +50,15 @@ export interface InternalAiAnswer {
   modelUsed: string;
   configuredModel: string;
   engine: "OLLAMA" | "INTERNAL_SEARCH_ENGINE" | "SCOPE_GUARD";
+  mode: AiAnalysisMode;
   blocked: boolean;
   role: Role;
   scopeLabel: string;
+  latencyMs: number;
+  reasoningSteps: string[];
+  metricsCards: AiInsightMetric[];
+  tables: AiStructuredTable[];
+  followUpPrompts: string[];
   searchMatches: AiSearchMatch[];
   suggestedModules: AccessibleModuleSummary[];
 }
@@ -56,6 +68,13 @@ const PENDING_EXPENSE_STATUSES: ExpenseStatus[] = [
   ExpenseStatus.PENDING_RM,
   ExpenseStatus.PENDING_FINANCE,
 ];
+
+const MANAGER_HIERARCHY_ROLES = new Set<Role>([
+  Role.ASM,
+  Role.RM,
+  Role.ZSM,
+  Role.NSM,
+]);
 
 const DOCTOR_SEARCH_ROLES = new Set<Role>([
   Role.ADMIN,
@@ -91,13 +110,6 @@ const INVOICE_SEARCH_ROLES = new Set<Role>([
   Role.DISTRIBUTOR,
 ]);
 
-const MANAGER_HIERARCHY_ROLES = new Set<Role>([
-  Role.ASM,
-  Role.RM,
-  Role.ZSM,
-  Role.NSM,
-]);
-
 function getOllamaBaseUrl(): string {
   return (process.env.OLLAMA_BASE_URL || "http://127.0.0.1:11434").replace(/\/+$/, "");
 }
@@ -112,6 +124,10 @@ function cleanModelReply(raw: string): string {
 
 function formatInr(amount: number): string {
   return `₹${Math.round(amount).toLocaleString("en-IN")}`;
+}
+
+function hasAnyNumericToken(text: string): boolean {
+  return /\d/.test(text);
 }
 
 export class InternalAiService {
@@ -151,8 +167,8 @@ export class InternalAiService {
 
     const runtimeModeNote =
       probe.reachable && activeCandidateModel
-        ? `Internal AI Search + Voice-Over active (${activeCandidateModel} + live DB search).`
-        : "Internal AI Search + Voice-Over active (live role-scoped PostgreSQL search).";
+        ? `Gemini-style Trend MR Internal AI active (${activeCandidateModel} + live DB).`
+        : "Gemini-style Trend MR Internal AI active (live role-scoped PostgreSQL).";
 
     return {
       configuredModel,
@@ -174,8 +190,8 @@ export class InternalAiService {
     ownTerritoryIds?: string[];
     teamIds?: string[];
     distributorId?: string;
-    doctorId?: string;
     accessibleModules: AccessibleModuleSummary[];
+    creditByChemistId?: Map<string, ChemistAgingBreakdown>;
   }): Promise<AiSearchMatch[]> {
     const tokens = extractSearchTokens(params.query || "");
     if (tokens.length === 0) return [];
@@ -183,7 +199,6 @@ export class InternalAiService {
     const matches: AiSearchMatch[] = [];
     const role = params.role;
 
-    // 1. Permitted Sidebar Modules matching query tokens
     for (const mod of params.accessibleModules) {
       const hay = `${mod.label} ${mod.category} ${mod.href}`.toLowerCase();
       if (tokens.some((t) => hay.includes(t))) {
@@ -198,9 +213,6 @@ export class InternalAiService {
       if (matches.length >= 4) break;
     }
 
-    const primaryToken = tokens[0];
-
-    // 2. Role-scoped Doctors
     if (DOCTOR_SEARCH_ROLES.has(role)) {
       const territoryFilter =
         role === Role.MR && params.ownTerritoryIds && params.ownTerritoryIds.length > 0
@@ -209,18 +221,19 @@ export class InternalAiService {
       const doctors = await db.doctor.findMany({
         where: {
           ...territoryFilter,
-          OR: [
-            { fullName: { contains: primaryToken, mode: "insensitive" } },
-            { primarySpecialty: { contains: primaryToken, mode: "insensitive" } },
-            { beatName: { contains: primaryToken, mode: "insensitive" } },
-            { subArea: { contains: primaryToken, mode: "insensitive" } },
-          ],
+          OR: tokens.flatMap((tok) => [
+            { fullName: { contains: tok, mode: "insensitive" as const } },
+            { primarySpecialty: { contains: tok, mode: "insensitive" as const } },
+            { beatName: { contains: tok, mode: "insensitive" as const } },
+            { subArea: { contains: tok, mode: "insensitive" as const } },
+          ]),
         },
         select: {
           id: true,
           fullName: true,
           primarySpecialty: true,
           beatName: true,
+          dpsTier: true,
           territory: { select: { name: true } },
         },
         take: 4,
@@ -231,12 +244,12 @@ export class InternalAiService {
           title: doc.fullName,
           subtitle: `${doc.primarySpecialty} • ${doc.territory.name}`,
           href: "/doctors",
-          badge: doc.beatName || "Doctor",
+          badge: doc.dpsTier || doc.beatName || "Doctor",
+          precisionSummary: `${doc.primarySpecialty} in ${doc.territory.name}${doc.beatName ? ` (Beat: ${doc.beatName})` : ""}${doc.dpsTier ? `, Tier: ${doc.dpsTier}` : ""}`,
         });
       }
     }
 
-    // 3. Role-scoped Chemists
     if (CHEMIST_SEARCH_ROLES.has(role)) {
       const territoryFilter =
         role === Role.MR && params.ownTerritoryIds && params.ownTerritoryIds.length > 0
@@ -245,41 +258,54 @@ export class InternalAiService {
       const chemists = await db.chemist.findMany({
         where: {
           ...territoryFilter,
-          OR: [
-            { name: { contains: primaryToken, mode: "insensitive" } },
-            { subArea: { contains: primaryToken, mode: "insensitive" } },
-            { beatName: { contains: primaryToken, mode: "insensitive" } },
-            { contactPerson: { contains: primaryToken, mode: "insensitive" } },
-          ],
+          OR: tokens.flatMap((tok) => [
+            { name: { contains: tok, mode: "insensitive" as const } },
+            { subArea: { contains: tok, mode: "insensitive" as const } },
+            { beatName: { contains: tok, mode: "insensitive" as const } },
+            { contactPerson: { contains: tok, mode: "insensitive" as const } },
+          ]),
         },
         select: {
           id: true,
           name: true,
           subArea: true,
           beatName: true,
+          creditLimit: true,
           territory: { select: { name: true } },
         },
-        take: 4,
+        take: 5,
       });
       for (const chem of chemists) {
+        const credit = params.creditByChemistId?.get(chem.id);
+        const outstanding = credit?.totalOutstanding ?? 0;
+        const limitVal = credit?.creditLimit ?? (chem.creditLimit ? Number(chem.creditLimit) : null);
+        const precisionParts = [
+          `Outstanding: ${formatInr(outstanding)}`,
+          credit ? `${credit.unpaidInvoicesCount} unpaid invoice(s)` : null,
+          limitVal != null ? `Credit Limit: ${formatInr(limitVal)}` : null,
+          credit?.lastPaymentAmount != null
+            ? `Last Payment: ${formatInr(credit.lastPaymentAmount)}${credit.lastPaymentDate ? ` on ${new Date(credit.lastPaymentDate).toLocaleDateString("en-IN")}` : ""}`
+            : null,
+        ].filter(Boolean);
+
         matches.push({
           kind: "CHEMIST",
           title: chem.name,
           subtitle: `${chem.subArea || chem.beatName || chem.territory.name}`,
           href: role === Role.MR ? "/tour-plans/new" : "/collections",
-          badge: "Chemist",
+          badge: credit ? `Due ${formatInr(outstanding)}` : "Chemist",
+          precisionSummary: precisionParts.join(" | "),
         });
       }
     }
 
-    // 4. Products (All active internal roles except HR-only noise check — harmless read)
     const products = await db.product.findMany({
       where: {
-        OR: [
-          { name: { contains: primaryToken, mode: "insensitive" } },
-          { sku: { contains: primaryToken, mode: "insensitive" } },
-          { composition: { contains: primaryToken, mode: "insensitive" } },
-        ],
+        OR: tokens.flatMap((tok) => [
+          { name: { contains: tok, mode: "insensitive" as const } },
+          { sku: { contains: tok, mode: "insensitive" as const } },
+          { composition: { contains: tok, mode: "insensitive" as const } },
+        ]),
       },
       select: {
         id: true,
@@ -287,20 +313,23 @@ export class InternalAiService {
         sku: true,
         stockQty: true,
         mrp: true,
+        pts: true,
       },
       take: 4,
     });
     for (const prod of products) {
+      const mrpText = prod.mrp ? `MRP ${formatInr(Number(prod.mrp))}` : "MRP N/A";
+      const ptsText = role !== Role.DOCTOR && prod.pts ? `, PTS ${formatInr(Number(prod.pts))}` : "";
       matches.push({
         kind: "PRODUCT",
         title: prod.name,
-        subtitle: `SKU ${prod.sku} • MRP ${prod.mrp ? formatInr(Number(prod.mrp)) : "N/A"}`,
+        subtitle: `SKU ${prod.sku} • ${mrpText}`,
         href: role === Role.WAREHOUSE || role === Role.ADMIN ? "/inventory" : "/orders",
         badge: `Stock: ${prod.stockQty}`,
+        precisionSummary: `SKU ${prod.sku} | Stock Qty: ${prod.stockQty} units | ${mrpText}${ptsText}`,
       });
     }
 
-    // 5. Role-scoped Invoices
     if (INVOICE_SEARCH_ROLES.has(role)) {
       const invoiceScope =
         role === Role.DISTRIBUTOR && params.distributorId
@@ -314,10 +343,10 @@ export class InternalAiService {
       const invoices = await db.invoice.findMany({
         where: {
           ...invoiceScope,
-          OR: [
-            { invoiceNo: { contains: primaryToken, mode: "insensitive" } },
-            { partyName: { contains: primaryToken, mode: "insensitive" } },
-          ],
+          OR: tokens.flatMap((tok) => [
+            { invoiceNo: { contains: tok, mode: "insensitive" as const } },
+            { partyName: { contains: tok, mode: "insensitive" as const } },
+          ]),
         },
         select: {
           id: true,
@@ -325,6 +354,7 @@ export class InternalAiService {
           amount: true,
           paid: true,
           partyName: true,
+          createdAt: true,
         },
         orderBy: { createdAt: "desc" },
         take: 4,
@@ -337,6 +367,7 @@ export class InternalAiService {
           subtitle: `${inv.partyName || "Retail Party"} • ${formatInr(Number(inv.amount))}`,
           href: role === Role.DISTRIBUTOR ? "/distributor" : "/collections",
           badge: inv.paid ? "PAID" : "UNPAID",
+          precisionSummary: `${inv.partyName || "Party"} | Amount: ${formatInr(Number(inv.amount))} | Status: ${inv.paid ? "PAID" : "UNPAID"} | Date: ${inv.createdAt.toLocaleDateString("en-IN")}`,
         });
       }
     }
@@ -352,7 +383,9 @@ export class InternalAiService {
     const role = user.role;
     const todayIst = startOfIstDay();
     const monthIst = startOfIstMonth();
-    const asOfIst = new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
+    const now = new Date();
+    const asOfIst = now.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
+    const intents = classifyQuestionIntents(query || "");
 
     const [userRow, modules] = await Promise.all([
       db.user.findUnique({
@@ -402,8 +435,12 @@ export class InternalAiService {
       : userRow?.distributor?.name || userRow?.doctor?.fullName || userRow?.email || role;
 
     const metrics: Record<string, string | number | boolean | null> = {};
+    const intentAnswers: Partial<Record<QuestionIntent, string[]>> = {};
+    const intentMetrics: Partial<Record<QuestionIntent, AiInsightMetric[]>> = {};
+    const intentTables: Partial<Record<QuestionIntent, AiStructuredTable[]>> = {};
     const highlights: string[] = [];
     const restrictedNotices: string[] = [];
+    const creditByChemistId = new Map<string, ChemistAgingBreakdown>();
 
     if (role !== Role.ADMIN) {
       restrictedNotices.push("Admin-only modules (/admin/chemist-movement, system-config) are strictly blocked.");
@@ -412,31 +449,78 @@ export class InternalAiService {
     let teamIds: string[] | undefined;
     const ownTerritoryIds = userRow?.employee?.territories.map((t) => t.id) || [];
 
+    const addIntentFact = (intent: QuestionIntent, line: string) => {
+      if (!intentAnswers[intent]) intentAnswers[intent] = [];
+      intentAnswers[intent]!.push(line);
+    };
+
+    const addCard = (intent: QuestionIntent, card: AiInsightMetric) => {
+      if (!intentMetrics[intent]) intentMetrics[intent] = [];
+      intentMetrics[intent]!.push(card);
+    };
+
+    const addTable = (intent: QuestionIntent, table: AiStructuredTable) => {
+      if (table.rows.length === 0) return;
+      if (!intentTables[intent]) intentTables[intent] = [];
+      intentTables[intent]!.push(table);
+    };
+
     if (role === Role.DISTRIBUTOR) {
       const dist = userRow?.distributor;
       if (dist) {
-        const [ordersCount, invoices] = await Promise.all([
+        const [totalOrders, pendingOrders, deliveredOrders, invoices] = await Promise.all([
           db.order.count({ where: { distributorId: dist.id, status: { not: OrderStatus.CANCELLED } } }),
+          db.order.count({ where: { distributorId: dist.id, status: OrderStatus.PENDING } }),
+          db.order.count({ where: { distributorId: dist.id, status: OrderStatus.DELIVERED } }),
           db.invoice.findMany({
             where: { order: { distributorId: dist.id } },
-            select: { amount: true, paid: true },
+            select: { invoiceNo: true, amount: true, paid: true, createdAt: true },
             orderBy: { createdAt: "desc" },
-            take: 30,
+            take: 50,
           }),
         ]);
+
         const totalInvoiced = invoices.reduce((s, inv) => s + Number(inv.amount), 0);
         const unpaidInvoices = invoices.filter((i) => !i.paid);
         const unpaidTotal = unpaidInvoices.reduce((s, inv) => s + Number(inv.amount), 0);
+        const creditLimit = dist.creditLimit ? Number(dist.creditLimit) : null;
 
         metrics.distributorName = dist.name;
         metrics.territory = dist.territory.name;
-        metrics.creditLimit = dist.creditLimit ? Number(dist.creditLimit) : null;
-        metrics.totalOrders = ordersCount;
+        metrics.creditLimit = creditLimit;
+        metrics.totalOrders = totalOrders;
         metrics.unpaidInvoicesCount = unpaidInvoices.length;
         metrics.unpaidAmount = Math.round(unpaidTotal);
 
+        addIntentFact(
+          "INVOICES",
+          `${dist.name}: ${unpaidInvoices.length} unpaid invoice(s) totaling ${formatInr(unpaidTotal)} out of ${invoices.length} invoices (${formatInr(totalInvoiced)} billed).`
+        );
+        addCard("INVOICES", { label: "Unpaid Invoices", value: `${unpaidInvoices.length} (${formatInr(unpaidTotal)})`, tone: unpaidInvoices.length > 0 ? "warn" : "good" });
+        addCard("INVOICES", { label: "Total Billed", value: formatInr(totalInvoiced), tone: "default" });
+        addTable("INVOICES", {
+          title: "Open / Recent Invoices",
+          columns: ["Invoice No", "Amount", "Status", "Date"],
+          rows: invoices.slice(0, 5).map((inv) => [
+            inv.invoiceNo,
+            formatInr(Number(inv.amount)),
+            inv.paid ? "PAID" : "UNPAID",
+            inv.createdAt.toLocaleDateString("en-IN"),
+          ]),
+        });
+
+        addIntentFact(
+          "COLLECTIONS",
+          `Total unpaid due: ${formatInr(unpaidTotal)}. Configured Credit Limit: ${creditLimit != null ? formatInr(creditLimit) : "Not Set"}.`
+        );
+        addCard("COLLECTIONS", { label: "Unpaid Balance", value: formatInr(unpaidTotal), tone: unpaidTotal > 0 ? "warn" : "good" });
+        addCard("COLLECTIONS", { label: "Credit Limit", value: creditLimit != null ? formatInr(creditLimit) : "N/A", tone: "default" });
+        addIntentFact(
+          "ORDERS_SALES",
+          `Orders summary: ${totalOrders} total active orders (${pendingOrders} pending, ${deliveredOrders} delivered); total billed ${formatInr(totalInvoiced)}.`
+        );
         highlights.push(
-          `${dist.name} (${dist.territory.name}) has ${ordersCount} orders, ${unpaidInvoices.length} unpaid invoices totaling ${formatInr(unpaidTotal)} out of ${formatInr(totalInvoiced)} billed`
+          `${dist.name} (${dist.territory.name}): ${totalOrders} active orders, ${unpaidInvoices.length} unpaid invoices totaling ${formatInr(unpaidTotal)}`
         );
       } else {
         restrictedNotices.push("No distributor profile linked to this account.");
@@ -444,179 +528,445 @@ export class InternalAiService {
     } else if (role === Role.DOCTOR) {
       const doc = userRow?.doctor;
       if (doc) {
-        const recentVisits = await db.visit.count({
-          where: { doctorId: doc.id, createdAt: { gte: monthIst } },
-        });
+        const [mtdVisits, totalVisits, latestVisit] = await Promise.all([
+          db.visit.count({ where: { doctorId: doc.id, createdAt: { gte: monthIst } } }),
+          db.visit.count({ where: { doctorId: doc.id } }),
+          db.visit.findFirst({
+            where: { doctorId: doc.id },
+            orderBy: { createdAt: "desc" },
+            select: { createdAt: true, purpose: true },
+          }),
+        ]);
+
         metrics.doctorName = doc.fullName;
         metrics.specialty = doc.primarySpecialty;
         metrics.territory = doc.territory.name;
-        metrics.mtdMrVisits = recentVisits;
-        highlights.push(
-          `${doc.fullName} (${doc.primarySpecialty}, ${doc.territory.name}) logged ${recentVisits} field engagement visit(s) this month`
+        metrics.mtdMrVisits = mtdVisits;
+        metrics.totalMrVisits = totalVisits;
+
+        addIntentFact(
+          "TOURS_VISITS",
+          `${doc.fullName} (${doc.primarySpecialty}, ${doc.territory.name}): ${mtdVisits} MR visit(s) this month and ${totalVisits} total visits recorded.${latestVisit ? ` Last visit: ${latestVisit.createdAt.toLocaleDateString("en-IN")} (${latestVisit.purpose}).` : ""}`
         );
+        addCard("TOURS_VISITS", { label: "MTD Visits", value: String(mtdVisits), tone: "good" });
+        addCard("TOURS_VISITS", { label: "Lifetime Visits", value: String(totalVisits), tone: "default" });
+        highlights.push(`${doc.fullName}: ${mtdVisits} MR visit(s) this month (${totalVisits} lifetime)`);
       } else {
         restrictedNotices.push("No doctor profile linked to this account.");
       }
     } else if (role === Role.WAREHOUSE) {
-      const [totalProducts, lowStockProducts, dispatchOrders] = await Promise.all([
-        db.product.count(),
-        db.product.findMany({
-          where: { stockQty: { lte: 50 } },
-          select: { name: true, stockQty: true },
-          orderBy: { stockQty: "asc" },
-          take: 6,
-        }),
-        db.order.count({
-          where: { status: { in: [OrderStatus.CONFIRMED, OrderStatus.SHIPPED] } },
-        }),
-      ]);
+      const [totalProducts, outOfStock, lowStockProducts, pendingOrders, confirmedOrders, shippedOrders, deliveredOrders] =
+        await Promise.all([
+          db.product.count(),
+          db.product.count({ where: { stockQty: { lte: 0 } } }),
+          db.product.findMany({
+            where: { stockQty: { lte: 50 } },
+            select: { name: true, sku: true, stockQty: true, mrp: true },
+            orderBy: { stockQty: "asc" },
+            take: 8,
+          }),
+          db.order.count({ where: { status: OrderStatus.PENDING } }),
+          db.order.count({ where: { status: OrderStatus.CONFIRMED } }),
+          db.order.count({ where: { status: OrderStatus.SHIPPED } }),
+          db.order.count({ where: { status: OrderStatus.DELIVERED } }),
+        ]);
+
       metrics.totalProducts = totalProducts;
+      metrics.outOfStockCount = outOfStock;
       metrics.lowStockCount = lowStockProducts.length;
-      metrics.ordersInDispatchQueue = dispatchOrders;
-      highlights.push(
-        `Warehouse tracks ${totalProducts} SKUs; ${lowStockProducts.length} products have <= 50 units in stock; ${dispatchOrders} confirmed/shipped orders active`
+      metrics.confirmedOrders = confirmedOrders;
+      metrics.shippedOrders = shippedOrders;
+
+      addIntentFact(
+        "STOCK_PRODUCTS",
+        `Inventory: ${totalProducts} total SKUs, ${outOfStock} out-of-stock (0 units), ${lowStockProducts.length} low-stock (<= 50 units).`
       );
-      if (lowStockProducts.length > 0) {
-        highlights.push(
-          `Lowest stock SKUs: ${lowStockProducts.slice(0, 4).map((p) => `${p.name} (${p.stockQty})`).join(", ")}`
-        );
-      }
+      addCard("STOCK_PRODUCTS", { label: "Total SKUs", value: String(totalProducts), tone: "default" });
+      addCard("STOCK_PRODUCTS", { label: "Out of Stock", value: String(outOfStock), tone: outOfStock > 0 ? "danger" : "good" });
+      addCard("STOCK_PRODUCTS", { label: "Low Stock (<=50)", value: String(lowStockProducts.length), tone: lowStockProducts.length > 0 ? "warn" : "good" });
+      addTable("STOCK_PRODUCTS", {
+        title: "Lowest Stock SKUs",
+        columns: ["Product", "SKU", "Stock Qty", "MRP"],
+        rows: lowStockProducts.slice(0, 6).map((p) => [
+          p.name,
+          p.sku,
+          String(p.stockQty),
+          p.mrp ? formatInr(Number(p.mrp)) : "N/A",
+        ]),
+      });
+      addIntentFact(
+        "ORDERS_SALES",
+        `Dispatch Queue: ${pendingOrders} pending, ${confirmedOrders} confirmed, ${shippedOrders} shipped, ${deliveredOrders} delivered orders.`
+      );
+      addCard("ORDERS_SALES", { label: "Confirmed/Shipped", value: String(confirmedOrders + shippedOrders), tone: "default" });
+      highlights.push(
+        `Warehouse: ${totalProducts} SKUs (${outOfStock} out of stock, ${lowStockProducts.length} <= 50 units); ${confirmedOrders + shippedOrders} confirmed/shipped orders.`
+      );
     } else if (role === Role.HR) {
-      const [activeEmployees, todayPresent, pendingLeaves] = await Promise.all([
+      const [activeEmployees, todayPresent, pendingLeaves, approvedLeavesMtd] = await Promise.all([
         db.employee.count({ where: { user: { isActive: true } } }),
         db.attendance.count({ where: { date: todayIst } }),
         db.leaveRequest.count({ where: { status: "PENDING" } }),
+        db.leaveRequest.count({ where: { status: "APPROVED", createdAt: { gte: monthIst } } }),
       ]);
+      const presentPct = activeEmployees > 0 ? Math.round((todayPresent / activeEmployees) * 1000) / 10 : 0;
+
       metrics.activeEmployees = activeEmployees;
       metrics.checkedInToday = todayPresent;
+      metrics.presentPct = presentPct;
       metrics.pendingLeaveRequests = pendingLeaves;
-      highlights.push(
-        `${todayPresent} of ${activeEmployees} active employees checked in today; ${pendingLeaves} leave request(s) pending review`
+
+      addIntentFact(
+        "HR_ATTENDANCE",
+        `Attendance Today: ${todayPresent} of ${activeEmployees} active employees checked in (${presentPct}%). Pending Leave Requests: ${pendingLeaves} (${approvedLeavesMtd} approved this month).`
       );
-    } else if (role === Role.FINANCE) {
-      const [unpaidAgg, mtdCollectionAgg, pendingExpenses] = await Promise.all([
-        db.invoice.aggregate({ where: { paid: false }, _sum: { amount: true }, _count: true }),
-        db.collection.aggregate({ where: { createdAt: { gte: monthIst } }, _sum: { amount: true }, _count: true }),
-        db.expense.count({ where: { status: { in: PENDING_EXPENSE_STATUSES } } }),
-      ]);
-      metrics.unpaidInvoicesCount = unpaidAgg._count;
-      metrics.unpaidReceivables = Number(unpaidAgg._sum.amount ?? 0);
-      metrics.mtdCollections = Number(mtdCollectionAgg._sum.amount ?? 0);
-      metrics.pendingExpenses = pendingExpenses;
+      addCard("HR_ATTENDANCE", { label: "Checked In Today", value: `${todayPresent}/${activeEmployees}`, tone: "good" });
+      addCard("HR_ATTENDANCE", { label: "Attendance Rate", value: `${presentPct}%`, tone: presentPct >= 75 ? "good" : "warn" });
+      addCard("HR_ATTENDANCE", { label: "Pending Leaves", value: String(pendingLeaves), tone: pendingLeaves > 0 ? "warn" : "good" });
       highlights.push(
-        `${unpaidAgg._count} unpaid invoices totaling ${formatInr(Number(unpaidAgg._sum.amount ?? 0))}, MTD collections ${formatInr(Number(mtdCollectionAgg._sum.amount ?? 0))}, ${pendingExpenses} expenses pending review`
-      );
-    } else if (role === Role.MARKETING) {
-      const [productsCount, doctorsCount, mtdVisits] = await Promise.all([
-        db.product.count(),
-        db.doctor.count(),
-        db.visit.count({ where: { doctorId: { not: null }, createdAt: { gte: monthIst } } }),
-      ]);
-      metrics.activeProducts = productsCount;
-      metrics.registeredDoctors = doctorsCount;
-      metrics.mtdDoctorVisits = mtdVisits;
-      highlights.push(
-        `Portfolio covers ${productsCount} SKUs across ${doctorsCount} registered doctors with ${mtdVisits} doctor calls this month`
+        `HR Today: ${todayPresent}/${activeEmployees} active staff punched in (${presentPct}%), ${pendingLeaves} pending leave request(s)`
       );
     } else if (role === Role.MR) {
       const emp = userRow?.employee;
       if (emp) {
-        const [mtdVisits, todayVisits, mtdOrders, pendingExpenses, plannedToday, stockAuditsMtd, creditPipe] =
-          await Promise.all([
-            db.visit.count({ where: { employeeId: emp.id, createdAt: { gte: monthIst } } }),
-            db.visit.count({ where: { employeeId: emp.id, createdAt: { gte: todayIst } } }),
-            db.order.count({
-              where: { employeeId: emp.id, createdAt: { gte: monthIst }, status: { not: OrderStatus.CANCELLED } },
-            }),
-            db.expense.count({ where: { employeeId: emp.id, status: { in: PENDING_EXPENSE_STATUSES } } }),
-            db.tourPlanDay.count({ where: { tourPlan: { employeeId: emp.id }, date: todayIst } }),
-            db.chemistStockAudit.count({ where: { employeeId: emp.id, recordedAt: { gte: monthIst } } }),
-            CreditAgentsService.executeCreditPipeline({ employeeId: emp.id }),
-          ]);
+        const [
+          todayDoctorVisits,
+          todayChemistVisits,
+          mtdDoctorVisits,
+          mtdChemistVisits,
+          plannedToday,
+          mtdOrdersCount,
+          pendingOrdersCount,
+          mtdInvoicedAgg,
+          pendingExpAgg,
+          approvedExpAgg,
+          targetAgg,
+          stockAuditsMtd,
+          creditPipe,
+        ] = await Promise.all([
+          db.visit.count({ where: { employeeId: emp.id, doctorId: { not: null }, createdAt: { gte: todayIst } } }),
+          db.visit.count({ where: { employeeId: emp.id, chemistId: { not: null }, createdAt: { gte: todayIst } } }),
+          db.visit.count({ where: { employeeId: emp.id, doctorId: { not: null }, createdAt: { gte: monthIst } } }),
+          db.visit.count({ where: { employeeId: emp.id, chemistId: { not: null }, createdAt: { gte: monthIst } } }),
+          db.tourPlanDay.count({ where: { tourPlan: { employeeId: emp.id }, date: todayIst } }),
+          db.order.count({ where: { employeeId: emp.id, createdAt: { gte: monthIst }, status: { not: OrderStatus.CANCELLED } } }),
+          db.order.count({ where: { employeeId: emp.id, status: OrderStatus.PENDING } }),
+          db.invoice.aggregate({ where: { order: { employeeId: emp.id }, createdAt: { gte: monthIst } }, _sum: { amount: true }, _count: true }),
+          db.expense.aggregate({ where: { employeeId: emp.id, status: { in: PENDING_EXPENSE_STATUSES } }, _sum: { amount: true }, _count: true }),
+          db.expense.aggregate({ where: { employeeId: emp.id, status: ExpenseStatus.APPROVED, createdAt: { gte: monthIst } }, _sum: { amount: true }, _count: true }),
+          db.target.aggregate({ where: { employeeId: emp.id, startDate: { lte: now }, endDate: { gte: monthIst } }, _sum: { value: true } }),
+          db.chemistStockAudit.count({ where: { employeeId: emp.id, recordedAt: { gte: monthIst } } }),
+          CreditAgentsService.executeCreditPipeline({ employeeId: emp.id }),
+        ]);
+
+        for (const c of creditPipe.creditData.chemists) {
+          creditByChemistId.set(c.chemistId, c);
+        }
+
+        const todayVisitsTotal = todayDoctorVisits + todayChemistVisits;
+        const mtdVisitsTotal = mtdDoctorVisits + mtdChemistVisits;
+        const creditSummary = creditPipe.creditData.summary;
+        const mtdSalesVal = Number(mtdInvoicedAgg._sum.amount ?? 0);
+        const monthlyTargetVal = Number(targetAgg._sum.value ?? 0);
+        const targetAchPct = achievementPercent(mtdSalesVal, monthlyTargetVal);
 
         const topOverdue = creditPipe.creditData.chemists
           .filter((c) => c.totalOutstanding > 0)
           .sort((a, b) => b.totalOutstanding - a.totalOutstanding)
-          .slice(0, 4);
+          .slice(0, 5);
 
-        metrics.territories = emp.territories.map((t) => t.name).join(", ") || "Unassigned";
+        metrics.todayVisits = todayVisitsTotal;
         metrics.todayPlannedStops = plannedToday;
-        metrics.todayCompletedVisits = todayVisits;
-        metrics.mtdVisits = mtdVisits;
-        metrics.mtdOrders = mtdOrders;
-        metrics.pendingExpenses = pendingExpenses;
-        metrics.mtdLeftoverStockAudits = stockAuditsMtd;
-        metrics.outstandingReceivables = creditPipe.creditData.summary.totalOutstanding;
-        metrics.mtdCollections = creditPipe.creditData.summary.monthCollection;
+        metrics.mtdVisits = mtdVisitsTotal;
+        metrics.mtdOrders = mtdOrdersCount;
+        metrics.mtdSales = Math.round(mtdSalesVal);
+        metrics.monthlyTarget = Math.round(monthlyTargetVal);
+        metrics.todaysCollection = Math.round(creditSummary.todaysCollection);
+        metrics.mtdCollections = Math.round(creditSummary.monthCollection);
+        metrics.totalOutstanding = Math.round(creditSummary.totalOutstanding);
+        metrics.pendingExpenses = pendingExpAgg._count;
+
+        addIntentFact(
+          "COLLECTIONS",
+          `Collections & Receivables: Today collected ${formatInr(creditSummary.todaysCollection)}, MTD collected ${formatInr(creditSummary.monthCollection)}. Total Outstanding: ${formatInr(creditSummary.totalOutstanding)} (0-30d: ${formatInr(creditSummary.aging0To30)}, 31-60d: ${formatInr(creditSummary.aging31To60)}, 61-90d: ${formatInr(creditSummary.aging61To90)}, 90+d: ${formatInr(creditSummary.aging90Plus)}).`
+        );
+        addCard("COLLECTIONS", { label: "Today Collection", value: formatInr(creditSummary.todaysCollection), tone: "good" });
+        addCard("COLLECTIONS", { label: "MTD Collection", value: formatInr(creditSummary.monthCollection), tone: "good" });
+        addCard("COLLECTIONS", { label: "Total Due", value: formatInr(creditSummary.totalOutstanding), tone: creditSummary.totalOutstanding > 0 ? "warn" : "good" });
+
+        if (topOverdue.length > 0) {
+          addIntentFact(
+            "COLLECTIONS",
+            `Top overdue chemists: ${topOverdue
+              .slice(0, 3)
+              .map((c) => `${c.chemistName}: ${formatInr(c.totalOutstanding)} (${c.unpaidInvoicesCount} unpaid inv)`)
+              .join("; ")}.`
+          );
+          addTable("COLLECTIONS", {
+            title: "Priority Chemist Collections",
+            columns: ["Chemist", "Due Amount", "Unpaid Inv", "Status"],
+            rows: topOverdue.map((c) => [
+              c.chemistName,
+              formatInr(c.totalOutstanding),
+              String(c.unpaidInvoicesCount),
+              c.status,
+            ]),
+          });
+        }
+
+        const totalUnpaidInvoicesCount = creditPipe.creditData.chemists.reduce((s, c) => s + c.unpaidInvoicesCount, 0);
+        addIntentFact(
+          "INVOICES",
+          `MTD Invoices: ${mtdInvoicedAgg._count} invoice(s) totaling ${formatInr(mtdSalesVal)}; ${totalUnpaidInvoicesCount} open unpaid invoice(s) in your scope.`
+        );
+        addCard("INVOICES", { label: "MTD Invoiced", value: `${mtdInvoicedAgg._count} (${formatInr(mtdSalesVal)})`, tone: "default" });
+        addCard("INVOICES", { label: "Unpaid Count", value: String(totalUnpaidInvoicesCount), tone: totalUnpaidInvoicesCount > 0 ? "warn" : "good" });
+
+        addIntentFact(
+          "TOURS_VISITS",
+          `Visits & Tours: Today ${todayVisitsTotal} completed (${todayDoctorVisits} doctor, ${todayChemistVisits} chemist) vs ${plannedToday} planned stops. MTD total: ${mtdVisitsTotal} visits (${mtdDoctorVisits} doctor, ${mtdChemistVisits} chemist) and ${stockAuditsMtd} chemist leftover audits.`
+        );
+        addCard("TOURS_VISITS", { label: "Today Stops", value: `${todayVisitsTotal}/${plannedToday}`, tone: "default" });
+        addCard("TOURS_VISITS", { label: "MTD Visits", value: String(mtdVisitsTotal), tone: "good" });
+        addCard("TOURS_VISITS", { label: "Stock Audits MTD", value: String(stockAuditsMtd), tone: "default" });
+
+        addIntentFact(
+          "ORDERS_SALES",
+          `Orders & Target: ${mtdOrdersCount} orders booked MTD (${pendingOrdersCount} pending), invoiced sales ${formatInr(mtdSalesVal)} against active target ${formatInr(monthlyTargetVal)} (${targetAchPct}% achievement).`
+        );
+        addCard("ORDERS_SALES", { label: "MTD Sales", value: formatInr(mtdSalesVal), tone: "good" });
+        addCard("ORDERS_SALES", { label: "Monthly Target", value: formatInr(monthlyTargetVal), tone: "default" });
+        addCard("ORDERS_SALES", { label: "Achievement", value: `${targetAchPct}%`, tone: targetAchPct >= 80 ? "good" : "warn" });
+
+        addIntentFact(
+          "EXPENSES",
+          `Expenses: ${pendingExpAgg._count} pending claim(s) totaling ${formatInr(Number(pendingExpAgg._sum.amount ?? 0))}; ${approvedExpAgg._count} approved MTD totaling ${formatInr(Number(approvedExpAgg._sum.amount ?? 0))}.`
+        );
+        addCard("EXPENSES", { label: "Pending Claims", value: `${pendingExpAgg._count} (${formatInr(Number(pendingExpAgg._sum.amount ?? 0))})`, tone: pendingExpAgg._count > 0 ? "warn" : "good" });
 
         highlights.push(
-          `Today: ${todayVisits} completed visits against ${plannedToday} planned tour stops`,
-          `Month-to-date: ${mtdVisits} visits, ${mtdOrders} orders, ${stockAuditsMtd} leftover audits, ${formatInr(creditPipe.creditData.summary.monthCollection)} collected`,
-          `Outstanding credit across your chemists: ${formatInr(creditPipe.creditData.summary.totalOutstanding)}`
+          `Today: ${todayVisitsTotal}/${plannedToday} visits completed; Today collection ${formatInr(creditSummary.todaysCollection)}`,
+          `MTD: ${mtdVisitsTotal} visits, ${mtdOrdersCount} orders (${formatInr(mtdSalesVal)}, ${targetAchPct}% of ${formatInr(monthlyTargetVal)} target), ${formatInr(creditSummary.monthCollection)} collected, ${formatInr(creditSummary.totalOutstanding)} due`
         );
-        if (topOverdue.length > 0) {
-          highlights.push(
-            `Top overdue chemists: ${topOverdue
-              .map((c) => `${c.chemistName} (${formatInr(c.totalOutstanding)})`)
-              .join(", ")}`
-          );
-        }
       }
     } else if (MANAGER_HIERARCHY_ROLES.has(role)) {
       const emp = userRow?.employee;
       const teamMembers = emp ? await resolveTeam(db, emp.id) : [];
       teamIds = emp ? [emp.id, ...teamMembers.map((m) => m.id)] : [];
-      restrictedNotices.push(`Data strictly scoped to ${teamIds.length} member(s) in your reporting tree.`);
+      restrictedNotices.push(`Strictly scoped to ${teamIds.length} employee(s) in your team.`);
 
       if (teamIds.length > 0) {
-        const [mtdVisits, mtdOrders, mtdCollectionAgg, pendingPlans, pendingExpenses] = await Promise.all([
+        const [
+          todayVisits,
+          mtdVisits,
+          mtdOrders,
+          mtdInvoicedAgg,
+          todayCollAgg,
+          mtdCollAgg,
+          pendingTours,
+          pendingExpAgg,
+          targetAgg,
+          creditPipe,
+        ] = await Promise.all([
+          db.visit.count({ where: { employeeId: { in: teamIds }, createdAt: { gte: todayIst } } }),
           db.visit.count({ where: { employeeId: { in: teamIds }, createdAt: { gte: monthIst } } }),
-          db.order.count({
-            where: { employeeId: { in: teamIds }, createdAt: { gte: monthIst }, status: { not: OrderStatus.CANCELLED } },
-          }),
+          db.order.count({ where: { employeeId: { in: teamIds }, createdAt: { gte: monthIst }, status: { not: OrderStatus.CANCELLED } } }),
+          db.invoice.aggregate({ where: { order: { employeeId: { in: teamIds } }, createdAt: { gte: monthIst } }, _sum: { amount: true }, _count: true }),
+          db.collection.aggregate({ where: { employeeId: { in: teamIds }, createdAt: { gte: todayIst } }, _sum: { amount: true } }),
           db.collection.aggregate({ where: { employeeId: { in: teamIds }, createdAt: { gte: monthIst } }, _sum: { amount: true } }),
           db.tourPlan.count({ where: { employeeId: { in: teamIds }, status: TourPlanStatus.PENDING_ASM } }),
-          db.expense.count({ where: { employeeId: { in: teamIds }, status: { in: PENDING_EXPENSE_STATUSES } } }),
+          db.expense.aggregate({ where: { employeeId: { in: teamIds }, status: { in: PENDING_EXPENSE_STATUSES } }, _sum: { amount: true }, _count: true }),
+          db.target.aggregate({ where: { employeeId: { in: teamIds }, startDate: { lte: now }, endDate: { gte: monthIst } }, _sum: { value: true } }),
+          CreditAgentsService.executeCreditPipeline({
+            territoryIds: ownTerritoryIds.length > 0 ? ownTerritoryIds : undefined,
+          }),
         ]);
 
+        for (const c of creditPipe.creditData.chemists) {
+          creditByChemistId.set(c.chemistId, c);
+        }
+
+        const mtdSalesVal = Number(mtdInvoicedAgg._sum.amount ?? 0);
+        const teamTargetVal = Number(targetAgg._sum.value ?? 0);
+        const achPct = achievementPercent(mtdSalesVal, teamTargetVal);
+        const todayCollVal = Number(todayCollAgg._sum.amount ?? 0);
+        const mtdCollVal = Number(mtdCollAgg._sum.amount ?? 0);
+        const topOverdue = creditPipe.creditData.chemists
+          .filter((c) => c.totalOutstanding > 0)
+          .sort((a, b) => b.totalOutstanding - a.totalOutstanding)
+          .slice(0, 5);
+
         metrics.teamSize = teamIds.length;
+        metrics.todayTeamVisits = todayVisits;
         metrics.mtdTeamVisits = mtdVisits;
         metrics.mtdTeamOrders = mtdOrders;
-        metrics.mtdTeamCollections = Number(mtdCollectionAgg._sum.amount ?? 0);
-        metrics.pendingTourApprovals = pendingPlans;
-        metrics.pendingExpenseApprovals = pendingExpenses;
+        metrics.mtdTeamSales = Math.round(mtdSalesVal);
+        metrics.teamTarget = Math.round(teamTargetVal);
+        metrics.todaysCollection = Math.round(todayCollVal);
+        metrics.mtdTeamCollections = Math.round(mtdCollVal);
+        metrics.pendingTourApprovals = pendingTours;
+        metrics.pendingExpenseApprovals = pendingExpAgg._count;
+
+        addIntentFact(
+          "COLLECTIONS",
+          `Team Collections (${teamIds.length} staff): Today ${formatInr(todayCollVal)}, MTD ${formatInr(mtdCollVal)}. Scoped territory outstanding: ${formatInr(creditPipe.creditData.summary.totalOutstanding)}.`
+        );
+        addCard("COLLECTIONS", { label: "Team Today Coll.", value: formatInr(todayCollVal), tone: "good" });
+        addCard("COLLECTIONS", { label: "Team MTD Coll.", value: formatInr(mtdCollVal), tone: "good" });
+        addCard("COLLECTIONS", { label: "Scoped Due", value: formatInr(creditPipe.creditData.summary.totalOutstanding), tone: "warn" });
+        addTable("COLLECTIONS", {
+          title: "Top Overdue Accounts (Team Scope)",
+          columns: ["Chemist", "Outstanding", "Unpaid Inv", "Risk"],
+          rows: topOverdue.map((c) => [c.chemistName, formatInr(c.totalOutstanding), String(c.unpaidInvoicesCount), c.riskTier]),
+        });
+
+        addIntentFact(
+          "ORDERS_SALES",
+          `Team Sales & Orders: ${mtdOrders} MTD orders, ${mtdInvoicedAgg._count} invoices totaling ${formatInr(mtdSalesVal)} against team target ${formatInr(teamTargetVal)} (${achPct}% achieved).`
+        );
+        addCard("ORDERS_SALES", { label: "Team Sales MTD", value: formatInr(mtdSalesVal), tone: "good" });
+        addCard("ORDERS_SALES", { label: "Target Achievement", value: `${achPct}%`, tone: achPct >= 80 ? "good" : "warn" });
+        addIntentFact(
+          "TOURS_VISITS",
+          `Team Field Activity: ${todayVisits} visits today, ${mtdVisits} visits MTD. ${pendingTours} Tour Plan(s) awaiting approval.`
+        );
+        addCard("TOURS_VISITS", { label: "Team Visits MTD", value: String(mtdVisits), tone: "default" });
+        addCard("TOURS_VISITS", { label: "Pending Tours", value: String(pendingTours), tone: pendingTours > 0 ? "warn" : "good" });
+        addIntentFact(
+          "EXPENSES",
+          `Team Expense Queue: ${pendingExpAgg._count} pending expense claim(s) totaling ${formatInr(Number(pendingExpAgg._sum.amount ?? 0))}.`
+        );
         highlights.push(
-          `Team (${teamIds.length} members) MTD: ${mtdVisits} visits, ${mtdOrders} orders, ${formatInr(Number(mtdCollectionAgg._sum.amount ?? 0))} collections`,
-          `Pending approvals in your team: ${pendingPlans} tour plans, ${pendingExpenses} expense claims`
+          `Team (${teamIds.length}): ${todayVisits} visits today (${mtdVisits} MTD), ${mtdOrders} orders (${formatInr(mtdSalesVal)}, ${achPct}% target), ${formatInr(mtdCollVal)} collected.`
         );
       }
     } else {
-      const [activeEmployees, mtdOrders, mtdVisits, mtdCollectionAgg, unpaidAgg, pendingTours, pendingExpenses, lowStock] =
-        await Promise.all([
-          db.employee.count({ where: { user: { isActive: true } } }),
-          db.order.count({ where: { createdAt: { gte: monthIst }, status: { not: OrderStatus.CANCELLED } } }),
-          db.visit.count({ where: { createdAt: { gte: monthIst } } }),
-          db.collection.aggregate({ where: { createdAt: { gte: monthIst } }, _sum: { amount: true } }),
-          db.invoice.aggregate({ where: { paid: false }, _sum: { amount: true }, _count: true }),
-          db.tourPlan.count({ where: { status: TourPlanStatus.PENDING_ASM } }),
-          db.expense.count({ where: { status: { in: PENDING_EXPENSE_STATUSES } } }),
-          db.product.count({ where: { stockQty: { lte: 50 } } }),
-        ]);
+      const [
+        activeEmployees,
+        todayVisits,
+        mtdVisits,
+        mtdOrders,
+        mtdInvoicedAgg,
+        todayCollAgg,
+        mtdCollAgg,
+        unpaidAgg,
+        paidAgg,
+        pendingTours,
+        pendingExpAgg,
+        todayPresent,
+        pendingLeaves,
+        lowStockProducts,
+        creditPipe,
+      ] = await Promise.all([
+        db.employee.count({ where: { user: { isActive: true } } }),
+        db.visit.count({ where: { createdAt: { gte: todayIst } } }),
+        db.visit.count({ where: { createdAt: { gte: monthIst } } }),
+        db.order.count({ where: { createdAt: { gte: monthIst }, status: { not: OrderStatus.CANCELLED } } }),
+        db.invoice.aggregate({ where: { createdAt: { gte: monthIst } }, _sum: { amount: true }, _count: true }),
+        db.collection.aggregate({ where: { createdAt: { gte: todayIst } }, _sum: { amount: true } }),
+        db.collection.aggregate({ where: { createdAt: { gte: monthIst } }, _sum: { amount: true } }),
+        db.invoice.aggregate({ where: { paid: false }, _sum: { amount: true }, _count: true }),
+        db.invoice.aggregate({ where: { paid: true }, _sum: { amount: true }, _count: true }),
+        db.tourPlan.count({ where: { status: TourPlanStatus.PENDING_ASM } }),
+        db.expense.aggregate({ where: { status: { in: PENDING_EXPENSE_STATUSES } }, _sum: { amount: true }, _count: true }),
+        db.attendance.count({ where: { date: todayIst } }),
+        db.leaveRequest.count({ where: { status: "PENDING" } }),
+        db.product.findMany({
+          where: { stockQty: { lte: 50 } },
+          select: { name: true, sku: true, stockQty: true, mrp: true },
+          orderBy: { stockQty: "asc" },
+          take: 6,
+        }),
+        CreditAgentsService.executeCreditPipeline({}),
+      ]);
+
+      for (const c of creditPipe.creditData.chemists) {
+        creditByChemistId.set(c.chemistId, c);
+      }
+
+      const todayColl = Number(todayCollAgg._sum.amount ?? 0);
+      const mtdColl = Number(mtdCollAgg._sum.amount ?? 0);
+      const mtdRevenue = Number(mtdInvoicedAgg._sum.amount ?? 0);
+      const unpaidTotal = Number(unpaidAgg._sum.amount ?? 0);
+      const creditSum = creditPipe.creditData.summary;
+
+      const topOverdue = creditPipe.creditData.chemists
+        .filter((c) => c.totalOutstanding > 0)
+        .sort((a, b) => b.totalOutstanding - a.totalOutstanding)
+        .slice(0, 5);
 
       metrics.activeEmployees = activeEmployees;
-      metrics.mtdOrders = mtdOrders;
+      metrics.todayVisits = todayVisits;
       metrics.mtdVisits = mtdVisits;
-      metrics.mtdCollections = Number(mtdCollectionAgg._sum.amount ?? 0);
+      metrics.mtdOrders = mtdOrders;
+      metrics.mtdInvoicedRevenue = Math.round(mtdRevenue);
+      metrics.todaysCollection = Math.round(todayColl);
+      metrics.mtdCollections = Math.round(mtdColl);
       metrics.unpaidInvoicesCount = unpaidAgg._count;
-      metrics.unpaidInvoicesTotal = Number(unpaidAgg._sum.amount ?? 0);
+      metrics.unpaidInvoicesTotal = Math.round(unpaidTotal);
       metrics.pendingTourApprovals = pendingTours;
-      metrics.pendingExpenseApprovals = pendingExpenses;
-      metrics.lowStockSkus = lowStock;
+      metrics.pendingExpenseApprovals = pendingExpAgg._count;
+      metrics.lowStockSkus = lowStockProducts.length;
+
+      addIntentFact(
+        "COLLECTIONS",
+        `Collections: Today ${formatInr(todayColl)}, MTD ${formatInr(mtdColl)}. Total Chemist Outstanding: ${formatInr(creditSum.totalOutstanding)} (0-30d: ${formatInr(creditSum.aging0To30)}, 31-60d: ${formatInr(creditSum.aging31To60)}, 61-90d: ${formatInr(creditSum.aging61To90)}, 90+d: ${formatInr(creditSum.aging90Plus)}).`
+      );
+      addCard("COLLECTIONS", { label: "Today Collection", value: formatInr(todayColl), tone: "good" });
+      addCard("COLLECTIONS", { label: "MTD Collection", value: formatInr(mtdColl), tone: "good" });
+      addCard("COLLECTIONS", { label: "Total Outstanding", value: formatInr(creditSum.totalOutstanding), tone: creditSum.totalOutstanding > 0 ? "warn" : "good" });
+      addTable("COLLECTIONS", {
+        title: "Top Overdue Chemists",
+        columns: ["Chemist", "Territory", "Outstanding", "Unpaid Inv"],
+        rows: topOverdue.map((c) => [c.chemistName, c.territoryName, formatInr(c.totalOutstanding), String(c.unpaidInvoicesCount)]),
+      });
+
+      addIntentFact(
+        "INVOICES",
+        `Invoices: ${unpaidAgg._count} unpaid invoice(s) totaling ${formatInr(unpaidTotal)}; ${paidAgg._count} paid invoice(s) totaling ${formatInr(Number(paidAgg._sum.amount ?? 0))}. MTD invoiced: ${mtdInvoicedAgg._count} bills (${formatInr(mtdRevenue)}).`
+      );
+      addCard("INVOICES", { label: "Unpaid Invoices", value: `${unpaidAgg._count} (${formatInr(unpaidTotal)})`, tone: unpaidAgg._count > 0 ? "warn" : "good" });
+      addCard("INVOICES", { label: "MTD Invoiced", value: `${mtdInvoicedAgg._count} (${formatInr(mtdRevenue)})`, tone: "good" });
+
+      addIntentFact(
+        "ORDERS_SALES",
+        `Orders & Sales MTD: ${mtdOrders} active orders booked, ${mtdInvoicedAgg._count} invoices generating ${formatInr(mtdRevenue)}.`
+      );
+      addCard("ORDERS_SALES", { label: "MTD Orders", value: String(mtdOrders), tone: "default" });
+      addCard("ORDERS_SALES", { label: "MTD Revenue", value: formatInr(mtdRevenue), tone: "good" });
+
+      addIntentFact(
+        "TOURS_VISITS",
+        `Field Operations: ${todayVisits} visits today, ${mtdVisits} visits MTD, ${pendingTours} Tour Plan(s) pending approval.`
+      );
+      addCard("TOURS_VISITS", { label: "Today Visits", value: String(todayVisits), tone: "default" });
+      addCard("TOURS_VISITS", { label: "Pending Tours", value: String(pendingTours), tone: pendingTours > 0 ? "warn" : "good" });
+
+      addIntentFact(
+        "EXPENSES",
+        `Expenses: ${pendingExpAgg._count} pending approval(s) totaling ${formatInr(Number(pendingExpAgg._sum.amount ?? 0))}.`
+      );
+      addIntentFact(
+        "HR_ATTENDANCE",
+        `Staffing Today: ${todayPresent}/${activeEmployees} checked in; ${pendingLeaves} leave request(s) pending.`
+      );
+      addIntentFact(
+        "STOCK_PRODUCTS",
+        `Low Stock Alerts (${lowStockProducts.length} <= 50 units): ${
+          lowStockProducts.length > 0
+            ? lowStockProducts.map((p) => `${p.name} [${p.sku}]: ${p.stockQty}`).join("; ")
+            : "All tracked products have > 50 units in stock."
+        }`
+      );
+      addTable("STOCK_PRODUCTS", {
+        title: "Low Stock Inventory Alerts",
+        columns: ["Product", "SKU", "Stock Qty", "MRP"],
+        rows: lowStockProducts.map((p) => [p.name, p.sku, String(p.stockQty), p.mrp ? formatInr(Number(p.mrp)) : "N/A"]),
+      });
 
       highlights.push(
-        `Company MTD: ${mtdOrders} active orders, ${mtdVisits} field visits, ${formatInr(Number(mtdCollectionAgg._sum.amount ?? 0))} collected`,
-        `Open approvals: ${pendingTours} tour plans, ${pendingExpenses} expenses; ${unpaidAgg._count} unpaid invoices (${formatInr(Number(unpaidAgg._sum.amount ?? 0))})`,
-        `${lowStock} products at <= 50 stock units`
+        `MTD Revenue: ${formatInr(mtdRevenue)} across ${mtdOrders} orders; Collections: ${formatInr(todayColl)} today / ${formatInr(mtdColl)} MTD`,
+        `Unpaid Invoices: ${unpaidAgg._count} (${formatInr(unpaidTotal)}); Pending Approvals: ${pendingTours} tours, ${pendingExpAgg._count} expenses, ${pendingLeaves} leaves`
       );
 
       if (role === Role.ADMIN) {
@@ -624,12 +974,33 @@ export class InternalAiService {
         const k = movement.overview.kpis;
         metrics.trackedChemistPairs = k.totalInvoicedPairs;
         metrics.auditedChemistPairs = k.auditedPairs;
-        metrics.totalInvoicedChemistUnits = k.totalSuppliedUnits;
-        metrics.estimatedChemistSoldUnits = k.totalMovedUnits;
+        metrics.totalSuppliedUnits = k.totalSuppliedUnits;
+        metrics.totalMovedUnits = k.totalMovedUnits;
+        metrics.overallSellThroughPct = k.overallSellThroughPct;
         metrics.stockOutReorderAlerts = k.stockOutReorderCount;
-        highlights.push(
-          `Admin Chemist Leftover Movement Tracker: ${k.auditedPairs}/${k.totalInvoicedPairs} chemist-product pairs audited, ${k.totalMovedUnits} units moved out of ${k.totalSuppliedUnits} supplied (${k.overallSellThroughPct}% sell-through), ${k.stockOutReorderCount} stock-out reorder alerts`
+
+        const urgentReorders = movement.overview.items
+          .filter((item) => item.movementStatus === "STOCK_OUT_REORDER" || item.movementStatus === "LOW_STOCK")
+          .slice(0, 5);
+
+        addIntentFact(
+          "CHEMIST_MOVEMENT",
+          `Admin Chemist Leftover & Movement: ${k.auditedPairs}/${k.totalInvoicedPairs} chemist-product pairs audited (${k.auditCoveragePct}% coverage). Supplied: ${k.totalSuppliedUnits} units, Estimated Sold/Moved: ${k.totalMovedUnits} units (${k.overallSellThroughPct}% sell-through), Latest Leftover: ${k.totalLatestLeftoverUnits} units. Alerts: ${k.stockOutReorderCount} stock-out reorders, ${k.lowStockCount} low stock, ${k.discrepancyCount} discrepancies.`
         );
+        addCard("CHEMIST_MOVEMENT", { label: "Audit Coverage", value: `${k.auditedPairs}/${k.totalInvoicedPairs} (${k.auditCoveragePct}%)`, tone: "default" });
+        addCard("CHEMIST_MOVEMENT", { label: "Estimated Sold", value: `${k.totalMovedUnits} (${k.overallSellThroughPct}%)`, tone: "good" });
+        addCard("CHEMIST_MOVEMENT", { label: "Stock-Out Alerts", value: String(k.stockOutReorderCount), tone: k.stockOutReorderCount > 0 ? "danger" : "good" });
+        addTable("CHEMIST_MOVEMENT", {
+          title: "Urgent Chemist Leftover & Reorder Items",
+          columns: ["Chemist", "Product", "Leftover", "Moved", "Sell-Through"],
+          rows: urgentReorders.map((r) => [
+            r.chemistName,
+            r.productName,
+            String(r.latestLeftoverQty ?? 0),
+            `${r.cumulativeMovedUnits}/${r.totalSuppliedUnits}`,
+            `${r.sellThroughPct ?? 0}%`,
+          ]),
+        });
       }
     }
 
@@ -640,8 +1011,8 @@ export class InternalAiService {
       ownTerritoryIds,
       teamIds,
       distributorId: userRow?.distributor?.id,
-      doctorId: userRow?.doctor?.id,
       accessibleModules,
+      creditByChemistId,
     });
 
     return {
@@ -650,8 +1021,12 @@ export class InternalAiService {
       scopeLabel: roleScopeDescription(role),
       asOfIst,
       currentPath,
+      intents,
       restrictedNotices,
       metrics,
+      intentAnswers,
+      intentMetrics,
+      intentTables,
       highlights,
       searchMatches,
       accessibleModules,
@@ -682,8 +1057,8 @@ export class InternalAiService {
           stream: false,
           messages,
           options: {
-            temperature: 0.2,
-            num_predict: 450,
+            temperature: 0.1,
+            num_predict: 500,
             num_ctx: 4096,
           },
         }),
@@ -715,8 +1090,12 @@ export class InternalAiService {
     message: string;
     history?: AiChatHistoryMessage[];
     currentPath?: string;
+    mode?: AiAnalysisMode;
   }): Promise<InternalAiAnswer> {
+    const startedAt = Date.now();
+    const mode: AiAnalysisMode = params.mode === "DEEP" ? "DEEP" : "QUICK";
     const configuredModel = getConfiguredModel();
+
     const scopeCheck = evaluateInternalScope(params.message);
     if (!scopeCheck.allowed) {
       const refusal =
@@ -728,65 +1107,107 @@ export class InternalAiService {
         modelUsed: "scope-guard",
         configuredModel,
         engine: "SCOPE_GUARD",
+        mode,
         blocked: true,
         role: params.user.role,
         scopeLabel: roleScopeDescription(params.user.role),
+        latencyMs: Date.now() - startedAt,
+        reasoningSteps: [`Evaluated prompt scope -> Blocked (${scopeCheck.reason})`],
+        metricsCards: [],
+        tables: [],
+        followUpPrompts: buildRoleStarterPrompts(params.user.role).slice(0, 3),
         searchMatches: [],
         suggestedModules: [],
       };
     }
 
-    const context = await this.buildScopedContext(params.user, params.message, params.currentPath);
+    const { effectiveQuery, carriedTokens } = resolveFollowUpQuery(
+      params.message,
+      params.history || []
+    );
+
+    const context = await this.buildScopedContext(
+      params.user,
+      effectiveQuery,
+      params.currentPath
+    );
+
+    const structured = buildPreciseInternalAnswer(params.message, context, mode);
+    const hasSpecificFacts =
+      context.searchMatches.some((m) => m.kind !== "MODULE") ||
+      context.intents.some((i) => i !== "OVERVIEW" && (context.intentAnswers[i]?.length ?? 0) > 0);
+
+    const reasoningSteps: string[] = [
+      `Enforced RBAC scope for ${params.user.role}`,
+      carriedTokens.length > 0
+        ? `Resolved multi-turn follow-up entity: ${carriedTokens.join(", ")}`
+        : `Classified intents: ${context.intents.join(", ")}`,
+      `Searched permitted PostgreSQL records (${context.searchMatches.length} match${context.searchMatches.length === 1 ? "" : "es"}, ${structured.tables.length} table${structured.tables.length === 1 ? "" : "s"})`,
+    ];
+
     const probe = await this.probeOllamaTags();
     const candidateModels = probe.reachable
       ? pickPreferredOllamaModels(configuredModel, probe.models)
       : [];
 
-    const systemPrompt = buildSystemPrompt(context);
+    if (!hasSpecificFacts && candidateModels.length > 0) {
+      const systemPrompt = buildSystemPrompt(context, mode);
+      for (const candidate of candidateModels) {
+        const result = await this.callOllamaChat(
+          candidate,
+          systemPrompt,
+          params.history || [],
+          params.message
+        );
+        if (result.ok && (hasAnyNumericToken(result.content) || !hasAnyNumericToken(structured.reply))) {
+          const suggestedModules = context.accessibleModules
+            .filter(
+              (m) =>
+                result.content.toLowerCase().includes(m.href.toLowerCase()) ||
+                result.content.toLowerCase().includes(m.label.toLowerCase())
+            )
+            .slice(0, 3);
 
-    for (const candidate of candidateModels) {
-      const result = await this.callOllamaChat(
-        candidate,
-        systemPrompt,
-        params.history || [],
-        params.message
-      );
-      if (result.ok) {
-        const suggestedModules = context.accessibleModules
-          .filter(
-            (m) =>
-              result.content.toLowerCase().includes(m.href.toLowerCase()) ||
-              result.content.toLowerCase().includes(m.label.toLowerCase())
-          )
-          .slice(0, 3);
-
-        return {
-          reply: result.content,
-          speechText: formatForSpeech(result.content),
-          modelUsed: candidate,
-          configuredModel,
-          engine: "OLLAMA",
-          blocked: false,
-          role: params.user.role,
-          scopeLabel: context.scopeLabel,
-          searchMatches: context.searchMatches,
-          suggestedModules,
-        };
+          reasoningSteps.push(`Synthesized ${mode} answer via ${candidate}`);
+          return {
+            reply: result.content,
+            speechText: formatForSpeech(result.content),
+            modelUsed: candidate,
+            configuredModel,
+            engine: "OLLAMA",
+            mode,
+            blocked: false,
+            role: params.user.role,
+            scopeLabel: context.scopeLabel,
+            latencyMs: Date.now() - startedAt,
+            reasoningSteps,
+            metricsCards: structured.metricsCards,
+            tables: structured.tables,
+            followUpPrompts: structured.followUpPrompts,
+            searchMatches: context.searchMatches,
+            suggestedModules,
+          };
+        }
       }
     }
 
-    const reply = buildGroundedFallbackAnswer(params.message, context);
+    reasoningSteps.push(`Compiled verified ${mode} answer directly from live Trend MR data`);
     const suggestedModules = context.accessibleModules.slice(0, 3);
-
     return {
-      reply,
-      speechText: formatForSpeech(reply),
-      modelUsed: "internal-search-engine",
+      reply: structured.reply,
+      speechText: formatForSpeech(structured.reply),
+      modelUsed: "precision-gemini-engine",
       configuredModel,
       engine: "INTERNAL_SEARCH_ENGINE",
+      mode,
       blocked: false,
       role: params.user.role,
       scopeLabel: context.scopeLabel,
+      latencyMs: Date.now() - startedAt,
+      reasoningSteps,
+      metricsCards: structured.metricsCards,
+      tables: structured.tables,
+      followUpPrompts: structured.followUpPrompts,
       searchMatches: context.searchMatches,
       suggestedModules,
     };

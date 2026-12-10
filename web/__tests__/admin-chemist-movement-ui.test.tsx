@@ -229,4 +229,128 @@ describe("Admin ChemistMovementTracker UI", () => {
     expect(within(dialog).queryByText("Counted: 2 left")).not.toBeInTheDocument();
     expect(within(dialog).getByText("INV-001")).toBeInTheDocument();
   });
+
+  it("renders Admin Executive Decision Brief, triage cards, Priority Actions tab, and Territory scorecard", async () => {
+    mockedGet.mockResolvedValue({
+      data: {
+        data: {
+          overview: {
+            generatedAt: "2026-12-10T00:00:00Z",
+            kpis: {
+              totalInvoicedPairs: 2,
+              auditedPairs: 2,
+              unauditedPairs: 0,
+              auditCoveragePct: 100,
+              totalChemistsInvoiced: 2,
+              totalSuppliedUnits: 30,
+              totalMovedUnits: 25,
+              totalLatestLeftoverUnits: 5,
+              overallSellThroughPct: 83.3,
+              stockOutReorderCount: 1,
+              lowStockCount: 1,
+              discrepancyCount: 0,
+              totalInvoicedValue: 3000,
+              estimatedMovedValueTotal: 2500,
+              estimatedLeftoverValueTotal: 500,
+              slowMovingCount: 0,
+              staleAuditCount: 0,
+              suggestedTotalReorderUnits: 45,
+            },
+            insights: {
+              slowMovingCapitalValue: 0,
+              oldestUnauditedDays: 0,
+              topTerritoryName: "Pune North",
+              laggingAuditTerritoryName: null,
+              headlineBullets: [
+                "2/2 invoiced pairs audited (100% coverage); ₹2.5K realized movement vs ₹500 sitting in chemist stock.",
+              ],
+            },
+            items: [
+              {
+                key: "c-9::p-9",
+                chemistId: "c-9",
+                chemistName: "MedPlus Pune",
+                chemistArea: "Kothrud",
+                territoryId: "t-9",
+                territoryName: "Pune North",
+                region: "West",
+                productId: "p-9",
+                productName: "CardioMax 10",
+                sku: "CM-10",
+                packSize: "10s",
+                invoiceCount: 1,
+                totalInvoicedBilled: 15,
+                totalInvoicedFree: 0,
+                totalSuppliedUnits: 15,
+                invoicedToLatestAuditUnits: 15,
+                invoicedAfterLatestAuditUnits: 0,
+                netInvoicedValue: 1500,
+                estimatedMovedValue: 1500,
+                estimatedLeftoverValue: 0,
+                firstInvoiceDate: "2026-12-01T10:00:00Z",
+                lastInvoiceDate: "2026-12-01T10:00:00Z",
+                lastInvoiceNo: "INV-900",
+                auditsCount: 1,
+                latestAuditId: "a-9",
+                latestVisitId: "v-9",
+                latestAuditedAt: "2026-12-09T10:00:00Z",
+                latestAuditedByMr: "Rohit",
+                latestNotes: "Stock empty",
+                previousLeftoverQty: null,
+                latestLeftoverQty: 0,
+                estimatedShelfUnits: 0,
+                cumulativeMovedUnits: 15,
+                recentMovedUnits: 15,
+                dailyMoveRate: 1.88,
+                estimatedDaysLeft: 0,
+                suggestedReorderQty: 57,
+                sellThroughPct: 100,
+                movementStatus: "STOCK_OUT_REORDER",
+                priorityReason: "0 shelf units remaining — suggest reordering ~57 units.",
+                timeline: [],
+              },
+            ],
+            byChemist: [],
+            byProduct: [],
+            byTerritory: [
+              {
+                territoryId: "t-9",
+                territoryName: "Pune North",
+                region: "West",
+                chemistsCount: 2,
+                invoicedPairsCount: 2,
+                auditedPairsCount: 2,
+                unauditedPairsCount: 0,
+                auditCoveragePct: 100,
+                totalSuppliedUnits: 30,
+                totalMovedUnits: 25,
+                totalLatestLeftoverUnits: 5,
+                overallSellThroughPct: 83.3,
+                netInvoicedValue: 3000,
+                estimatedMovedValue: 2500,
+                estimatedLeftoverValue: 500,
+                stockOutReorderCount: 1,
+                lowStockCount: 1,
+                slowMovingCount: 0,
+                discrepancyCount: 0,
+              },
+            ],
+          },
+          filteredItems: [],
+          filterOptions: { territories: [], chemists: [], products: [] },
+        },
+      },
+    });
+
+    render(<ChemistMovementTracker />);
+    expect(await screen.findByText(/Admin Executive Analysis Brief/i)).toBeInTheDocument();
+    expect(screen.getByText(/Top Velocity: Pune North/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Priority Actions/i }));
+    expect(await screen.findByText(/Immediate Refill \/ Reorder Queue/i)).toBeInTheDocument();
+    expect(screen.getByText(/\+57 units/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /By Territory/i }));
+    expect(await screen.findByText("Pune North")).toBeInTheDocument();
+  });
 });

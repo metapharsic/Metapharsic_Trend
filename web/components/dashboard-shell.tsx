@@ -342,6 +342,23 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                       const { href, label, isArtifact } = item;
                       const Icon = getNavIcon(item.icon);
                       const active = pathname === href;
+                      const isPhoneDisabledAi = href === "/ai-assistant";
+                      if (isPhoneDisabledAi) {
+                        return (
+                          <div
+                            key={href + label}
+                            aria-disabled="true"
+                            title="AI Search is grayed out on phone screens so it never interferes with controls"
+                            className="flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-medium text-gray-400 bg-gray-100/70 opacity-50 grayscale cursor-not-allowed pointer-events-none select-none"
+                          >
+                            <Icon size={16} className="shrink-0 text-gray-400" />
+                            <span className="truncate flex-1">{label}</span>
+                            <span className="text-[8px] font-bold px-1.5 py-0.5 rounded bg-gray-200 text-gray-500">
+                              Desktop
+                            </span>
+                          </div>
+                        );
+                      }
                       return (
                         <Link
                           key={href + label}
@@ -501,7 +518,11 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                   if (e.key === "Enter") {
                     if (navSearchResults.length > 0) {
                       goToSearchResult(navSearchResults[0].href);
-                    } else if (navSearch.trim().length >= 2) {
+                    } else if (
+                      navSearch.trim().length >= 2 &&
+                      typeof window !== "undefined" &&
+                      window.innerWidth >= 768
+                    ) {
                       setAiQuickQuery(navSearch.trim());
                       setNavSearchOpen(false);
                     }
@@ -546,7 +567,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                     setAiQuickQuery(navSearch.trim());
                     setNavSearchOpen(false);
                   }}
-                  className="w-full flex items-center justify-between px-3.5 py-2.5 text-xs font-bold text-indigo-700 bg-indigo-50/80 hover:bg-indigo-100 border-t border-indigo-100 text-left transition-colors"
+                  className="hidden md:flex w-full items-center justify-between px-3.5 py-2.5 text-xs font-bold text-indigo-700 bg-indigo-50/80 hover:bg-indigo-100 border-t border-indigo-100 text-left transition-colors"
                 >
                   <span className="flex items-center gap-2 truncate">
                     <Sparkles size={14} className="shrink-0 text-indigo-600" />
@@ -554,6 +575,16 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                   </span>
                   <span className="text-[10px] font-mono uppercase text-indigo-600 shrink-0 ml-2">Speak</span>
                 </button>
+                <div
+                  aria-disabled="true"
+                  className="flex md:hidden w-full items-center justify-between px-3.5 py-2 text-[11px] font-semibold text-gray-400 bg-gray-100 border-t border-gray-200 opacity-55 grayscale pointer-events-none select-none"
+                >
+                  <span className="flex items-center gap-1.5">
+                    <Sparkles size={13} className="shrink-0 text-gray-400" />
+                    <span>AI Search disabled on phone</span>
+                  </span>
+                  <span className="text-[9px] uppercase">Desktop Only</span>
+                </div>
               </div>
             )}
           </div>
@@ -603,14 +634,22 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               </Link>
             )}
 
-            {/* Internal AI Search & Voice-Over Shortcut — Available for all authenticated users */}
+            {/* Internal AI Search & Voice-Over — Active on Tablet/Desktop, Grayed Out & Disabled on Phone */}
+            <span
+              aria-disabled="true"
+              title="AI Search is grayed out on phone screens so it never interferes with controls"
+              className="inline-flex md:hidden items-center gap-1 px-2 py-1.5 rounded-xl bg-gray-100 text-gray-400 border border-gray-200 text-[11px] font-semibold opacity-50 grayscale cursor-not-allowed pointer-events-none select-none shrink-0"
+            >
+              <Sparkles size={13} className="text-gray-400 shrink-0" />
+              <span>AI Search</span>
+            </span>
             <Link
               href="/ai-assistant"
-              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold transition-all shrink-0"
+              className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold transition-all shrink-0"
               title="Open Internal AI Search & Voice-Over"
             >
               <Sparkles size={14} className="text-indigo-600 shrink-0" />
-              <span className="hidden md:inline">AI Search &amp; Voice</span>
+              <span>AI Search &amp; Voice</span>
             </Link>
 
             {/* System Health Sentinel Pill */}

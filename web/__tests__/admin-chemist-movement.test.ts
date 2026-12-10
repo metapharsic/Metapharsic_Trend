@@ -211,9 +211,18 @@ describe("Admin-Only Chemist Leftover Stock & Item Movement Progress", () => {
     )!;
     expect(glucoChemist1.movementStatus).toBe("STOCK_OUT_REORDER");
     expect(glucoChemist1.sellThroughPct).toBe(100);
+    expect(glucoChemist1.suggestedReorderQty).toBeGreaterThan(0);
+    expect(glucoChemist1.estimatedMovedValue).toBeGreaterThan(0);
+    expect(glucoChemist1.estimatedLeftoverValue).toBe(0);
+    expect(glucoChemist1.priorityReason).toContain("0 shelf units remaining");
 
     expect(overview.byChemist).toHaveLength(2);
     expect(overview.byProduct).toHaveLength(2);
+    expect(overview.byTerritory).toHaveLength(1);
+    expect(overview.byTerritory![0].territoryName).toBe("Hyderabad West");
+    expect(overview.byTerritory![0].unauditedPairsCount).toBe(1);
+    expect(overview.insights?.headlineBullets.length).toBeGreaterThanOrEqual(2);
+    expect(overview.kpis.suggestedTotalReorderUnits).toBeGreaterThan(0);
   });
 
   it("generates watermarked XLSX, CSV, and HTML exports cleanly for Admin", async () => {

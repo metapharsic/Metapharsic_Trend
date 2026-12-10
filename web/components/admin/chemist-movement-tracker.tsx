@@ -4,21 +4,25 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertTriangle,
   ArrowDownRight,
+  ArrowUpDown,
   ArrowUpRight,
-  Boxes,
   CheckCircle2,
   ChevronDown,
   ClipboardList,
   Clock,
   Download,
+  Eye,
   FileCode2,
   FileSpreadsheet,
   FileText,
+  Flame,
   Lock,
-  Package,
+  MapPin,
   Printer,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
+  Sparkles,
   Store,
   TrendingUp,
   X,
@@ -36,6 +40,14 @@ interface FilterOptions {
   chemists: Array<{ id: string; name: string; territoryName: string }>;
   products: Array<{ id: string; name: string; sku: string }>;
 }
+
+type SortKey =
+  | "PRIORITY"
+  | "SELL_THROUGH_DESC"
+  | "MOVED_UNITS_DESC"
+  | "SHELF_VALUE_DESC"
+  | "DAYS_LEFT_ASC"
+  | "REORDER_DESC";
 
 const STATUS_META: Record<MovementStatus, { label: string; badgeClass: string }> = {
   STOCK_OUT_REORDER: {
@@ -151,12 +163,13 @@ export function ChemistMovementTracker() {
   const [forbidden, setForbidden] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const [tab, setTab] = useState<"PAIRS" | "CHEMISTS" | "PRODUCTS">("PAIRS");
+  const [tab, setTab] = useState<"PAIRS" | "ACTIONS" | "TERRITORIES" | "CHEMISTS" | "PRODUCTS">("PAIRS");
   const [search, setSearch] = useState("");
   const [territoryId, setTerritoryId] = useState("");
   const [chemistId, setChemistId] = useState("");
   const [productId, setProductId] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
+  const [sortBy, setSortBy] = useState<SortKey>("PRIORITY");
 
   const [selectedPair, setSelectedPair] = useState<ChemistProductMovementRow | null>(null);
   const [timelineSearch, setTimelineSearch] = useState("");
@@ -164,6 +177,19 @@ export function ChemistMovementTracker() {
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement>(null);
+
+  const hasActiveFilters = Boolean(
+    search.trim() || territoryId || chemistId || productId || (statusFilter && statusFilter !== "ALL")
+  );
+
+  const resetAllFilters = () => {
+    setSearch("");
+    setTerritoryId("");
+    setChemistId("");
+    setProductId("");
+    setStatusFilter("ALL");
+    setSortBy("PRIORITY");
+  };
 
   const buildQueryString = useCallback(
     (format?: string) => {
@@ -244,6 +270,28 @@ export function ChemistMovementTracker() {
     }
   };
 
+  const sortedItems = useMemo(() => {
+    const list = [...filteredItems];
+    switch (sortBy) {
+      case "SELL_THROUGH_DESC":
+        return list.sort((a, b) => (b.sellThroughPct ?? -1) - (a.sellThroughPct ?? -1));
+      case "MOVED_UNITS_DESC":
+        return list.sort((a, b) => b.cumulativeMovedUnits - a.cumulativeMovedUnits);
+      case "SHELF_VALUE_DESC":
+        return list.sort(
+          (a, b) =>
+            (b.estimatedLeftoverValue ?? b.netInvoicedValue) -
+            (a.estimatedLeftoverValue ?? a.netInvoicedValue)
+        );
+      case "DAYS_LEFT_ASC":
+        return list.sort((a, b) => (a.estimatedDaysLeft ?? 9999) - (b.estimatedDaysLeft ?? 9999));
+      case "REORDER_DESC":
+        return list.sort((a, b) => (b.suggestedReorderQty ?? 0) - (a.suggestedReorderQty ?? 0));
+      default:
+        return list;
+    }
+  }, [filteredItems, sortBy]);
+
   const filteredChemistsSummary = useMemo(() => {
     if (!overview) return [];
     const q = search.trim().toLowerCase();
@@ -271,6 +319,37 @@ export function ChemistMovementTracker() {
       return true;
     });
   }, [overview, productId, search]);
+
+  const filteredTerritorySummary = useMemo(() => {
+    const list = overview?.byTerritory ?? [];
+    const q = search.trim().toLowerCase();
+    return list.filter((t) => {
+      if (territoryId && t.territoryId !== territoryId) return false;
+      if (q) {
+        return (
+          t.territoryName.toLowerCase().includes(q) ||
+          t.region.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [overview, territoryId, search]);
+
+  const actionQueues = useMemo(() => {
+    const items = overview?.items ?? [];
+    return {
+      reorders: items.filter(
+        (i) => i.movementStatus === "STOCK_OUT_REORDER" || i.movementStatus === "LOW_STOCK"
+      ),
+      slowMoving: items
+        .filter((i) => i.movementStatus === "SLOW_MOVING")
+        .sort((a, b) => (b.estimatedLeftoverValue ?? 0) - (a.estimatedLeftoverValue ?? 0)),
+      blindSpots: items
+        .filter((i) => i.movementStatus === "UNAUDITED" || (i.daysSinceLastAudit ?? 0) >= 15)
+        .sort((a, b) => (b.daysSinceLastInvoice ?? 0) - (a.daysSinceLastInvoice ?? 0)),
+      discrepancies: items.filter((i) => i.movementStatus === "COUNT_DISCREPANCY"),
+    };
+  }, [overview]);
 
   const drawerTimeline = useMemo(() => {
     if (!selectedPair) return [];
@@ -301,22 +380,27 @@ export function ChemistMovementTracker() {
   }
 
   const kpis = overview?.kpis;
+  const insights = overview?.insights;
+  const movedValTotal = kpis?.estimatedMovedValueTotal ?? 0;
+  const shelfValTotal = kpis?.estimatedLeftoverValueTotal ?? 0;
+  const totalEvaluatedVal = movedValTotal + shelfValTotal;
+  const movedValPct = totalEvaluatedVal > 0 ? Math.round((movedValTotal / totalEvaluatedVal) * 100) : 0;
 
   return (
     <div className="min-h-screen bg-slate-50/60 pb-20">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 space-y-6">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 space-y-5">
         {/* Hero Header */}
         <div className="rounded-3xl bg-gradient-to-br from-slate-900 via-slate-900 to-slate-800 p-6 sm:p-8 text-white shadow-xl">
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
             <div>
               <div className="inline-flex items-center gap-2 rounded-full bg-amber-400/15 border border-amber-400/30 px-3 py-1 text-[11px] font-bold text-amber-300 mb-3">
-                <ShieldCheck size={12} /> ADMIN EXCLUSIVE · INVOICED CHEMIST STOCK LEDGER
+                <ShieldCheck size={12} /> ADMIN EXCLUSIVE · INVOICED CHEMIST STOCK INTELLIGENCE
               </div>
               <h1 className="text-xl sm:text-2xl font-display font-bold tracking-tight">
                 Chemist Leftover &amp; Item Movement Progress
               </h1>
               <p className="text-slate-400 text-sm mt-1">
-                Track physical MR shelf counts against invoiced supplies, measure sell-through velocity, and spot immediate reorder opportunities
+                Executive control room: compare physical MR counts vs invoiced stock, isolate slow capital on shelves, and spot immediate refills
               </p>
             </div>
 
@@ -376,7 +460,7 @@ export function ChemistMovementTracker() {
                       onClick={() => handleExport("HTML")}
                       className="w-full px-3.5 py-2 text-left text-xs hover:bg-indigo-50 flex items-center gap-2.5 cursor-pointer"
                     >
-                      <FileCode2 size={14} className="text-indigo-600" /> HTML Audit Report
+                      <FileCode2 size={14} className="text-indigo-600" /> HTML Executive Report
                     </button>
                     <button
                       type="button"
@@ -433,7 +517,7 @@ export function ChemistMovementTracker() {
                   {kpis.totalLatestLeftoverUnits.toLocaleString("en-IN")}
                 </p>
                 <p className="text-[10px] text-slate-400 mt-0.5">
-                  Across {kpis.auditedPairs} audited chemist SKUs
+                  Est. Shelf Capital: {currencyCompact(shelfValTotal)}
                 </p>
               </div>
 
@@ -455,12 +539,165 @@ export function ChemistMovementTracker() {
                   {kpis.stockOutReorderCount} SKUs
                 </p>
                 <p className="text-[10px] text-slate-400 mt-0.5">
-                  {kpis.lowStockCount} low stock · {kpis.discrepancyCount} review
+                  {kpis.lowStockCount} low stock · ~{kpis.suggestedTotalReorderUnits ?? 0} refill units
                 </p>
               </button>
             </div>
           )}
         </div>
+
+        {/* Admin Executive Decision Brief & Capital Split + Quick Triage */}
+        {kpis && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            {/* Decision Briefing Card */}
+            <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-2xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-800">
+                  <Sparkles size={14} className="text-amber-500" />
+                  <span>Admin Executive Analysis Brief</span>
+                </div>
+                {insights?.topTerritoryName && (
+                  <span className="text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                    Top Velocity: {insights.topTerritoryName}
+                  </span>
+                )}
+              </div>
+
+              {/* Financial Movement Bar */}
+              {totalEvaluatedVal > 0 && (
+                <div className="bg-slate-50 rounded-xl p-3 border border-slate-200/70 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs font-semibold">
+                    <span className="text-emerald-700">
+                      Realized Sold-Through: {currencyCompact(movedValTotal)} ({movedValPct}%)
+                    </span>
+                    <span className="text-slate-600">
+                      Shelf Stock Value: {currencyCompact(shelfValTotal)} ({100 - movedValPct}%)
+                    </span>
+                  </div>
+                  <div className="w-full h-2.5 rounded-full bg-amber-100 overflow-hidden flex">
+                    <div
+                      className="h-full bg-emerald-500 transition-all"
+                      style={{ width: `${movedValPct}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Plain-English Insights */}
+              {insights?.headlineBullets && insights.headlineBullets.length > 0 && (
+                <ul className="space-y-1.5 text-xs text-slate-600">
+                  {insights.headlineBullets.map((line, idx) => (
+                    <li key={idx} className="flex items-start gap-2">
+                      <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-slate-400 shrink-0" />
+                      <span>{line}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            {/* 4 One-Click Action Triage Cards */}
+            <div className="lg:col-span-5 grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setTab("PAIRS");
+                  setStatusFilter((s) => (s === "STOCK_OUT_REORDER" ? "ALL" : "STOCK_OUT_REORDER"));
+                }}
+                className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+                  statusFilter === "STOCK_OUT_REORDER"
+                    ? "bg-red-50 border-red-300 ring-1 ring-red-200"
+                    : "bg-white border-slate-200 hover:border-red-200 hover:bg-red-50/40"
+                }`}
+              >
+                <div className="flex items-center justify-between text-red-700 text-xs font-bold">
+                  <span>1. Stock-Outs</span>
+                  <Flame size={14} />
+                </div>
+                <div className="text-xl font-display font-bold text-slate-900 mt-1 tabular-nums">
+                  {kpis.stockOutReorderCount}
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">
+                  Immediate refill orders
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setTab("PAIRS");
+                  setStatusFilter((s) => (s === "SLOW_MOVING" ? "ALL" : "SLOW_MOVING"));
+                }}
+                className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+                  statusFilter === "SLOW_MOVING"
+                    ? "bg-amber-50 border-amber-300 ring-1 ring-amber-200"
+                    : "bg-white border-slate-200 hover:border-amber-200 hover:bg-amber-50/40"
+                }`}
+              >
+                <div className="flex items-center justify-between text-amber-800 text-xs font-bold">
+                  <span>2. Slow Moving</span>
+                  <AlertTriangle size={14} />
+                </div>
+                <div className="text-xl font-display font-bold text-slate-900 mt-1 tabular-nums">
+                  {kpis.slowMovingCount ?? actionQueues.slowMoving.length}
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">
+                  {currencyCompact(insights?.slowMovingCapitalValue ?? 0)} stuck on shelf
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setTab("PAIRS");
+                  setStatusFilter((s) => (s === "UNAUDITED" ? "ALL" : "UNAUDITED"));
+                }}
+                className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+                  statusFilter === "UNAUDITED"
+                    ? "bg-sky-50 border-sky-300 ring-1 ring-sky-200"
+                    : "bg-white border-slate-200 hover:border-sky-200 hover:bg-sky-50/40"
+                }`}
+              >
+                <div className="flex items-center justify-between text-sky-700 text-xs font-bold">
+                  <span>3. Blind Spots</span>
+                  <Eye size={14} />
+                </div>
+                <div className="text-xl font-display font-bold text-slate-900 mt-1 tabular-nums">
+                  {kpis.unauditedPairs}
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">
+                  {kpis.staleAuditCount ? `${kpis.staleAuditCount} stale (>15d)` : "Unvisited by MR"}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setTab("PAIRS");
+                  setStatusFilter((s) =>
+                    s === "COUNT_DISCREPANCY" ? "ALL" : "COUNT_DISCREPANCY"
+                  );
+                }}
+                className={`rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+                  statusFilter === "COUNT_DISCREPANCY"
+                    ? "bg-purple-50 border-purple-300 ring-1 ring-purple-200"
+                    : "bg-white border-slate-200 hover:border-purple-200 hover:bg-purple-50/40"
+                }`}
+              >
+                <div className="flex items-center justify-between text-purple-700 text-xs font-bold">
+                  <span>4. Discrepancies</span>
+                  <ShieldCheck size={14} />
+                </div>
+                <div className="text-xl font-display font-bold text-slate-900 mt-1 tabular-nums">
+                  {kpis.discrepancyCount}
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">
+                  Count exceeds billed qty
+                </div>
+              </button>
+            </div>
+          </div>
+        )}
 
         {errorMsg && (
           <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700">
@@ -471,22 +708,44 @@ export function ChemistMovementTracker() {
         {/* Controls + Tabs Card */}
         <div className="bg-white rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden">
           <div className="p-4 sm:p-5 border-b border-slate-100 space-y-3">
-            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
               {/* View Tabs */}
-              <div className="inline-flex rounded-xl bg-slate-100 p-1 self-start">
+              <div className="flex flex-wrap rounded-xl bg-slate-100 p-1 self-start gap-1">
                 <button
                   type="button"
                   onClick={() => setTab("PAIRS")}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
                     tab === "PAIRS" ? "bg-white text-slate-900 shadow-xs" : "text-slate-500"
                   }`}
                 >
-                  <ClipboardList size={13} /> Item × Chemist Progress ({filteredItems.length})
+                  <ClipboardList size={13} /> Item × Chemist Progress ({sortedItems.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab("ACTIONS")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+                    tab === "ACTIONS" ? "bg-white text-slate-900 shadow-xs" : "text-slate-500"
+                  }`}
+                >
+                  <Flame size={13} className="text-amber-600" /> Priority Actions (
+                  {actionQueues.reorders.length +
+                    actionQueues.slowMoving.length +
+                    actionQueues.discrepancies.length}
+                  )
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab("TERRITORIES")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+                    tab === "TERRITORIES" ? "bg-white text-slate-900 shadow-xs" : "text-slate-500"
+                  }`}
+                >
+                  <MapPin size={13} /> By Territory ({filteredTerritorySummary.length})
                 </button>
                 <button
                   type="button"
                   onClick={() => setTab("CHEMISTS")}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
                     tab === "CHEMISTS" ? "bg-white text-slate-900 shadow-xs" : "text-slate-500"
                   }`}
                 >
@@ -495,7 +754,7 @@ export function ChemistMovementTracker() {
                 <button
                   type="button"
                   onClick={() => setTab("PRODUCTS")}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
                     tab === "PRODUCTS" ? "bg-white text-slate-900 shadow-xs" : "text-slate-500"
                   }`}
                 >
@@ -503,8 +762,8 @@ export function ChemistMovementTracker() {
                 </button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 flex-1 lg:max-w-2xl lg:justify-end">
-                <div className="w-full sm:w-64">
+              <div className="flex flex-wrap items-center gap-2 xl:justify-end">
+                <div className="w-full sm:w-56">
                   <ScrollSearchBar
                     value={search}
                     onChange={setSearch}
@@ -532,7 +791,7 @@ export function ChemistMovementTracker() {
                       aria-label="Filter by chemist"
                       value={chemistId}
                       onChange={(e) => setChemistId(e.target.value)}
-                      className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 max-w-[170px]"
+                      className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 max-w-[160px]"
                     >
                       <option value="">All Chemists</option>
                       {filterOptions.chemists.map((c) => (
@@ -545,7 +804,7 @@ export function ChemistMovementTracker() {
                       aria-label="Filter by medicine"
                       value={productId}
                       onChange={(e) => setProductId(e.target.value)}
-                      className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 max-w-[170px]"
+                      className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 max-w-[160px]"
                     >
                       <option value="">All Medicines</option>
                       {filterOptions.products.map((p) => (
@@ -555,6 +814,35 @@ export function ChemistMovementTracker() {
                       ))}
                     </select>
                   </>
+                )}
+
+                {tab === "PAIRS" && (
+                  <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2 py-1 text-xs">
+                    <ArrowUpDown size={12} className="text-slate-400" />
+                    <select
+                      aria-label="Sort movement rows"
+                      value={sortBy}
+                      onChange={(e) => setSortBy(e.target.value as SortKey)}
+                      className="bg-transparent text-xs font-semibold text-slate-700 focus:outline-none"
+                    >
+                      <option value="PRIORITY">Sort: Urgency Priority</option>
+                      <option value="SELL_THROUGH_DESC">Sort: Highest Sell-Through %</option>
+                      <option value="MOVED_UNITS_DESC">Sort: Most Units Moved</option>
+                      <option value="SHELF_VALUE_DESC">Sort: Highest Shelf Value ₹</option>
+                      <option value="DAYS_LEFT_ASC">Sort: Lowest Days Cover</option>
+                      <option value="REORDER_DESC">Sort: Largest Reorder Qty</option>
+                    </select>
+                  </div>
+                )}
+
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={resetAllFilters}
+                    className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 px-2.5 py-1.5 text-xs font-bold text-slate-700 cursor-pointer"
+                  >
+                    <RotateCcw size={12} /> Clear
+                  </button>
                 )}
               </div>
             </div>
@@ -600,13 +888,13 @@ export function ChemistMovementTracker() {
                     <th className="py-3 px-3 text-right">Leftover</th>
                     <th className="py-3 px-3 text-right">Moved</th>
                     <th className="py-3 px-3 text-left w-44">Movement Progress</th>
-                    <th className="py-3 px-3 text-right">Velocity</th>
-                    <th className="py-3 px-3 text-center">Status</th>
+                    <th className="py-3 px-3 text-right">Velocity / Reorder</th>
+                    <th className="py-3 px-3 text-center">Status &amp; Decision</th>
                     <th className="py-3 pr-5 pl-3 text-right">Record</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredItems.map((row) => {
+                  {sortedItems.map((row) => {
                     const meta = STATUS_META[row.movementStatus];
                     return (
                       <tr
@@ -639,11 +927,9 @@ export function ChemistMovementTracker() {
                               <div className="text-sm font-bold text-slate-900">
                                 {row.latestLeftoverQty}
                               </div>
-                              {row.invoicedAfterLatestAuditUnits > 0 && (
-                                <div className="text-[10px] text-sky-600 font-semibold">
-                                  +{row.invoicedAfterLatestAuditUnits} post-audit inv
-                                </div>
-                              )}
+                              <div className="text-[10px] text-slate-400">
+                                {currencyCompact(row.estimatedLeftoverValue ?? 0)} on shelf
+                              </div>
                             </>
                           ) : (
                             <span className="text-xs text-slate-400">—</span>
@@ -653,9 +939,9 @@ export function ChemistMovementTracker() {
                           <div className="text-sm font-bold text-emerald-700">
                             {row.auditsCount > 0 ? row.cumulativeMovedUnits : "—"}
                           </div>
-                          {row.auditsCount > 1 && row.recentMovedUnits !== null && (
-                            <div className="text-[10px] text-slate-400">
-                              Last visit: {row.recentMovedUnits} moved
+                          {row.auditsCount > 0 && (
+                            <div className="text-[10px] text-emerald-700/80">
+                              {currencyCompact(row.estimatedMovedValue ?? 0)} sold
                             </div>
                           )}
                         </td>
@@ -696,17 +982,27 @@ export function ChemistMovementTracker() {
                                   ? `~${row.estimatedDaysLeft}d left`
                                   : "0/day"}
                               </div>
+                              {(row.suggestedReorderQty ?? 0) > 0 && (
+                                <div className="mt-0.5 inline-block text-[10px] font-bold text-rose-700 bg-rose-50 px-1.5 py-0.2 rounded">
+                                  Refill +{row.suggestedReorderQty}
+                                </div>
+                              )}
                             </>
                           ) : (
                             <span className="text-slate-400">—</span>
                           )}
                         </td>
-                        <td className="py-3.5 px-3 text-center">
+                        <td className="py-3.5 px-3 text-center max-w-[200px]">
                           <span
                             className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${meta.badgeClass}`}
                           >
                             {meta.label}
                           </span>
+                          {row.priorityReason && (
+                            <div className="text-[10px] text-slate-500 mt-1 line-clamp-2" title={row.priorityReason}>
+                              {row.priorityReason}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3.5 pr-5 pl-3 text-right text-xs">
                           <div className="text-slate-600 font-medium">
@@ -719,7 +1015,7 @@ export function ChemistMovementTracker() {
                       </tr>
                     );
                   })}
-                  {filteredItems.length === 0 && (
+                  {sortedItems.length === 0 && (
                     <tr>
                       <td colSpan={9} className="py-14 text-center text-sm text-slate-400">
                         {loading ? "Loading chemist movement records…" : "No invoiced chemist records match your filter."}
@@ -731,7 +1027,224 @@ export function ChemistMovementTracker() {
             </div>
           )}
 
-          {/* Tab 2: By Chemist Summary */}
+          {/* Tab 2: Priority Action Queues */}
+          {tab === "ACTIONS" && (
+            <div className="p-5 grid grid-cols-1 lg:grid-cols-2 gap-4 bg-slate-50/50">
+              {/* Queue 1: Reorder Now */}
+              <div className="rounded-2xl border border-rose-200 bg-white overflow-hidden">
+                <div className="px-4 py-3 bg-rose-50 border-b border-rose-100 flex items-center justify-between">
+                  <span className="text-xs font-bold text-rose-900 flex items-center gap-1.5">
+                    <Flame size={14} className="text-rose-600" /> Immediate Refill / Reorder Queue ({actionQueues.reorders.length})
+                  </span>
+                </div>
+                <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
+                  {actionQueues.reorders.slice(0, 12).map((row) => (
+                    <button
+                      key={row.key}
+                      type="button"
+                      onClick={() => setSelectedPair(row)}
+                      className="w-full px-4 py-2.5 text-left hover:bg-rose-50/40 flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900 truncate">
+                          {row.chemistName} — {row.productName}
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate">
+                          {row.priorityReason}
+                        </div>
+                      </div>
+                      <span className="shrink-0 text-xs font-bold bg-rose-100 text-rose-800 px-2 py-1 rounded-lg">
+                        +{row.suggestedReorderQty ?? 0} units
+                      </span>
+                    </button>
+                  ))}
+                  {actionQueues.reorders.length === 0 && (
+                    <p className="p-6 text-center text-xs text-slate-400">No urgent refill items right now.</p>
+                  )}
+                </div>
+              </div>
+
+              {/* Queue 2: Slow-Moving Capital Watch */}
+              <div className="rounded-2xl border border-amber-200 bg-white overflow-hidden">
+                <div className="px-4 py-3 bg-amber-50 border-b border-amber-100 flex items-center justify-between">
+                  <span className="text-xs font-bold text-amber-900 flex items-center gap-1.5">
+                    <AlertTriangle size={14} className="text-amber-600" /> Slow-Moving Capital Watch ({actionQueues.slowMoving.length})
+                  </span>
+                </div>
+                <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
+                  {actionQueues.slowMoving.slice(0, 12).map((row) => (
+                    <button
+                      key={row.key}
+                      type="button"
+                      onClick={() => setSelectedPair(row)}
+                      className="w-full px-4 py-2.5 text-left hover:bg-amber-50/40 flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900 truncate">
+                          {row.chemistName} — {row.productName}
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate">{row.priorityReason}</div>
+                      </div>
+                      <span className="shrink-0 text-xs font-bold bg-amber-100 text-amber-900 px-2 py-1 rounded-lg">
+                        {currencyCompact(row.estimatedLeftoverValue ?? 0)}
+                      </span>
+                    </button>
+                  ))}
+                  {actionQueues.slowMoving.length === 0 && (
+                    <p className="p-6 text-center text-xs text-slate-400">No slow-moving stock alerts.</p>
+                  )}
+                </div>
+              </div>
+
+              {/* Queue 3: MR Audit Blind Spots */}
+              <div className="rounded-2xl border border-sky-200 bg-white overflow-hidden">
+                <div className="px-4 py-3 bg-sky-50 border-b border-sky-100 flex items-center justify-between">
+                  <span className="text-xs font-bold text-sky-900 flex items-center gap-1.5">
+                    <Eye size={14} className="text-sky-600" /> MR Leftover Audit Blind Spots ({actionQueues.blindSpots.length})
+                  </span>
+                </div>
+                <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
+                  {actionQueues.blindSpots.slice(0, 12).map((row) => (
+                    <button
+                      key={row.key}
+                      type="button"
+                      onClick={() => setSelectedPair(row)}
+                      className="w-full px-4 py-2.5 text-left hover:bg-sky-50/40 flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900 truncate">
+                          {row.chemistName} — {row.productName}
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate">
+                          {row.territoryName} · {row.totalSuppliedUnits} units supplied
+                        </div>
+                      </div>
+                      <span className="shrink-0 text-[11px] font-bold bg-sky-100 text-sky-800 px-2 py-1 rounded-lg">
+                        {row.auditsCount === 0
+                          ? `Unaudited (${row.daysSinceLastInvoice ?? 0}d)`
+                          : `Stale (${row.daysSinceLastAudit ?? 0}d)`}
+                      </span>
+                    </button>
+                  ))}
+                  {actionQueues.blindSpots.length === 0 && (
+                    <p className="p-6 text-center text-xs text-slate-400">All invoiced chemist pairs are freshly audited.</p>
+                  )}
+                </div>
+              </div>
+
+              {/* Queue 4: Audit Discrepancies */}
+              <div className="rounded-2xl border border-purple-200 bg-white overflow-hidden">
+                <div className="px-4 py-3 bg-purple-50 border-b border-purple-100 flex items-center justify-between">
+                  <span className="text-xs font-bold text-purple-900 flex items-center gap-1.5">
+                    <ShieldCheck size={14} className="text-purple-600" /> Count Discrepancies ({actionQueues.discrepancies.length})
+                  </span>
+                </div>
+                <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
+                  {actionQueues.discrepancies.slice(0, 12).map((row) => (
+                    <button
+                      key={row.key}
+                      type="button"
+                      onClick={() => setSelectedPair(row)}
+                      className="w-full px-4 py-2.5 text-left hover:bg-purple-50/40 flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-slate-900 truncate">
+                          {row.chemistName} — {row.productName}
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate">{row.priorityReason}</div>
+                      </div>
+                      <span className="shrink-0 text-xs font-bold bg-purple-100 text-purple-800 px-2 py-1 rounded-lg">
+                        Left: {row.latestLeftoverQty}
+                      </span>
+                    </button>
+                  ))}
+                  {actionQueues.discrepancies.length === 0 && (
+                    <p className="p-6 text-center text-xs text-slate-400">Zero count discrepancies detected.</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Tab 3: By Territory Scorecard */}
+          {tab === "TERRITORIES" && (
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead>
+                  <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    <th className="py-3 pl-5 pr-3 text-left">Territory / Region</th>
+                    <th className="py-3 px-3 text-right">Chemists</th>
+                    <th className="py-3 px-3 text-left w-40">Audit Coverage</th>
+                    <th className="py-3 px-3 text-right">Supplied / Moved</th>
+                    <th className="py-3 px-3 text-right">Sold Value</th>
+                    <th className="py-3 px-3 text-right">Shelf Capital</th>
+                    <th className="py-3 px-3 text-left w-40">Sell-Through %</th>
+                    <th className="py-3 pr-5 pl-3 text-right">Alerts (Out / Slow)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredTerritorySummary.map((t) => (
+                    <tr
+                      key={t.territoryName}
+                      onClick={() => {
+                        if (t.territoryId) setTerritoryId(t.territoryId);
+                        setTab("PAIRS");
+                      }}
+                      className="hover:bg-slate-50 cursor-pointer"
+                    >
+                      <td className="py-3.5 pl-5 pr-3">
+                        <div className="text-sm font-semibold text-slate-900">{t.territoryName}</div>
+                        <div className="text-xs text-slate-400">{t.region}</div>
+                      </td>
+                      <td className="py-3.5 px-3 text-right text-sm font-semibold tabular-nums">
+                        {t.chemistsCount}
+                      </td>
+                      <td className="py-3.5 px-3">
+                        <div className="flex items-center justify-between text-[11px] font-bold mb-1">
+                          <span>{t.auditCoveragePct}%</span>
+                          <span className="text-slate-400 font-normal">
+                            {t.auditedPairsCount}/{t.invoicedPairsCount}
+                          </span>
+                        </div>
+                        <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                          <div className="h-full bg-sky-500 rounded-full" style={{ width: `${Math.min(100, t.auditCoveragePct)}%` }} />
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-3 text-right text-xs tabular-nums">
+                        <strong>{t.totalMovedUnits}</strong> / {t.totalSuppliedUnits}
+                      </td>
+                      <td className="py-3.5 px-3 text-right text-sm font-bold text-emerald-700 tabular-nums">
+                        {currencyCompact(t.estimatedMovedValue)}
+                      </td>
+                      <td className="py-3.5 px-3 text-right text-sm font-semibold text-slate-700 tabular-nums">
+                        {currencyCompact(t.estimatedLeftoverValue)}
+                      </td>
+                      <td className="py-3.5 px-3">
+                        <div className="text-xs font-bold text-slate-800 mb-1">{t.overallSellThroughPct}%</div>
+                        <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                          <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${Math.min(100, t.overallSellThroughPct)}%` }} />
+                        </div>
+                      </td>
+                      <td className="py-3.5 pr-5 pl-3 text-right text-xs font-bold">
+                        <span className="text-red-600">{t.stockOutReorderCount} out</span>
+                        {" · "}
+                        <span className="text-amber-700">{t.slowMovingCount} slow</span>
+                      </td>
+                    </tr>
+                  ))}
+                  {filteredTerritorySummary.length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="py-12 text-center text-sm text-slate-400">
+                        No territory summary available.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Tab 4: By Chemist Summary */}
           {tab === "CHEMISTS" && (
             <div className="overflow-x-auto">
               <table className="w-full">
@@ -739,9 +1252,9 @@ export function ChemistMovementTracker() {
                   <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-bold uppercase tracking-wider text-slate-400">
                     <th className="py-3 pl-5 pr-3 text-left">Chemist</th>
                     <th className="py-3 px-3 text-right">Audited SKUs</th>
-                    <th className="py-3 px-3 text-right">Supplied</th>
-                    <th className="py-3 px-3 text-right">Moved</th>
+                    <th className="py-3 px-3 text-right">Supplied / Moved</th>
                     <th className="py-3 px-3 text-right">Leftover</th>
+                    <th className="py-3 px-3 text-right">Sold vs Shelf ₹</th>
                     <th className="py-3 px-3 text-right">Sell-Through</th>
                     <th className="py-3 px-3 text-right">Stock-Outs</th>
                     <th className="py-3 pr-5 pl-3 text-right">Last Audited</th>
@@ -767,13 +1280,14 @@ export function ChemistMovementTracker() {
                         {c.auditedSkusCount}/{c.totalInvoicedSkus}
                       </td>
                       <td className="py-3.5 px-3 text-right text-sm tabular-nums">
-                        {c.totalSuppliedUnits}
-                      </td>
-                      <td className="py-3.5 px-3 text-right text-sm font-bold text-emerald-700 tabular-nums">
-                        {c.totalMovedUnits}
+                        {c.totalSuppliedUnits} / <strong className="text-emerald-700">{c.totalMovedUnits}</strong>
                       </td>
                       <td className="py-3.5 px-3 text-right text-sm font-semibold tabular-nums">
                         {c.totalLatestLeftoverUnits}
+                      </td>
+                      <td className="py-3.5 px-3 text-right text-xs tabular-nums">
+                        <div className="font-bold text-emerald-700">{currencyCompact(c.estimatedMovedValue ?? 0)} sold</div>
+                        <div className="text-slate-400">{currencyCompact(c.estimatedLeftoverValue ?? 0)} shelf</div>
                       </td>
                       <td className="py-3.5 px-3 text-right text-sm font-bold tabular-nums">
                         {c.overallSellThroughPct}%
@@ -782,8 +1296,8 @@ export function ChemistMovementTracker() {
                         {c.stockOutSkusCount}
                       </td>
                       <td className="py-3.5 pr-5 pl-3 text-right text-xs text-slate-500">
-                        <div>{c.lastAuditedByMr || "—"}</div>
-                        <div>{fmtDate(c.lastAuditedAt)}</div>
+                        <div>{c.lastAuditedByMr || "Pending"}</div>
+                        <div className="text-[10px] text-slate-400">{fmtDate(c.lastAuditedAt)}</div>
                       </td>
                     </tr>
                   ))}
@@ -792,19 +1306,19 @@ export function ChemistMovementTracker() {
             </div>
           )}
 
-          {/* Tab 3: By Medicine Velocity */}
+          {/* Tab 5: By Medicine Summary */}
           {tab === "PRODUCTS" && (
             <div className="overflow-x-auto">
               <table className="w-full">
                 <thead>
                   <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-bold uppercase tracking-wider text-slate-400">
                     <th className="py-3 pl-5 pr-3 text-left">Medicine</th>
-                    <th className="py-3 px-3 text-right">Chemists (Aud/Inv)</th>
-                    <th className="py-3 px-3 text-right">Total Supplied</th>
-                    <th className="py-3 px-3 text-right">Total Moved</th>
-                    <th className="py-3 px-3 text-right">Leftover Sitting</th>
-                    <th className="py-3 px-3 text-right">Sell-Through %</th>
-                    <th className="py-3 pr-5 pl-3 text-right">Stock-Out Chemists</th>
+                    <th className="py-3 px-3 text-right">Audited Chemists</th>
+                    <th className="py-3 px-3 text-right">Supplied / Moved</th>
+                    <th className="py-3 px-3 text-right">Leftover</th>
+                    <th className="py-3 px-3 text-right">Sold Value</th>
+                    <th className="py-3 px-3 text-right">Sell-Through</th>
+                    <th className="py-3 pr-5 pl-3 text-right">Reorder Chemists</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -827,19 +1341,24 @@ export function ChemistMovementTracker() {
                         {p.auditedChemistsCount}/{p.invoicedChemistsCount}
                       </td>
                       <td className="py-3.5 px-3 text-right text-sm tabular-nums">
-                        {p.totalSuppliedUnits}
-                      </td>
-                      <td className="py-3.5 px-3 text-right text-sm font-bold text-emerald-700 tabular-nums">
-                        {p.totalMovedUnits}
+                        {p.totalSuppliedUnits} / <strong className="text-emerald-700">{p.totalMovedUnits}</strong>
                       </td>
                       <td className="py-3.5 px-3 text-right text-sm font-semibold tabular-nums">
                         {p.totalLatestLeftoverUnits}
                       </td>
+                      <td className="py-3.5 px-3 text-right text-sm font-bold text-emerald-700 tabular-nums">
+                        {currencyCompact(p.estimatedMovedValue ?? 0)}
+                      </td>
                       <td className="py-3.5 px-3 text-right text-sm font-bold tabular-nums">
                         {p.overallSellThroughPct}%
                       </td>
-                      <td className="py-3.5 pr-5 pl-3 text-right text-sm font-bold text-red-600 tabular-nums">
-                        {p.stockOutChemistsCount}
+                      <td className="py-3.5 pr-5 pl-3 text-right text-xs font-bold text-red-600 tabular-nums">
+                        {p.stockOutChemistsCount} out
+                        {(p.suggestedReorderUnits ?? 0) > 0 && (
+                          <span className="block text-[10px] text-rose-700">
+                            ~+{p.suggestedReorderUnits} refill
+                          </span>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -882,6 +1401,12 @@ export function ChemistMovementTracker() {
             </div>
 
             <div className="p-5 overflow-y-auto flex-1 space-y-4">
+              {selectedPair.priorityReason && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-950">
+                  Admin Insight: {selectedPair.priorityReason}
+                </div>
+              )}
+
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
                   <div className="text-[10px] text-slate-500 font-bold uppercase">Supplied</div>
@@ -894,11 +1419,17 @@ export function ChemistMovementTracker() {
                   <div className="text-base font-bold text-emerald-900 mt-0.5">
                     {selectedPair.auditsCount > 0 ? selectedPair.cumulativeMovedUnits : "—"}
                   </div>
+                  <div className="text-[10px] text-emerald-700">
+                    {currencyCompact(selectedPair.estimatedMovedValue ?? 0)}
+                  </div>
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
                   <div className="text-[10px] text-slate-500 font-bold uppercase">Latest Left</div>
                   <div className="text-base font-bold text-slate-900 mt-0.5">
                     {selectedPair.latestLeftoverQty ?? "Pending"}
+                  </div>
+                  <div className="text-[10px] text-slate-500">
+                    {currencyCompact(selectedPair.estimatedLeftoverValue ?? 0)}
                   </div>
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
@@ -908,6 +1439,11 @@ export function ChemistMovementTracker() {
                       ? `${selectedPair.sellThroughPct}%`
                       : "—"}
                   </div>
+                  {(selectedPair.suggestedReorderQty ?? 0) > 0 && (
+                    <div className="text-[10px] font-bold text-rose-700">
+                      Refill +{selectedPair.suggestedReorderQty}
+                    </div>
+                  )}
                 </div>
               </div>
 

@@ -9,10 +9,10 @@ export default function InternalAiAssistantPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div>
           <h1 className="text-xl font-display font-bold text-slate-900">
-            Trend MR Internal AI Search &amp; Voice-Over
+            Trend MR Gemini AI Workspace
           </h1>
           <p className="text-xs text-slate-500">
-            Search internal Trend MR records, workflows, and permitted dashboards with instant Voice-Over readout for your role.
+            Conversational internal AI search, multi-turn follow-ups, live metric tables, and spoken Voice-Over tailored to your role.
           </p>
         </div>
       </div>
