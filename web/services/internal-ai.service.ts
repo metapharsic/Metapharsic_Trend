@@ -23,6 +23,8 @@ import {
   type AiInsightMetric,
   type AiSearchMatch,
   type AiStructuredTable,
+  type AiSuggestion,
+  type InternalAnalyticsSignals,
   type InternalContextSnapshot,
   type QuestionIntent,
 } from "@/lib/internal-ai";
@@ -56,6 +58,8 @@ export interface InternalAiAnswer {
   scopeLabel: string;
   latencyMs: number;
   reasoningSteps: string[];
+  analysisPoints: string[];
+  suggestions: AiSuggestion[];
   metricsCards: AiInsightMetric[];
   tables: AiStructuredTable[];
   followUpPrompts: string[];
@@ -130,6 +134,23 @@ function hasAnyNumericToken(text: string): boolean {
   return /\d/.test(text);
 }
 
+function getIstMonthCalendarStats(now: Date = new Date()): {
+  daysElapsedInMonth: number;
+  daysRemainingInMonth: number;
+  daysInMonth: number;
+} {
+  const ist = new Date(now.getTime() + 5.5 * 3600 * 1000);
+  const year = ist.getUTCFullYear();
+  const month = ist.getUTCMonth();
+  const day = ist.getUTCDate();
+  const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return {
+    daysElapsedInMonth: day,
+    daysRemainingInMonth: Math.max(0, daysInMonth - day),
+    daysInMonth,
+  };
+}
+
 export class InternalAiService {
   private static async probeOllamaTags(): Promise<{
     reachable: boolean;
@@ -167,8 +188,8 @@ export class InternalAiService {
 
     const runtimeModeNote =
       probe.reachable && activeCandidateModel
-        ? `Gemini-style Trend MR Internal AI active (${activeCandidateModel} + live DB).`
-        : "Gemini-style Trend MR Internal AI active (live role-scoped PostgreSQL).";
+        ? `Gemini-style Trend MR AI active (${activeCandidateModel} + live DB analysis).`
+        : "Gemini-style Trend MR AI active (live DB search, risk analysis & suggestions).";
 
     return {
       configuredModel,
@@ -279,6 +300,9 @@ export class InternalAiService {
         const credit = params.creditByChemistId?.get(chem.id);
         const outstanding = credit?.totalOutstanding ?? 0;
         const limitVal = credit?.creditLimit ?? (chem.creditLimit ? Number(chem.creditLimit) : null);
+        const utilizationPct =
+          limitVal && limitVal > 0 ? Math.round((outstanding / limitVal) * 100) : 0;
+
         const precisionParts = [
           `Outstanding: ${formatInr(outstanding)}`,
           credit ? `${credit.unpaidInvoicesCount} unpaid invoice(s)` : null,
@@ -295,6 +319,12 @@ export class InternalAiService {
           href: role === Role.MR ? "/tour-plans/new" : "/collections",
           badge: credit ? `Due ${formatInr(outstanding)}` : "Chemist",
           precisionSummary: precisionParts.join(" | "),
+          metadata: {
+            outstanding,
+            creditLimit: limitVal,
+            utilizationPct,
+            unpaidInvoicesCount: credit?.unpaidInvoicesCount ?? 0,
+          },
         });
       }
     }
@@ -327,6 +357,9 @@ export class InternalAiService {
         href: role === Role.WAREHOUSE || role === Role.ADMIN ? "/inventory" : "/orders",
         badge: `Stock: ${prod.stockQty}`,
         precisionSummary: `SKU ${prod.sku} | Stock Qty: ${prod.stockQty} units | ${mrpText}${ptsText}`,
+        metadata: {
+          stockQty: prod.stockQty,
+        },
       });
     }
 
@@ -384,6 +417,7 @@ export class InternalAiService {
     const todayIst = startOfIstDay();
     const monthIst = startOfIstMonth();
     const now = new Date();
+    const cal = getIstMonthCalendarStats(now);
     const asOfIst = now.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
     const intents = classifyQuestionIntents(query || "");
 
@@ -435,6 +469,9 @@ export class InternalAiService {
       : userRow?.distributor?.name || userRow?.doctor?.fullName || userRow?.email || role;
 
     const metrics: Record<string, string | number | boolean | null> = {};
+    const rawSignals: InternalAnalyticsSignals = {
+      ...cal,
+    };
     const intentAnswers: Partial<Record<QuestionIntent, string[]>> = {};
     const intentMetrics: Partial<Record<QuestionIntent, AiInsightMetric[]>> = {};
     const intentTables: Partial<Record<QuestionIntent, AiStructuredTable[]>> = {};
@@ -491,6 +528,9 @@ export class InternalAiService {
         metrics.totalOrders = totalOrders;
         metrics.unpaidInvoicesCount = unpaidInvoices.length;
         metrics.unpaidAmount = Math.round(unpaidTotal);
+
+        rawSignals.unpaidInvoicesCount = unpaidInvoices.length;
+        rawSignals.unpaidInvoicesTotal = Math.round(unpaidTotal);
 
         addIntentFact(
           "INVOICES",
@@ -577,6 +617,11 @@ export class InternalAiService {
       metrics.confirmedOrders = confirmedOrders;
       metrics.shippedOrders = shippedOrders;
 
+      rawSignals.outOfStockCount = outOfStock;
+      rawSignals.lowStockCount = lowStockProducts.length;
+      rawSignals.topLowStockName = lowStockProducts[0]?.name ?? null;
+      rawSignals.topLowStockQty = lowStockProducts[0]?.stockQty ?? null;
+
       addIntentFact(
         "STOCK_PRODUCTS",
         `Inventory: ${totalProducts} total SKUs, ${outOfStock} out-of-stock (0 units), ${lowStockProducts.length} low-stock (<= 50 units).`
@@ -615,6 +660,10 @@ export class InternalAiService {
       metrics.checkedInToday = todayPresent;
       metrics.presentPct = presentPct;
       metrics.pendingLeaveRequests = pendingLeaves;
+
+      rawSignals.activeEmployees = activeEmployees;
+      rawSignals.checkedInToday = todayPresent;
+      rawSignals.pendingLeaves = pendingLeaves;
 
       addIntentFact(
         "HR_ATTENDANCE",
@@ -685,6 +734,22 @@ export class InternalAiService {
         metrics.mtdCollections = Math.round(creditSummary.monthCollection);
         metrics.totalOutstanding = Math.round(creditSummary.totalOutstanding);
         metrics.pendingExpenses = pendingExpAgg._count;
+
+        rawSignals.todayCollections = creditSummary.todaysCollection;
+        rawSignals.mtdCollections = creditSummary.monthCollection;
+        rawSignals.totalOutstanding = creditSummary.totalOutstanding;
+        rawSignals.aging60Plus = (creditSummary.aging61To90 ?? 0) + (creditSummary.aging90Plus ?? 0);
+        rawSignals.topOverdueChemistName = topOverdue[0]?.chemistName ?? null;
+        rawSignals.topOverdueChemistAmount = topOverdue[0]?.totalOutstanding ?? 0;
+        rawSignals.mtdSales = mtdSalesVal;
+        rawSignals.monthlyTarget = monthlyTargetVal;
+        rawSignals.todayVisits = todayVisitsTotal;
+        rawSignals.todayPlannedStops = plannedToday;
+        rawSignals.mtdDoctorVisits = mtdDoctorVisits;
+        rawSignals.mtdChemistVisits = mtdChemistVisits;
+        rawSignals.stockAuditsMtd = stockAuditsMtd;
+        rawSignals.pendingExpensesCount = pendingExpAgg._count;
+        rawSignals.pendingExpensesAmount = Number(pendingExpAgg._sum.amount ?? 0);
 
         addIntentFact(
           "COLLECTIONS",
@@ -791,6 +856,7 @@ export class InternalAiService {
         const achPct = achievementPercent(mtdSalesVal, teamTargetVal);
         const todayCollVal = Number(todayCollAgg._sum.amount ?? 0);
         const mtdCollVal = Number(mtdCollAgg._sum.amount ?? 0);
+        const creditSum = creditPipe.creditData.summary;
         const topOverdue = creditPipe.creditData.chemists
           .filter((c) => c.totalOutstanding > 0)
           .sort((a, b) => b.totalOutstanding - a.totalOutstanding)
@@ -807,13 +873,26 @@ export class InternalAiService {
         metrics.pendingTourApprovals = pendingTours;
         metrics.pendingExpenseApprovals = pendingExpAgg._count;
 
+        rawSignals.todayCollections = todayCollVal;
+        rawSignals.mtdCollections = mtdCollVal;
+        rawSignals.totalOutstanding = creditSum.totalOutstanding;
+        rawSignals.aging60Plus = (creditSum.aging61To90 ?? 0) + (creditSum.aging90Plus ?? 0);
+        rawSignals.topOverdueChemistName = topOverdue[0]?.chemistName ?? null;
+        rawSignals.topOverdueChemistAmount = topOverdue[0]?.totalOutstanding ?? 0;
+        rawSignals.mtdSales = mtdSalesVal;
+        rawSignals.monthlyTarget = teamTargetVal;
+        rawSignals.todayVisits = todayVisits;
+        rawSignals.pendingTours = pendingTours;
+        rawSignals.pendingExpensesCount = pendingExpAgg._count;
+        rawSignals.pendingExpensesAmount = Number(pendingExpAgg._sum.amount ?? 0);
+
         addIntentFact(
           "COLLECTIONS",
-          `Team Collections (${teamIds.length} staff): Today ${formatInr(todayCollVal)}, MTD ${formatInr(mtdCollVal)}. Scoped territory outstanding: ${formatInr(creditPipe.creditData.summary.totalOutstanding)}.`
+          `Team Collections (${teamIds.length} staff): Today ${formatInr(todayCollVal)}, MTD ${formatInr(mtdCollVal)}. Scoped territory outstanding: ${formatInr(creditSum.totalOutstanding)}.`
         );
         addCard("COLLECTIONS", { label: "Team Today Coll.", value: formatInr(todayCollVal), tone: "good" });
         addCard("COLLECTIONS", { label: "Team MTD Coll.", value: formatInr(mtdCollVal), tone: "good" });
-        addCard("COLLECTIONS", { label: "Scoped Due", value: formatInr(creditPipe.creditData.summary.totalOutstanding), tone: "warn" });
+        addCard("COLLECTIONS", { label: "Scoped Due", value: formatInr(creditSum.totalOutstanding), tone: "warn" });
         addTable("COLLECTIONS", {
           title: "Top Overdue Accounts (Team Scope)",
           columns: ["Chemist", "Outstanding", "Unpaid Inv", "Risk"],
@@ -855,6 +934,7 @@ export class InternalAiService {
         pendingExpAgg,
         todayPresent,
         pendingLeaves,
+        outOfStockCount,
         lowStockProducts,
         creditPipe,
       ] = await Promise.all([
@@ -871,6 +951,7 @@ export class InternalAiService {
         db.expense.aggregate({ where: { status: { in: PENDING_EXPENSE_STATUSES } }, _sum: { amount: true }, _count: true }),
         db.attendance.count({ where: { date: todayIst } }),
         db.leaveRequest.count({ where: { status: "PENDING" } }),
+        db.product.count({ where: { stockQty: { lte: 0 } } }),
         db.product.findMany({
           where: { stockQty: { lte: 50 } },
           select: { name: true, sku: true, stockQty: true, mrp: true },
@@ -907,6 +988,25 @@ export class InternalAiService {
       metrics.pendingTourApprovals = pendingTours;
       metrics.pendingExpenseApprovals = pendingExpAgg._count;
       metrics.lowStockSkus = lowStockProducts.length;
+
+      rawSignals.todayCollections = todayColl;
+      rawSignals.mtdCollections = mtdColl;
+      rawSignals.totalOutstanding = creditSum.totalOutstanding;
+      rawSignals.aging60Plus = (creditSum.aging61To90 ?? 0) + (creditSum.aging90Plus ?? 0);
+      rawSignals.topOverdueChemistName = topOverdue[0]?.chemistName ?? null;
+      rawSignals.topOverdueChemistAmount = topOverdue[0]?.totalOutstanding ?? 0;
+      rawSignals.unpaidInvoicesCount = unpaidAgg._count;
+      rawSignals.unpaidInvoicesTotal = unpaidTotal;
+      rawSignals.pendingTours = pendingTours;
+      rawSignals.pendingExpensesCount = pendingExpAgg._count;
+      rawSignals.pendingExpensesAmount = Number(pendingExpAgg._sum.amount ?? 0);
+      rawSignals.pendingLeaves = pendingLeaves;
+      rawSignals.activeEmployees = activeEmployees;
+      rawSignals.checkedInToday = todayPresent;
+      rawSignals.outOfStockCount = outOfStockCount;
+      rawSignals.lowStockCount = lowStockProducts.length;
+      rawSignals.topLowStockName = lowStockProducts[0]?.name ?? null;
+      rawSignals.topLowStockQty = lowStockProducts[0]?.stockQty ?? null;
 
       addIntentFact(
         "COLLECTIONS",
@@ -972,12 +1072,24 @@ export class InternalAiService {
       if (role === Role.ADMIN) {
         const movement = await AdminChemistMovementService.getMovementReport();
         const k = movement.overview.kpis;
+        const ins = movement.overview.insights;
         metrics.trackedChemistPairs = k.totalInvoicedPairs;
         metrics.auditedChemistPairs = k.auditedPairs;
         metrics.totalSuppliedUnits = k.totalSuppliedUnits;
         metrics.totalMovedUnits = k.totalMovedUnits;
         metrics.overallSellThroughPct = k.overallSellThroughPct;
         metrics.stockOutReorderAlerts = k.stockOutReorderCount;
+
+        rawSignals.auditCoveragePct = k.auditCoveragePct;
+        rawSignals.unauditedPairs = k.unauditedPairs;
+        rawSignals.stockOutReorderCount = k.stockOutReorderCount;
+        rawSignals.suggestedTotalReorderUnits = k.suggestedTotalReorderUnits;
+        rawSignals.slowMovingCount = k.slowMovingCount;
+        rawSignals.slowMovingCapitalValue = ins?.slowMovingCapitalValue;
+        rawSignals.oldestUnauditedDays = ins?.oldestUnauditedDays;
+        rawSignals.laggingAuditTerritory = ins?.laggingAuditTerritoryName;
+        rawSignals.topTerritory = ins?.topTerritoryName;
+        rawSignals.discrepancyCount = k.discrepancyCount;
 
         const urgentReorders = movement.overview.items
           .filter((item) => item.movementStatus === "STOCK_OUT_REORDER" || item.movementStatus === "LOW_STOCK")
@@ -1024,6 +1136,7 @@ export class InternalAiService {
       intents,
       restrictedNotices,
       metrics,
+      rawSignals,
       intentAnswers,
       intentMetrics,
       intentTables,
@@ -1113,6 +1226,8 @@ export class InternalAiService {
         scopeLabel: roleScopeDescription(params.user.role),
         latencyMs: Date.now() - startedAt,
         reasoningSteps: [`Evaluated prompt scope -> Blocked (${scopeCheck.reason})`],
+        analysisPoints: [],
+        suggestions: [],
         metricsCards: [],
         tables: [],
         followUpPrompts: buildRoleStarterPrompts(params.user.role).slice(0, 3),
@@ -1142,7 +1257,7 @@ export class InternalAiService {
       carriedTokens.length > 0
         ? `Resolved multi-turn follow-up entity: ${carriedTokens.join(", ")}`
         : `Classified intents: ${context.intents.join(", ")}`,
-      `Searched permitted PostgreSQL records (${context.searchMatches.length} match${context.searchMatches.length === 1 ? "" : "es"}, ${structured.tables.length} table${structured.tables.length === 1 ? "" : "s"})`,
+      `Computed ${structured.analysisPoints.length} analytical insight(s) & ${structured.suggestions.length} action recommendation(s)`,
     ];
 
     const probe = await this.probeOllamaTags();
@@ -1151,7 +1266,12 @@ export class InternalAiService {
       : [];
 
     if (!hasSpecificFacts && candidateModels.length > 0) {
-      const systemPrompt = buildSystemPrompt(context, mode);
+      const systemPrompt = buildSystemPrompt(
+        context,
+        mode,
+        structured.analysisPoints,
+        structured.suggestions
+      );
       for (const candidate of candidateModels) {
         const result = await this.callOllamaChat(
           candidate,
@@ -1181,6 +1301,8 @@ export class InternalAiService {
             scopeLabel: context.scopeLabel,
             latencyMs: Date.now() - startedAt,
             reasoningSteps,
+            analysisPoints: structured.analysisPoints,
+            suggestions: structured.suggestions,
             metricsCards: structured.metricsCards,
             tables: structured.tables,
             followUpPrompts: structured.followUpPrompts,
@@ -1195,7 +1317,7 @@ export class InternalAiService {
     const suggestedModules = context.accessibleModules.slice(0, 3);
     return {
       reply: structured.reply,
-      speechText: formatForSpeech(structured.reply),
+      speechText: structured.speechSummary,
       modelUsed: "precision-gemini-engine",
       configuredModel,
       engine: "INTERNAL_SEARCH_ENGINE",
@@ -1205,6 +1327,8 @@ export class InternalAiService {
       scopeLabel: context.scopeLabel,
       latencyMs: Date.now() - startedAt,
       reasoningSteps,
+      analysisPoints: structured.analysisPoints,
+      suggestions: structured.suggestions,
       metricsCards: structured.metricsCards,
       tables: structured.tables,
       followUpPrompts: structured.followUpPrompts,

@@ -288,13 +288,39 @@ describe("Trend MR Gemini-Style Internal AI", () => {
 
     expect(json.data.mode).toBe("DEEP");
     expect(json.data.reply).toContain("₹22,500");
-    expect(json.data.reply).toContain("**Recommended");
+    expect(json.data.analysisPoints.length).toBeGreaterThanOrEqual(1);
+    expect(json.data.analysisPoints.some((p: string) => p.includes("Care Pharmacy"))).toBe(true);
+    expect(json.data.suggestions.length).toBeGreaterThanOrEqual(1);
+    expect(json.data.suggestions[0].actionHref).toBe("/tour-plans/new");
+    expect(json.data.speechText).toContain("Top suggestion:");
     expect(json.data.metricsCards.length).toBeGreaterThanOrEqual(2);
     expect(json.data.tables.length).toBeGreaterThanOrEqual(1);
     expect(json.data.followUpPrompts.length).toBeGreaterThanOrEqual(2);
     expect(json.data.reasoningSteps.some((s: string) => s.includes("care, pharmacy"))).toBe(true);
     expect(json.data.searchMatches.some((m: any) => m.title === "Care Pharmacy")).toBe(true);
     expect(AdminChemistMovementService.getMovementReport).not.toHaveBeenCalled();
+  });
+
+  it("analyzes MR monthly sales target pace and generates daily run-rate suggestions", async () => {
+    global.fetch = jest.fn().mockRejectedValue(new Error("Offline")) as any;
+
+    const paceReq = new NextRequest("http://localhost/api/ai/assistant", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${tokenForRole(Role.MR)}`,
+      },
+      body: JSON.stringify({
+        message: "Analyze my monthly target pace and orders",
+      }),
+    });
+
+    const paceRes = await postAiAssistant(paceReq, { params: {} });
+    expect(paceRes.status).toBe(200);
+    const json = await paceRes.json();
+
+    expect(json.data.analysisPoints.some((p: string) => p.includes("Target Pacing"))).toBe(true);
+    expect(json.data.suggestions.some((s: any) => s.title.includes("target gap") || s.actionHref === "/orders")).toBe(true);
   });
 
   it("enforces DOCTOR isolation and gives ADMIN exact movement table & KPI cards", async () => {
@@ -325,5 +351,6 @@ describe("Trend MR Gemini-Style Internal AI", () => {
     expect(AdminChemistMovementService.getMovementReport).toHaveBeenCalledTimes(1);
     expect(adminJson.data.tables[0].title).toContain("Chemist Leftover");
     expect(adminJson.data.metricsCards.some((c: any) => c.label === "Estimated Sold")).toBe(true);
+    expect(adminJson.data.suggestions.some((s: any) => s.title.includes("stocked-out"))).toBe(true);
   });
 });

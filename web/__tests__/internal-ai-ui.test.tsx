@@ -35,6 +35,16 @@ jest.mock("../lib/api-client", () => ({
           mode: "DEEP",
           latencyMs: 38,
           reasoningSteps: ["Enforced RBAC scope for MR", "Classified intents: COLLECTIONS"],
+          analysisPoints: ["Care Pharmacy holds ₹22,500 overdue across 2 unpaid invoices."],
+          suggestions: [
+            {
+              priority: "HIGH",
+              title: "Prioritize collection from Care Pharmacy",
+              detail: "Collect against oldest unpaid invoices and record payment on next tour stop.",
+              actionLabel: "Open Plan Field Tour",
+              actionHref: "/tour-plans/new",
+            },
+          ],
           metricsCards: [
             { label: "Total Due", value: "₹22,500", tone: "warn" },
             { label: "MTD Collection", value: "₹18,000", tone: "good" },
@@ -117,6 +127,9 @@ describe("Trend MR Gemini AI Workspace & Phone Gray-Out", () => {
     fireEvent.submit(input.closest("form")!);
 
     expect(await screen.findByText(/Total Outstanding is ₹22,500/i)).toBeInTheDocument();
+    expect(screen.getByText(/Gemini Analysis & Key Drivers/i)).toBeInTheDocument();
+    expect(screen.getByText(/Prioritize collection from Care Pharmacy/i)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Open Plan Field Tour/i })).toHaveAttribute("href", "/tour-plans/new");
     expect(screen.getByText("Priority Chemist Collections")).toBeInTheDocument();
     expect(screen.getByText(/Deep Analysis trace \(38 ms\)/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Show open invoices for Care Pharmacy/i })).toBeInTheDocument();

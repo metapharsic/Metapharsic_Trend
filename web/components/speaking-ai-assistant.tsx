@@ -25,6 +25,8 @@ import {
   Layers,
   MessageSquarePlus,
   MessageSquare,
+  Lightbulb,
+  TrendingUp,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
 
@@ -56,6 +58,14 @@ interface StructuredTable {
   rows: string[][];
 }
 
+interface SuggestionItem {
+  priority: "HIGH" | "MEDIUM" | "QUICK_WIN";
+  title: string;
+  detail: string;
+  actionLabel?: string;
+  actionHref?: string;
+}
+
 interface ChatMessage {
   id: string;
   role: "user" | "assistant";
@@ -67,6 +77,8 @@ interface ChatMessage {
   blocked?: boolean;
   latencyMs?: number;
   reasoningSteps?: string[];
+  analysisPoints?: string[];
+  suggestions?: SuggestionItem[];
   metricsCards?: InsightMetric[];
   tables?: StructuredTable[];
   followUpPrompts?: string[];
@@ -444,6 +456,8 @@ export function SpeakingAiPanel({
           blocked: Boolean(data?.blocked),
           latencyMs: data?.latencyMs,
           reasoningSteps: data?.reasoningSteps || [],
+          analysisPoints: data?.analysisPoints || [],
+          suggestions: data?.suggestions || [],
           metricsCards: data?.metricsCards || [],
           tables: data?.tables || [],
           followUpPrompts: data?.followUpPrompts || [],
@@ -828,6 +842,69 @@ export function SpeakingAiPanel({
 
                     {/* Formatted Text Answer */}
                     <FormattedGeminiText text={m.content} />
+
+                    {/* Gemini Analysis & Key Drivers */}
+                    {m.analysisPoints && m.analysisPoints.length > 0 && (
+                      <div className="rounded-xl bg-gradient-to-r from-indigo-50/80 to-sky-50/70 border border-indigo-200/80 px-3.5 py-2.5 space-y-1.5">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-800 flex items-center gap-1.5">
+                          <TrendingUp size={12} className="text-indigo-600" />
+                          <span>Gemini Analysis &amp; Key Drivers</span>
+                        </div>
+                        <ul className="space-y-1 text-[12px] text-slate-800 leading-snug">
+                          {m.analysisPoints.map((pt, pIdx) => (
+                            <li key={pIdx} className="flex items-start gap-2">
+                              <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-indigo-500 shrink-0" />
+                              <span>{pt}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {/* Actionable Suggestions */}
+                    {m.suggestions && m.suggestions.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-800 flex items-center gap-1.5">
+                          <Lightbulb size={12} className="text-amber-500" />
+                          <span>Suggested Next Actions ({m.suggestions.length})</span>
+                        </div>
+                        <div className="grid grid-cols-1 gap-1.5">
+                          {m.suggestions.map((sug, sIdx) => (
+                            <div
+                              key={`${sug.title}-${sIdx}`}
+                              className="rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span
+                                    className={`text-[9px] font-bold px-1.5 py-0.5 rounded uppercase ${
+                                      sug.priority === "HIGH"
+                                        ? "bg-rose-100 text-rose-700"
+                                        : sug.priority === "QUICK_WIN"
+                                        ? "bg-emerald-100 text-emerald-700"
+                                        : "bg-amber-100 text-amber-800"
+                                    }`}
+                                  >
+                                    {sug.priority.replace("_", " ")}
+                                  </span>
+                                  <span className="text-xs font-bold text-slate-900">{sug.title}</span>
+                                </div>
+                                <p className="text-[11px] text-slate-600 leading-snug">{sug.detail}</p>
+                              </div>
+                              {sug.actionHref && sug.actionLabel && (
+                                <Link
+                                  href={sug.actionHref}
+                                  className="shrink-0 inline-flex items-center gap-1 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 px-2.5 py-1 rounded-lg text-[10px] font-bold transition-colors self-start sm:self-center"
+                                >
+                                  <span>{sug.actionLabel}</span>
+                                  <ArrowUpRight size={11} />
+                                </Link>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
 
                     {/* Structured Live Data Tables */}
                     {m.tables && m.tables.length > 0 && (
