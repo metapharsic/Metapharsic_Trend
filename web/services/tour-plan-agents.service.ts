@@ -1,6 +1,7 @@
 import { db } from "@/lib/db";
 import { Role, TourPlanStatus } from "@prisma/client";
 import { startOfUtcDay, startOfUtcMonth, addUtcDays } from "@/lib/date";
+import { parseCollectionPlanMarker, type TourEntityCollectionPlan } from "@/lib/tour-collection";
 
 export interface AgentTelemetry {
   name: string;
@@ -48,6 +49,7 @@ export interface DailyTourPlanEntry {
     chemistName?: string | null;
     notes?: string | null;
   } | null;
+  collectionPlan?: TourEntityCollectionPlan | null;
 }
 
 export interface ClubbedDaySchedule {
@@ -391,6 +393,8 @@ export class TourPlanAgentsService {
         }
       }
 
+      const collectionPlan = parseCollectionPlanMarker(d.completionNotes);
+
       return {
         id: d.id,
         date: dt.toISOString().split("T")[0],
@@ -419,6 +423,7 @@ export class TourPlanAgentsService {
         completedAt: d.completedAt ? d.completedAt.toISOString() : null,
         completionNotes: d.completionNotes ?? null,
         medicinePlacement,
+        collectionPlan,
       };
     });
 

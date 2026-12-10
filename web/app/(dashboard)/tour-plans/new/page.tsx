@@ -23,9 +23,15 @@ import {
   Clock,
   ArrowRight,
   ShieldAlert,
+  IndianRupee,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
 import { SearchableSelect, type SearchableOption } from "@/components/searchable-select";
+import {
+  TourChemistCollectionCard,
+  type ChemistCreditSnapshot,
+} from "@/components/tour-chemist-collection-card";
+import type { TourEntityCollectionPlan } from "@/lib/tour-collection";
 
 interface Territory {
   id: string;
@@ -54,6 +60,7 @@ interface Chemist {
   beatName?: string;
   subArea?: string;
   address?: string;
+  contactPerson?: string;
   mobile?: string;
 }
 
@@ -62,6 +69,7 @@ interface DayBlock {
   territoryId: string;
   doctorIds: string[];
   chemistIds: string[];
+  chemistCollections: Record<string, TourEntityCollectionPlan>;
 }
 
 interface SubmittedScheduleSummary {
@@ -71,19 +79,20 @@ interface SubmittedScheduleSummary {
   territoryName: string;
   doctors: Doctor[];
   chemists: Chemist[];
+  collectionUpdates?: Record<string, TourEntityCollectionPlan>;
   totalDoctorCalls: number;
   totalChemistCalls: number;
   beats: string[];
 }
 
 function defaultInitialDay(monthStr: string, explicitDate?: string | null): DayBlock {
-  if (explicitDate) return { date: explicitDate, territoryId: "", doctorIds: [], chemistIds: [] };
+  if (explicitDate) return { date: explicitDate, territoryId: "", doctorIds: [], chemistIds: [], chemistCollections: {} };
   const today = new Date();
   const todayStr = today.toISOString().slice(0, 10);
   if (todayStr.startsWith(monthStr)) {
-    return { date: todayStr, territoryId: "", doctorIds: [], chemistIds: [] };
+    return { date: todayStr, territoryId: "", doctorIds: [], chemistIds: [], chemistCollections: {} };
   }
-  return { date: `${monthStr}-01`, territoryId: "", doctorIds: [], chemistIds: [] };
+  return { date: `${monthStr}-01`, territoryId: "", doctorIds: [], chemistIds: [], chemistCollections: {} };
 }
 
 function getRoleFromToken(): string | null {
@@ -132,6 +141,7 @@ function NewTourPlanForm() {
   const [loadingDoctorsFor, setLoadingDoctorsFor] = useState<Record<string, boolean>>({});
   const [chemistsByTerritory, setChemistsByTerritory] = useState<Record<string, Chemist[]>>({});
   const [loadingChemistsFor, setLoadingChemistsFor] = useState<Record<string, boolean>>({});
+  const [creditByChemist, setCreditByChemist] = useState<Record<string, ChemistCreditSnapshot>>({});
   const [days, setDays] = useState<DayBlock[]>([defaultInitialDay(initialMonth, initialDate)]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -198,7 +208,28 @@ function NewTourPlanForm() {
     }
   };
 
+  const loadCreditSummary = async (territoryId?: string) => {
+    try {
+      const res = await apiClient.get("/api/mr/credit-summary", {
+        params: territoryId ? { territoryId } : undefined,
+      });
+      const list = (res.data?.data?.chemists || res.data?.chemists || []) as ChemistCreditSnapshot[];
+      if (list.length > 0) {
+        setCreditByChemist((prev) => {
+          const next = { ...prev };
+          for (const item of list) {
+            if (item?.chemistId) next[item.chemistId] = item;
+          }
+          return next;
+        });
+      }
+    } catch (err) {
+      console.error("Failed to load chemist collection summary:", err);
+    }
+  };
+
   const loadChemists = async (territoryId: string) => {
+    void loadCreditSummary(territoryId);
     if (!territoryId || chemistsByTerritory[territoryId]) return;
     setLoadingChemistsFor((prev) => ({ ...prev, [territoryId]: true }));
     try {
@@ -212,7 +243,8 @@ function NewTourPlanForm() {
         beatName: e.beatName,
         subArea: e.subArea,
         address: e.address,
-        mobile: e.mobile,
+        contactPerson: e.contactPerson,
+        mobile: e.phone || e.mobile,
       }));
       setChemistsByTerritory((prev) => ({ ...prev, [territoryId]: chemists }));
     } catch (err) {
@@ -227,7 +259,7 @@ function NewTourPlanForm() {
   };
 
   const handleTerritoryChange = (index: number, territoryId: string) => {
-    updateDay(index, { territoryId, doctorIds: [], chemistIds: [] });
+    updateDay(index, { territoryId, doctorIds: [], chemistIds: [], chemistCollections: {} });
     // Reset filters for this day
     setDoctorSearch((prev) => ({ ...prev, [index]: "" }));
     setBeatFilter((prev) => ({ ...prev, [index]: "ALL" }));
@@ -271,16 +303,54 @@ function NewTourPlanForm() {
       prev.map((d, i) => {
         if (i !== index) return d;
         const has = d.chemistIds.includes(chemistId);
+        if (has) {
+          const nextCollections = { ...d.chemistCollections };
+          delete nextCollections[chemistId];
+          return {
+            ...d,
+            chemistIds: d.chemistIds.filter((id) => id !== chemistId),
+            chemistCollections: nextCollections,
+          };
+        }
+        const matchedChem = (chemistsByTerritory[d.territoryId] || []).find((c) => c.id === chemistId);
+        const creditInfo = creditByChemist[chemistId];
+        const prefilled: TourEntityCollectionPlan = d.chemistCollections[chemistId] || {
+          collectionStatus: creditInfo && creditInfo.outstanding > 0 ? "FOLLOW_UP" : "NONE",
+          expectedAmount: creditInfo && creditInfo.outstanding > 0 ? Math.round(creditInfo.outstanding) : null,
+          contactPerson: matchedChem?.contactPerson || null,
+          mobile: matchedChem?.mobile || null,
+        };
         return {
           ...d,
-          chemistIds: has ? d.chemistIds.filter((id) => id !== chemistId) : [...d.chemistIds, chemistId],
+          chemistIds: [...d.chemistIds, chemistId],
+          chemistCollections: { ...d.chemistCollections, [chemistId]: prefilled },
         };
       })
     );
   };
 
+  const updateChemistCollection = (
+    dayIndex: number,
+    chemistId: string,
+    nextPlan: TourEntityCollectionPlan
+  ) => {
+    setDays((prev) =>
+      prev.map((d, i) =>
+        i !== dayIndex
+          ? d
+          : {
+              ...d,
+              chemistCollections: {
+                ...d.chemistCollections,
+                [chemistId]: nextPlan,
+              },
+            }
+      )
+    );
+  };
+
   const clearChemistsForDay = (index: number) => {
-    updateDay(index, { chemistIds: [] });
+    updateDay(index, { chemistIds: [], chemistCollections: {} });
   };
 
   const selectAllFilteredChemists = (index: number, chemistIdsToAdd: string[]) => {
@@ -301,6 +371,7 @@ function NewTourPlanForm() {
       territoryId: prevDay.territoryId,
       doctorIds: [...prevDay.doctorIds],
       chemistIds: [...prevDay.chemistIds],
+      chemistCollections: { ...prevDay.chemistCollections },
     });
     if (prevDay.territoryId) {
       loadDoctors(prevDay.territoryId);
@@ -333,7 +404,13 @@ function NewTourPlanForm() {
     }
     setDays((prev) => [
       ...prev,
-      { date: nextDate, territoryId: lastDay?.territoryId || "", doctorIds: [], chemistIds: [] },
+      {
+        date: nextDate,
+        territoryId: lastDay?.territoryId || "",
+        doctorIds: [],
+        chemistIds: [],
+        chemistCollections: {},
+      },
     ]);
     if (lastDay?.territoryId) {
       loadDoctors(lastDay.territoryId);
@@ -385,6 +462,7 @@ function NewTourPlanForm() {
           date: new Date(d.date),
           territoryId: d.territoryId,
           plannedChemistId: chemistId,
+          collectionUpdate: d.chemistCollections?.[chemistId] ?? undefined,
         }));
         const combined = [...docEntries, ...chemEntries];
         return combined.length > 0 ? combined : [{ date: new Date(d.date), territoryId: d.territoryId }];
@@ -413,6 +491,7 @@ function NewTourPlanForm() {
         territoryName: targetTerritory?.name || "Field Territory",
         doctors: targetDoctors,
         chemists: targetChemists,
+        collectionUpdates: targetDay?.chemistCollections || {},
         totalDoctorCalls: totalDoctorCallsPlanned,
         totalChemistCalls: totalChemistCallsPlanned,
         beats: Array.from(
@@ -626,6 +705,26 @@ function NewTourPlanForm() {
                         </div>
                         {chem.address && (
                           <div className="text-[11px] text-slate-500 truncate mt-1">{chem.address}</div>
+                        )}
+                        {submittedSummary.collectionUpdates?.[chem.id] && (
+                          <div className="mt-1.5 flex flex-wrap gap-1.5 text-[10px] font-bold">
+                            {submittedSummary.collectionUpdates[chem.id]?.collectionStatus &&
+                              submittedSummary.collectionUpdates[chem.id]?.collectionStatus !== "NONE" && (
+                                <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                  {submittedSummary.collectionUpdates[chem.id]?.collectionStatus?.replace("_", " ")}
+                                </span>
+                              )}
+                            {submittedSummary.collectionUpdates[chem.id]?.expectedAmount ? (
+                              <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                                Target: ₹{Number(submittedSummary.collectionUpdates[chem.id]?.expectedAmount).toLocaleString("en-IN")}
+                              </span>
+                            ) : null}
+                            {submittedSummary.collectionUpdates[chem.id]?.recordedAmount ? (
+                              <span className="px-2 py-0.5 rounded bg-emerald-600 text-white">
+                                Collected: ₹{Number(submittedSummary.collectionUpdates[chem.id]?.recordedAmount).toLocaleString("en-IN")}
+                              </span>
+                            ) : null}
+                          </div>
                         )}
                       </div>
                     </div>
@@ -1119,6 +1218,33 @@ function NewTourPlanForm() {
                               </span>
                             ))}
                           </div>
+
+                          {/* Entity Collection Information & Live Update Provision */}
+                          <div className="pt-2 border-t border-purple-200/70 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-bold uppercase tracking-wider text-purple-900 flex items-center gap-1.5">
+                                <IndianRupee size={12} className="text-purple-700" />
+                                Entity Collection Information &amp; Live Updates ({selectedChemistsList.length})
+                              </span>
+                              <span className="text-[10px] text-purple-700 font-medium">
+                                View dues, log payment now, or save expected collection note
+                              </span>
+                            </div>
+                            <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
+                              {selectedChemistsList.map((chem) => (
+                                <TourChemistCollectionCard
+                                  key={`${index}-${chem.id}`}
+                                  chemist={chem}
+                                  credit={creditByChemist[chem.id]}
+                                  collectionPlan={day.chemistCollections?.[chem.id] || {}}
+                                  onChangePlan={(nextPlan) =>
+                                    updateChemistCollection(index, chem.id, nextPlan)
+                                  }
+                                  onRefreshCredit={() => loadCreditSummary(day.territoryId)}
+                                />
+                              ))}
+                            </div>
+                          </div>
                         </div>
                       )}
 
@@ -1195,6 +1321,7 @@ function NewTourPlanForm() {
                         <div className="flex flex-wrap gap-2 max-h-48 overflow-y-auto border border-purple-200/80 rounded-xl p-3 bg-purple-50/20">
                           {filteredChemists.map((chem) => {
                             const isSelected = day.chemistIds.includes(chem.id);
+                            const due = creditByChemist[chem.id]?.outstanding ?? 0;
                             return (
                               <button
                                 key={chem.id}
@@ -1210,6 +1337,17 @@ function NewTourPlanForm() {
                                   {isSelected ? <Check size={12} className="stroke-[3]" /> : <Plus size={12} />}
                                 </span>
                                 <span>{chem.name}</span>
+                                {due > 0 && (
+                                  <span
+                                    className={`text-[10px] px-1.5 py-0.2 rounded font-bold ${
+                                      isSelected
+                                        ? "bg-amber-300 text-slate-900"
+                                        : "bg-amber-100 text-amber-800 border border-amber-200"
+                                    }`}
+                                  >
+                                    Due ₹{Math.round(due).toLocaleString("en-IN")}
+                                  </span>
+                                )}
                                 {(chem.beatName || chem.subArea) && (
                                   <span
                                     className={`text-[10px] px-1.5 py-0.2 rounded font-mono font-bold ${

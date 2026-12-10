@@ -11,12 +11,26 @@ async function getCreditSummary(req: AuthedRequest) {
   try {
     const employee = await db.employee.findUnique({
       where: { userId: req.user.sub },
+      include: { territories: { select: { id: true } } },
     });
     if (!employee) return unauthorized("Employee record not found");
 
-    const pipelineResponse = await CreditAgentsService.executeCreditPipeline({
-      employeeId: employee.id,
-    });
+    const { searchParams } = new URL(req.url);
+    const requestedTerritoryId = searchParams.get("territoryId");
+    const isManager = (
+      [Role.ADMIN, Role.ASM, Role.MD, Role.NSM, Role.ZSM, Role.RM] as Role[]
+    ).includes(req.user.role);
+    const ownTerritoryIds = employee.territories.map((t) => t.id);
+
+    const canScopeTerritory =
+      Boolean(requestedTerritoryId) &&
+      (isManager || ownTerritoryIds.length === 0 || ownTerritoryIds.includes(requestedTerritoryId!));
+
+    const pipelineResponse = await CreditAgentsService.executeCreditPipeline(
+      canScopeTerritory && requestedTerritoryId
+        ? { territoryId: requestedTerritoryId }
+        : { employeeId: employee.id }
+    );
     const data = pipelineResponse.creditData;
 
     const chemists = data.chemists.map((c) => ({

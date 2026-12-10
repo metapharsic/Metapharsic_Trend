@@ -5,11 +5,16 @@ import { ok, badRequest, unauthorized, conflict, apiError } from "@/lib/api-resp
 import { SubmitTourPlanSchema } from "@/lib/validators";
 import { startOfUtcDay, startOfUtcMonth } from "@/lib/date";
 import { TourPlanAgentsService } from "@/services/tour-plan-agents.service";
+import { buildCollectionPlanMarker } from "@/lib/tour-collection";
 
 async function submitTourPlan(req: AuthedRequest) {
   try {
-    const employee = await db.employee.findUnique({ where: { userId: req.user.sub } });
+    const employee = await db.employee.findUnique({
+      where: { userId: req.user.sub },
+      include: { territories: { select: { id: true } } },
+    });
     if (!employee) return unauthorized("Employee record not found");
+    const ownTerritoryIds = employee.territories.map((t) => t.id);
 
     const body = await req.json();
     const parsed = SubmitTourPlanSchema.safeParse(body);
@@ -55,7 +60,16 @@ async function submitTourPlan(req: AuthedRequest) {
       chemistIds.length > 0
         ? db.chemist.findMany({
             where: { id: { in: chemistIds } },
-            select: { id: true, name: true, address: true, beatName: true, subArea: true, mobile: true },
+            select: {
+              id: true,
+              name: true,
+              address: true,
+              beatName: true,
+              subArea: true,
+              mobile: true,
+              contactPerson: true,
+              territoryId: true,
+            },
           })
         : Promise.resolve([]),
     ]);
@@ -68,6 +82,32 @@ async function submitTourPlan(req: AuthedRequest) {
       new Set(days.map((d) => startOfUtcDay(d.date).getTime()))
     ).map((t) => new Date(t));
 
+    const chemistContactPatches = new Map<string, { contactPerson?: string; mobile?: string }>();
+    for (const day of days) {
+      if (!day.plannedDoctorId && day.plannedChemistId && day.collectionUpdate) {
+        const chem = chemistMap.get(day.plannedChemistId);
+        if (!chem) continue;
+        const canEditContact =
+          isManager ||
+          ownTerritoryIds.length === 0 ||
+          ownTerritoryIds.includes(chem.territoryId);
+        if (!canEditContact) continue;
+
+        const patch: { contactPerson?: string; mobile?: string } = {};
+        const nextContact = day.collectionUpdate.contactPerson?.trim();
+        const nextMobile = day.collectionUpdate.mobile?.trim();
+        if (nextContact && nextContact !== chem.contactPerson) {
+          patch.contactPerson = nextContact;
+        }
+        if (nextMobile && nextMobile !== chem.mobile) {
+          patch.mobile = nextMobile;
+        }
+        if (Object.keys(patch).length > 0) {
+          chemistContactPatches.set(chem.id, patch);
+        }
+      }
+    }
+
     const tourPlan = await db.$transaction(async (tx) => {
       const plan = existing
         ? await tx.tourPlan.update({
@@ -77,6 +117,14 @@ async function submitTourPlan(req: AuthedRequest) {
         : await tx.tourPlan.create({
             data: { employeeId: employee.id, month: normalizedMonth, status: targetStatus, approvedById: targetApproverId },
           });
+
+      // Apply safe non-financial entity contact updates recorded by MR during tour creation
+      for (const [chemId, patch] of chemistContactPatches.entries()) {
+        await tx.chemist.update({
+          where: { id: chemId },
+          data: patch,
+        });
+      }
 
       // Selectively replace only the submitted dates so existing days of the month are preserved
       await tx.tourPlanDay.deleteMany({
@@ -92,13 +140,20 @@ async function submitTourPlan(req: AuthedRequest) {
           const chem = !day.plannedDoctorId && day.plannedChemistId ? chemistMap.get(day.plannedChemistId) : null;
 
           if (chem) {
+            const effectiveMobile =
+              chemistContactPatches.get(chem.id)?.mobile ?? chem.mobile;
             const tag = `[Chemist Visit: ${chem.name}]<!--PLANNED_CHEMIST:${JSON.stringify({
               id: chem.id,
               name: chem.name,
               address: chem.address,
               subArea: chem.subArea,
-              mobile: chem.mobile,
+              mobile: effectiveMobile,
             })}-->`;
+            const { marker, summaryTag } = buildCollectionPlanMarker(day.collectionUpdate);
+            const combinedNotes = [tag, summaryTag, marker, day.notes || ""]
+              .filter(Boolean)
+              .join(" ")
+              .trim();
             return {
               tourPlanId: plan.id,
               date: startOfUtcDay(day.date),
@@ -108,7 +163,7 @@ async function submitTourPlan(req: AuthedRequest) {
               plannedDoctorId: null,
               visitStatus: "PENDING",
               isCompleted: false,
-              completionNotes: `${tag} ${day.notes || ""}`.trim(),
+              completionNotes: combinedNotes,
             };
           }
 

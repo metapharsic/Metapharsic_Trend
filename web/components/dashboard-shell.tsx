@@ -49,6 +49,7 @@ import { exportCurrentPageToExcel } from "@/lib/excel-export";
 import { systemHealth, SystemErrorRecord } from "@/lib/system-health";
 import { SystemDiagnosticsModal } from "@/components/system-diagnostics-modal";
 import { SystemUpdateModal } from "@/components/system-update-modal";
+import { SpeakingAiFloatingWidget } from "@/components/speaking-ai-assistant";
 
 // Dynamic icon map linking Lucide icon names from PostgreSQL database to icon components
 const ICON_MAP: Record<string, LucideIcon> = {
@@ -138,6 +139,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const [exportToast, setExportToast] = useState<string | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [updateStatus, setUpdateStatus] = useState<any>(null);
+  const [aiQuickQuery, setAiQuickQuery] = useState<string | null>(null);
 
   useEffect(() => {
     const unsub = systemHealth.subscribe(setRecentErrors);
@@ -487,7 +489,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               <input
                 ref={navSearchInputRef}
                 type="text"
-                placeholder="Search pages... (Ctrl+K)"
+                placeholder="Search pages or AI search... (Ctrl+K)"
                 value={navSearch}
                 onChange={(e) => {
                   setNavSearch(e.target.value);
@@ -496,7 +498,14 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                 onFocus={() => setNavSearchOpen(true)}
                 onBlur={() => setTimeout(() => setNavSearchOpen(false), 200)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && navSearchResults.length > 0) goToSearchResult(navSearchResults[0].href);
+                  if (e.key === "Enter") {
+                    if (navSearchResults.length > 0) {
+                      goToSearchResult(navSearchResults[0].href);
+                    } else if (navSearch.trim().length >= 2) {
+                      setAiQuickQuery(navSearch.trim());
+                      setNavSearchOpen(false);
+                    }
+                  }
                   if (e.key === "Escape") {
                     setNavSearch("");
                     setNavSearchOpen(false);
@@ -512,7 +521,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
             {navSearchOpen && navSearch.trim().length >= 2 && (
               <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-gray-200 rounded-xl shadow-xl overflow-hidden z-50 max-h-80 overflow-y-auto">
                 {navSearchResults.length === 0 ? (
-                  <p className="px-4 py-3 text-xs text-gray-400">No pages match &ldquo;{navSearch}&rdquo;.</p>
+                  <p className="px-4 py-2.5 text-xs text-gray-400">No pages match &ldquo;{navSearch}&rdquo;.</p>
                 ) : (
                   navSearchResults.map(({ href, label, icon: iconName, category }) => {
                     const Icon = getNavIcon(iconName);
@@ -531,6 +540,20 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                     );
                   })
                 )}
+                <button
+                  type="button"
+                  onMouseDown={() => {
+                    setAiQuickQuery(navSearch.trim());
+                    setNavSearchOpen(false);
+                  }}
+                  className="w-full flex items-center justify-between px-3.5 py-2.5 text-xs font-bold text-indigo-700 bg-indigo-50/80 hover:bg-indigo-100 border-t border-indigo-100 text-left transition-colors"
+                >
+                  <span className="flex items-center gap-2 truncate">
+                    <Sparkles size={14} className="shrink-0 text-indigo-600" />
+                    <span className="truncate">AI Search &amp; Voice-Over: &ldquo;{navSearch.trim()}&rdquo;</span>
+                  </span>
+                  <span className="text-[10px] font-mono uppercase text-indigo-600 shrink-0 ml-2">Speak</span>
+                </button>
               </div>
             )}
           </div>
@@ -579,6 +602,16 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                 <span>Jot Accounts</span>
               </Link>
             )}
+
+            {/* Internal AI Search & Voice-Over Shortcut — Available for all authenticated users */}
+            <Link
+              href="/ai-assistant"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold transition-all shrink-0"
+              title="Open Internal AI Search & Voice-Over"
+            >
+              <Sparkles size={14} className="text-indigo-600 shrink-0" />
+              <span className="hidden md:inline">AI Search &amp; Voice</span>
+            </Link>
 
             {/* System Health Sentinel Pill */}
             <button
@@ -672,6 +705,13 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         <SystemUpdateModal
           isOpen={updateModalOpen}
           onClose={() => setUpdateModalOpen(false)}
+        />
+
+        {/* Universal Speaking Internal AI Search & Voice-Over Drawer (All Roles) */}
+        <SpeakingAiFloatingWidget
+          userRole={userRole}
+          triggerQuery={aiQuickQuery}
+          onClearTriggerQuery={() => setAiQuickQuery(null)}
         />
 
         <main className="relative flex-1 p-4 sm:p-6 overflow-y-auto bg-gray-50/50">

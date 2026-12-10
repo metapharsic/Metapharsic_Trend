@@ -144,6 +144,21 @@ export const SubmitTourPlanSchema = z.object({
       beatName: z.string().max(120).optional().nullable(),
       subArea: z.string().max(120).optional().nullable(),
       notes: z.string().max(500).optional().nullable(),
+      collectionUpdate: z
+        .object({
+          expectedAmount: z.coerce.number().min(0).max(100000000).optional().nullable(),
+          collectionStatus: z
+            .enum(["NONE", "FOLLOW_UP", "PROMISED", "COLLECTED", "DISPUTED"])
+            .optional(),
+          promisedDate: z.string().max(30).optional().nullable(),
+          remark: z.string().max(300).optional().nullable(),
+          contactPerson: z.string().max(120).optional().nullable(),
+          mobile: z.string().max(25).optional().nullable(),
+          recordedAmount: z.coerce.number().min(0).max(100000000).optional().nullable(),
+          recordedRef: z.string().max(120).optional().nullable(),
+        })
+        .optional()
+        .nullable(),
     })
   ).min(1, "At least one planned day is required"),
 });

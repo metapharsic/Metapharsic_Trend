@@ -1824,7 +1824,27 @@ export default function TourPlansDashboard() {
                                                 <p className="text-[11px] text-slate-500 truncate max-w-xs">{day.chemistAddress}</p>
                                               )}
                                               {day.chemistMobile && (
-                                                <span className="text-[10px] text-purple-700 font-mono">Ph: {day.chemistMobile}</span>
+                                                <span className="text-[10px] text-purple-700 font-mono block">Ph: {day.chemistMobile}</span>
+                                              )}
+                                              {day.collectionPlan && (
+                                                <div className="mt-1 flex flex-wrap gap-1 text-[10px] font-bold">
+                                                  {day.collectionPlan.collectionStatus &&
+                                                    day.collectionPlan.collectionStatus !== "NONE" && (
+                                                      <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                                        {day.collectionPlan.collectionStatus.replace("_", " ")}
+                                                      </span>
+                                                    )}
+                                                  {day.collectionPlan.expectedAmount ? (
+                                                    <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                                                      Target: ₹{Number(day.collectionPlan.expectedAmount).toLocaleString("en-IN")}
+                                                    </span>
+                                                  ) : null}
+                                                  {day.collectionPlan.recordedAmount ? (
+                                                    <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white">
+                                                      Collected: ₹{Number(day.collectionPlan.recordedAmount).toLocaleString("en-IN")}
+                                                    </span>
+                                                  ) : null}
+                                                </div>
                                               )}
                                             </div>
                                           </div>
@@ -3245,6 +3265,16 @@ export default function TourPlansDashboard() {
                               <p className="text-[11px] text-slate-500 mt-0.5">
                                 {entry.entityType === "CHEMIST" ? entry.chemistAddress || entry.subArea || "Local Chemist" : entry.doctorClinicAddress || entry.doctorSpecialty || "Clinic / Hospital"}
                               </p>
+                              {entry.collectionPlan && (
+                                <p className="text-[10px] font-bold text-emerald-700 mt-0.5">
+                                  Collection: {(entry.collectionPlan.collectionStatus || "FOLLOW_UP").replace("_", " ")}
+                                  {entry.collectionPlan.recordedAmount
+                                    ? ` • Collected ₹${Number(entry.collectionPlan.recordedAmount).toLocaleString("en-IN")}`
+                                    : entry.collectionPlan.expectedAmount
+                                    ? ` • Expected ₹${Number(entry.collectionPlan.expectedAmount).toLocaleString("en-IN")}`
+                                    : ""}
+                                </p>
+                              )}
                             </div>
                           </div>
                           <div className="text-right text-[11px] text-slate-400 font-mono shrink-0">
