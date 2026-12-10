@@ -27,6 +27,9 @@ import {
   MessageSquare,
   Lightbulb,
   TrendingUp,
+  BarChart3,
+  Target,
+  AlertTriangle,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
 
@@ -49,7 +52,23 @@ interface SearchMatchItem {
 interface InsightMetric {
   label: string;
   value: string;
+  delta?: string;
   tone?: "default" | "good" | "warn" | "danger";
+}
+
+interface AiChartItem {
+  label: string;
+  value: number;
+  displayValue: string;
+  pct: number;
+  tone?: "default" | "good" | "warn" | "danger";
+}
+
+interface AiChartSpec {
+  title: string;
+  subtitle?: string;
+  kind: "BAR" | "STACKED_BAR";
+  items: AiChartItem[];
 }
 
 interface StructuredTable {
@@ -62,6 +81,7 @@ interface SuggestionItem {
   priority: "HIGH" | "MEDIUM" | "QUICK_WIN";
   title: string;
   detail: string;
+  impactBadge?: string;
   actionLabel?: string;
   actionHref?: string;
 }
@@ -74,6 +94,8 @@ interface ChatMessage {
   modelUsed?: string;
   engine?: "OLLAMA" | "INTERNAL_SEARCH_ENGINE" | "SCOPE_GUARD";
   mode?: "QUICK" | "DEEP";
+  angle?: string;
+  activeScreen?: { path: string; screenName: string; purpose: string } | null;
   blocked?: boolean;
   latencyMs?: number;
   reasoningSteps?: string[];
@@ -81,6 +103,7 @@ interface ChatMessage {
   suggestions?: SuggestionItem[];
   metricsCards?: InsightMetric[];
   tables?: StructuredTable[];
+  charts?: AiChartSpec[];
   followUpPrompts?: string[];
   searchMatches?: SearchMatchItem[];
   suggestedModules?: SuggestedModule[];
@@ -101,6 +124,12 @@ interface AiStatusResponse {
   scopeLabel: string;
   starterPrompts: string[];
   runtimeModeNote: string;
+  activeScreen?: {
+    path: string;
+    screenName: string;
+    purpose: string;
+    contextualPrompts: string[];
+  } | null;
 }
 
 function useIsPhoneViewport(): boolean {
@@ -196,6 +225,128 @@ function toneClasses(tone?: "default" | "good" | "warn" | "danger"): string {
     default:
       return "bg-indigo-50/70 border-indigo-200 text-slate-900";
   }
+}
+
+function barFillClass(tone?: "default" | "good" | "warn" | "danger"): string {
+  switch (tone) {
+    case "good":
+      return "bg-emerald-500";
+    case "warn":
+      return "bg-amber-500";
+    case "danger":
+      return "bg-rose-500";
+    default:
+      return "bg-indigo-500";
+  }
+}
+
+const QUICK_ANALYTICAL_LENSES: Array<{
+  label: string;
+  prompt: string;
+  icon: "forecast" | "compare" | "risk" | "strategy" | "scenario" | "diagnostic";
+}> = [
+  {
+    label: "Forecast Pace",
+    prompt: "Forecast month-end sales run rate and target gap with daily recovery plan",
+    icon: "forecast",
+  },
+  {
+    label: "MoM Compare",
+    prompt: "Compare this month vs last month sales, collections, and field visit momentum",
+    icon: "compare",
+  },
+  {
+    label: "Risk & Aging",
+    prompt: "Analyze overdue receivables aging risk buckets and top collection priorities",
+    icon: "risk",
+  },
+  {
+    label: "What-If Sim",
+    prompt: "What if we recover 50% of overdue receivables or raise target pace to 100%?",
+    icon: "scenario",
+  },
+  {
+    label: "Root Cause",
+    prompt: "Why is sales or collection pace at its current level? Show cross-module root causes",
+    icon: "diagnostic",
+  },
+  {
+    label: "Growth Playbook",
+    prompt: "Suggest highest-impact strategy to boost target achievement and cash conversion",
+    icon: "strategy",
+  },
+];
+
+function AiChartCard({ chart }: { chart: AiChartSpec }) {
+  const totalStacked =
+    chart.kind === "STACKED_BAR"
+      ? chart.items.reduce((acc, item) => acc + Math.max(0, item.value), 0)
+      : 0;
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-[11px] font-bold text-slate-800 flex items-center gap-1.5">
+            <BarChart3 size={12} className="text-indigo-600 shrink-0" />
+            <span className="truncate">{chart.title}</span>
+          </div>
+          {chart.subtitle && (
+            <p className="text-[10px] text-slate-500 truncate mt-0.5">{chart.subtitle}</p>
+          )}
+        </div>
+        <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-500 shrink-0">
+          {chart.kind === "STACKED_BAR" ? "Split" : "Rank"}
+        </span>
+      </div>
+
+      {chart.kind === "STACKED_BAR" && totalStacked > 0 && (
+        <div className="flex h-2.5 w-full rounded-full overflow-hidden bg-slate-200/80 gap-px">
+          {chart.items.map((item, idx) => {
+            const widthPct = Math.max(
+              item.value > 0 ? 4 : 0,
+              Math.round((Math.max(0, item.value) / totalStacked) * 100)
+            );
+            return (
+              <div
+                key={`${item.label}-seg-${idx}`}
+                style={{ width: `${widthPct}%` }}
+                className={`${barFillClass(item.tone)} transition-all`}
+                title={`${item.label}: ${item.displayValue} (${item.pct}%)`}
+              />
+            );
+          })}
+        </div>
+      )}
+
+      <div className="space-y-1.5">
+        {chart.items.map((item, idx) => (
+          <div key={`${item.label}-${idx}`} className="space-y-0.5">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="text-slate-700 font-medium truncate flex items-center gap-1.5">
+                {chart.kind === "STACKED_BAR" && (
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${barFillClass(item.tone)}`} />
+                )}
+                <span className="truncate">{item.label}</span>
+              </span>
+              <span className="font-bold text-slate-900 shrink-0">
+                {item.displayValue}
+                <span className="text-[10px] font-normal text-slate-500 ml-1">({item.pct}%)</span>
+              </span>
+            </div>
+            {chart.kind === "BAR" && (
+              <div className="h-1.5 w-full rounded-full bg-slate-200/80 overflow-hidden">
+                <div
+                  style={{ width: `${Math.max(item.value > 0 ? 5 : 0, Math.min(100, item.pct))}%` }}
+                  className={`h-full rounded-full ${barFillClass(item.tone)} transition-all`}
+                />
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 interface SpeakingAiPanelProps {
@@ -354,8 +505,9 @@ export function SpeakingAiPanel({
   useEffect(() => {
     if (isPhone) return;
     let active = true;
+    const querySuffix = pathname ? `?path=${encodeURIComponent(pathname)}` : "";
     apiClient
-      .get("/api/ai/assistant")
+      .get(`/api/ai/assistant${querySuffix}`)
       .then((res) => {
         if (active && res.data?.data) {
           setStatus(res.data.data);
@@ -365,7 +517,7 @@ export function SpeakingAiPanel({
     return () => {
       active = false;
     };
-  }, [isPhone, userRole]);
+  }, [isPhone, pathname, userRole]);
 
   useEffect(() => {
     listEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -412,10 +564,15 @@ export function SpeakingAiPanel({
   };
 
   const sendPrompt = useCallback(
-    async (promptText?: string) => {
+    async (promptText?: string, modeOverride?: "QUICK" | "DEEP") => {
       if (isPhone) return;
       const clean = (promptText ?? input).trim();
       if (!clean || loading) return;
+
+      const effectiveMode = modeOverride ?? analysisMode;
+      if (modeOverride && modeOverride !== analysisMode) {
+        setAnalysisMode(modeOverride);
+      }
 
       stopSpeaking();
       const targetThreadId = activeThreadId === "default" ? `t-${Date.now()}` : activeThreadId;
@@ -441,7 +598,7 @@ export function SpeakingAiPanel({
         const res = await apiClient.post("/api/ai/assistant", {
           message: clean,
           currentPath: pathname,
-          mode: analysisMode,
+          mode: effectiveMode,
           history: nextHistory,
         });
         const data = res.data?.data;
@@ -452,7 +609,9 @@ export function SpeakingAiPanel({
           speechText: data?.speechText || data?.reply,
           modelUsed: data?.modelUsed,
           engine: data?.engine,
-          mode: data?.mode || analysisMode,
+          mode: data?.mode || effectiveMode,
+          angle: data?.angle,
+          activeScreen: data?.activeScreen ?? null,
           blocked: Boolean(data?.blocked),
           latencyMs: data?.latencyMs,
           reasoningSteps: data?.reasoningSteps || [],
@@ -460,6 +619,7 @@ export function SpeakingAiPanel({
           suggestions: data?.suggestions || [],
           metricsCards: data?.metricsCards || [],
           tables: data?.tables || [],
+          charts: data?.charts || [],
           followUpPrompts: data?.followUpPrompts || [],
           searchMatches: data?.searchMatches || [],
           suggestedModules: data?.suggestedModules || [],
@@ -735,11 +895,28 @@ export function SpeakingAiPanel({
           </div>
         </div>
 
-        {/* Role Scope Subbar */}
+        {/* Role & Active-Screen Scope Subbar */}
         <div className="px-4 py-2 bg-gradient-to-r from-indigo-50/80 via-sky-50/70 to-indigo-50/80 border-b border-indigo-100 flex items-center justify-between gap-2 text-[11px] text-indigo-950 shrink-0">
-          <span className="truncate font-medium">
-            <strong>RBAC Scope:</strong> {status?.scopeLabel || "Authorized Trend MR records only."}
-          </span>
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="truncate font-medium">
+              <strong>RBAC Scope:</strong> {status?.scopeLabel || "Authorized Trend MR records only."}
+            </span>
+            {status?.activeScreen && (
+              <button
+                type="button"
+                onClick={() =>
+                  void sendPrompt(
+                    `Show step-by-step workflow and tips for ${status.activeScreen?.screenName}`,
+                    "DEEP"
+                  )
+                }
+                className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-100 hover:bg-sky-200 text-sky-900 border border-sky-300 shrink-0 cursor-pointer"
+                title={status.activeScreen.purpose}
+              >
+                Screen: {status.activeScreen.screenName}
+              </button>
+            )}
+          </div>
           <span className="shrink-0 font-mono text-[10px] bg-white px-2 py-0.5 rounded-full border border-indigo-200 text-indigo-700 font-bold">
             {status?.ollamaReachable && status.activeCandidateModel
               ? `Live DB + ${status.activeCandidateModel}`
@@ -758,6 +935,31 @@ export function SpeakingAiPanel({
                 <p className="text-xs text-slate-500 max-w-lg mx-auto">
                   Ask multi-turn questions about collections, dues, unpaid invoices, target achievement, visits, or stock. Answers include live tables, exact metrics, follow-ups, and spoken Voice-Over.
                 </p>
+              </div>
+
+              {/* Quick Analytical Lenses */}
+              <div className="space-y-2">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 text-center">
+                  Quick Analytical Lenses (Deep Mode)
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {QUICK_ANALYTICAL_LENSES.map((lens) => (
+                    <button
+                      key={lens.label}
+                      type="button"
+                      onClick={() => void sendPrompt(lens.prompt, "DEEP")}
+                      className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-gradient-to-br from-indigo-50 to-sky-50 hover:from-indigo-100 hover:to-sky-100 border border-indigo-200/80 text-indigo-900 text-[11px] font-bold transition-all shadow-2xs cursor-pointer"
+                    >
+                      {lens.icon === "forecast" && <Target size={12} className="text-indigo-600 shrink-0" />}
+                      {lens.icon === "compare" && <TrendingUp size={12} className="text-sky-600 shrink-0" />}
+                      {lens.icon === "risk" && <AlertTriangle size={12} className="text-amber-600 shrink-0" />}
+                      {lens.icon === "scenario" && <Sparkles size={12} className="text-violet-600 shrink-0" />}
+                      {lens.icon === "diagnostic" && <Search size={12} className="text-rose-600 shrink-0" />}
+                      {lens.icon === "strategy" && <Lightbulb size={12} className="text-emerald-600 shrink-0" />}
+                      <span className="truncate">{lens.label}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
 
               {status?.starterPrompts && status.starterPrompts.length > 0 && (
@@ -809,6 +1011,16 @@ export function SpeakingAiPanel({
                             {m.mode === "DEEP" ? "Deep Analysis" : "Fast Answer"} trace
                             {m.latencyMs != null ? ` (${m.latencyMs} ms)` : ""}
                           </span>
+                          {m.angle && (
+                            <span className="px-1.5 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wide bg-indigo-50 text-indigo-700 border border-indigo-200/80">
+                              {m.angle.replace(/_/g, " ")}
+                            </span>
+                          )}
+                          {m.activeScreen && (
+                            <span className="px-1.5 py-0.5 rounded-md text-[9px] font-bold bg-sky-50 text-sky-800 border border-sky-200/80 truncate max-w-[160px]">
+                              {m.activeScreen.screenName}
+                            </span>
+                          )}
                           {openReasoningIds[m.id] ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
                         </button>
                         {openReasoningIds[m.id] && (
@@ -835,6 +1047,11 @@ export function SpeakingAiPanel({
                             <span className="block text-sm font-bold mt-0.5 truncate">
                               {card.value}
                             </span>
+                            {card.delta && (
+                              <span className="inline-block mt-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white/75 border border-slate-200/70 text-slate-700 truncate max-w-full">
+                                {card.delta}
+                              </span>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -842,6 +1059,19 @@ export function SpeakingAiPanel({
 
                     {/* Formatted Text Answer */}
                     <FormattedGeminiText text={m.content} />
+
+                    {/* Visual Analytics Charts */}
+                    {m.charts && m.charts.length > 0 && (
+                      <div
+                        className={`grid gap-2.5 ${
+                          m.charts.length > 1 ? "grid-cols-1 md:grid-cols-2" : "grid-cols-1"
+                        }`}
+                      >
+                        {m.charts.map((chart, chIdx) => (
+                          <AiChartCard key={`${chart.title}-${chIdx}`} chart={chart} />
+                        ))}
+                      </div>
+                    )}
 
                     {/* Gemini Analysis & Key Drivers */}
                     {m.analysisPoints && m.analysisPoints.length > 0 && (
@@ -887,6 +1117,11 @@ export function SpeakingAiPanel({
                                   >
                                     {sug.priority.replace("_", " ")}
                                   </span>
+                                  {sug.impactBadge && (
+                                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 border border-indigo-200">
+                                      {sug.impactBadge}
+                                    </span>
+                                  )}
                                   <span className="text-xs font-bold text-slate-900">{sug.title}</span>
                                 </div>
                                 <p className="text-[11px] text-slate-600 leading-snug">{sug.detail}</p>
@@ -1116,6 +1351,24 @@ export function SpeakingAiPanel({
           }}
           className="p-3 bg-white border-t border-slate-200 space-y-2 shrink-0"
         >
+          {messages.length > 0 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0">
+                Pivot Lens:
+              </span>
+              {QUICK_ANALYTICAL_LENSES.map((lens) => (
+                <button
+                  key={`strip-${lens.label}`}
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void sendPrompt(lens.prompt, "DEEP")}
+                  className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-50/80 hover:bg-indigo-100 text-indigo-800 border border-indigo-200/80 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {lens.label}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="flex items-center gap-2">
             {micSupported && (
               <button

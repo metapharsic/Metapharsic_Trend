@@ -39,8 +39,23 @@ jest.mock("../lib/db", () => ({
         createdAt: new Date("2026-12-08T10:00:00Z"),
         purpose: "Detailing CardioMax",
       }),
+      findMany: jest.fn().mockResolvedValue([]),
     },
     order: { count: jest.fn().mockResolvedValue(2) },
+    orderItem: {
+      findMany: jest.fn().mockResolvedValue([
+        {
+          quantity: 120,
+          price: 120,
+          product: { id: "p-1", name: "CardioMax 10", sku: "CM-10" },
+        },
+        {
+          quantity: 60,
+          price: 90,
+          product: { id: "p-2", name: "NeuroPlus 50", sku: "NP-50" },
+        },
+      ]),
+    },
     expense: {
       count: jest.fn().mockResolvedValue(1),
       aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 4200 }, _count: 1 }),
@@ -159,6 +174,22 @@ jest.mock("../services/admin-chemist-movement.service", () => ({
             movementStatus: "STOCK_OUT_REORDER",
           },
         ],
+        byTerritory: [
+          {
+            territoryName: "Pune Central",
+            pairCount: 8,
+            auditedPairCount: 6,
+            coveragePct: 75,
+            suppliedUnits: 200,
+            movedUnits: 145,
+            latestLeftoverUnits: 55,
+            sellThroughPct: 72.5,
+            reorderAlerts: 1,
+            discrepancyCount: 0,
+            stockValueHeld: 8800,
+            movedValueEstimated: 23200,
+          },
+        ],
       },
     }),
   },
@@ -181,6 +212,7 @@ jest.mock("../services/modules.service", () => ({
       return [
         { code: "NAV_TOUR_PLAN", label: "Tour Plans", href: "/tour-plans", category: "Field Operations" },
         { code: "NAV_NEW_TOUR", label: "Plan Field Tour", href: "/tour-plans/new", category: "Field Operations" },
+        { code: "NAV_ORDERS", label: "Orders", href: "/orders", category: "Field Operations" },
       ];
     }),
   },
@@ -190,6 +222,7 @@ import * as dbMod from "../lib/db";
 import {
   ALL_INTERNAL_ROLES,
   classifyQuestionIntents,
+  detectQuestionAngle,
   evaluateInternalScope,
   extractSearchTokens,
   formatForSpeech,
@@ -352,5 +385,134 @@ describe("Trend MR Gemini-Style Internal AI", () => {
     expect(adminJson.data.tables[0].title).toContain("Chemist Leftover");
     expect(adminJson.data.metricsCards.some((c: any) => c.label === "Estimated Sold")).toBe(true);
     expect(adminJson.data.suggestions.some((s: any) => s.title.includes("stocked-out"))).toBe(true);
+    expect(adminJson.data.charts.some((ch: any) => ch.title.includes("Territory Sell-Through"))).toBe(true);
+  });
+
+  it("adapts narrative angle, produces visual charts, MoM deltas, and impact badges instead of monotonous replies", async () => {
+    global.fetch = jest.fn().mockRejectedValue(new Error("Offline")) as any;
+
+    expect(detectQuestionAngle("Forecast my month end sales target", false)).toBe("FORECAST");
+    expect(detectQuestionAngle("Compare this month vs last month", false)).toBe("COMPARE");
+    expect(detectQuestionAngle("Which accounts have high overdue risk", false)).toBe("RISK");
+    expect(detectQuestionAngle("Suggest best plan to improve achievement", false)).toBe("STRATEGY");
+
+    const compareReq = new NextRequest("http://localhost/api/ai/assistant", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${tokenForRole(Role.MR)}`,
+      },
+      body: JSON.stringify({
+        mode: "DEEP",
+        message: "Compare this month vs last month performance",
+      }),
+    });
+    const compareJson = await (await postAiAssistant(compareReq, { params: {} })).json();
+
+    const forecastReq = new NextRequest("http://localhost/api/ai/assistant", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${tokenForRole(Role.MR)}`,
+      },
+      body: JSON.stringify({
+        mode: "DEEP",
+        message: "Forecast month-end run rate vs target",
+      }),
+    });
+    const forecastJson = await (await postAiAssistant(forecastReq, { params: {} })).json();
+
+    expect(compareJson.data.angle).toBe("COMPARE");
+    expect(forecastJson.data.angle).toBe("FORECAST");
+    expect(compareJson.data.reply).not.toBe(forecastJson.data.reply);
+    expect(compareJson.data.charts.length).toBeGreaterThanOrEqual(1);
+    expect(
+      compareJson.data.charts.some((ch: any) => ch.kind === "BAR" || ch.kind === "STACKED_BAR")
+    ).toBe(true);
+    expect(compareJson.data.metricsCards.some((c: any) => Boolean(c.delta))).toBe(true);
+    expect(forecastJson.data.suggestions.some((s: any) => Boolean(s.impactBadge))).toBe(true);
+  });
+
+  it("adapts to the user's live software screen, runs What-If scenarios, and diagnoses cross-module root causes", async () => {
+    global.fetch = jest.fn().mockRejectedValue(new Error("Offline")) as any;
+
+    expect(detectQuestionAngle("What if we collect ₹10,000 today?", false)).toBe("SCENARIO");
+    expect(detectQuestionAngle("How does this screen work?", false)).toBe("WORKFLOW_GUIDE");
+    expect(detectQuestionAngle("Why is sales pace slow? Explain root cause", false)).toBe("DIAGNOSTIC");
+
+    // 1. Active screen adaptation via GET ?path=/tour-plans/new
+    const statusReq = new NextRequest("http://localhost/api/ai/assistant?path=/tour-plans/new", {
+      headers: { Authorization: `Bearer ${tokenForRole(Role.MR)}` },
+    });
+    const statusJson = await (await getAiStatus(statusReq, { params: {} })).json();
+    expect(statusJson.data.activeScreen?.screenName).toBe("Plan Field Tour & Collection Capture");
+    expect(statusJson.data.starterPrompts[0]).toMatch(/overdue chemists|tour plan/i);
+
+    // 2. Workflow guide grounded to currentPath + spoofing guard for MR on Admin route
+    const guideReq = new NextRequest("http://localhost/api/ai/assistant", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${tokenForRole(Role.MR)}`,
+      },
+      body: JSON.stringify({
+        mode: "DEEP",
+        currentPath: "/tour-plans/new",
+        message: "What should I do on this screen?",
+      }),
+    });
+    const guideJson = await (await postAiAssistant(guideReq, { params: {} })).json();
+    expect(guideJson.data.angle).toBe("WORKFLOW_GUIDE");
+    expect(guideJson.data.activeScreen?.screenName).toBe("Plan Field Tour & Collection Capture");
+    expect(guideJson.data.tables[0].title).toContain("Execution Workflow");
+
+    const spoofAdminPathReq = new NextRequest("http://localhost/api/ai/assistant", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${tokenForRole(Role.MR)}`,
+      },
+      body: JSON.stringify({
+        currentPath: "/admin/chemist-movement",
+        message: "Show screen workflow for this page",
+      }),
+    });
+    const spoofJson = await (await postAiAssistant(spoofAdminPathReq, { params: {} })).json();
+    expect(spoofJson.data.activeScreen).toBeNull();
+
+    // 3. What-If Collection Simulation (₹22,500 - ₹10,000 = ₹12,500)
+    const simReq = new NextRequest("http://localhost/api/ai/assistant", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${tokenForRole(Role.MR)}`,
+      },
+      body: JSON.stringify({
+        mode: "DEEP",
+        message: "What if we collect ₹10,000 from overdue receivables today?",
+      }),
+    });
+    const simJson = await (await postAiAssistant(simReq, { params: {} })).json();
+    expect(simJson.data.angle).toBe("SCENARIO");
+    expect(simJson.data.reply).toContain("₹12,500");
+    expect(
+      simJson.data.charts.some((ch: any) => ch.title.includes("What-If Receivables"))
+    ).toBe(true);
+
+    // 4. Causal Root-Cause Diagnostic
+    const diagReq = new NextRequest("http://localhost/api/ai/assistant", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${tokenForRole(Role.MR)}`,
+      },
+      body: JSON.stringify({
+        mode: "DEEP",
+        message: "Why is my sales target pace lagging? Show root cause",
+      }),
+    });
+    const diagJson = await (await postAiAssistant(diagReq, { params: {} })).json();
+    expect(diagJson.data.angle).toBe("DIAGNOSTIC");
+    expect(diagJson.data.analysisPoints.some((p: string) => p.includes("Root Cause"))).toBe(true);
   });
 });

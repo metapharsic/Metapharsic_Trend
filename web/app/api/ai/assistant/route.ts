@@ -23,9 +23,11 @@ const AskAiSchema = z.object({
 
 async function getStatus(req: AuthedRequest): Promise<NextResponse> {
   try {
+    const currentPath = new URL(req.url).searchParams.get("path") || undefined;
     const status = await InternalAiService.getStatus({
       sub: req.user.sub,
       role: req.user.role as Role,
+      currentPath,
     });
     return ok(status);
   } catch (err) {

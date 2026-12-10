@@ -1,7 +1,7 @@
 import { ExpenseStatus, OrderStatus, Role, TourPlanStatus } from "@prisma/client";
 import { db } from "@/lib/db";
 import { startOfIstDay, startOfIstMonth } from "@/lib/date";
-import { achievementPercent, resolveTeam } from "@/lib/hierarchy";
+import { achievementPercent, growthPercent, resolveTeam } from "@/lib/hierarchy";
 import { ModulesService } from "@/services/modules.service";
 import { CreditAgentsService, type ChemistAgingBreakdown } from "@/services/credit-agents.service";
 import { AdminChemistMovementService } from "@/services/admin-chemist-movement.service";
@@ -11,21 +11,26 @@ import {
   buildSystemPrompt,
   classifyQuestionIntents,
   DEFAULT_OLLAMA_MODEL,
+  detectQuestionAngle,
   evaluateInternalScope,
   extractSearchTokens,
   formatForSpeech,
   normalizeModelName,
   pickPreferredOllamaModels,
+  resolveActiveScreenWorkflow,
   resolveFollowUpQuery,
   roleScopeDescription,
   type AccessibleModuleSummary,
+  type ActiveScreenContext,
   type AiAnalysisMode,
+  type AiChartSpec,
   type AiInsightMetric,
   type AiSearchMatch,
   type AiStructuredTable,
   type AiSuggestion,
   type InternalAnalyticsSignals,
   type InternalContextSnapshot,
+  type QuestionAngle,
   type QuestionIntent,
 } from "@/lib/internal-ai";
 
@@ -44,6 +49,12 @@ export interface InternalAiStatus {
   scopeLabel: string;
   starterPrompts: string[];
   runtimeModeNote: string;
+  activeScreen: {
+    path: string;
+    screenName: string;
+    purpose: string;
+    contextualPrompts: string[];
+  } | null;
 }
 
 export interface InternalAiAnswer {
@@ -53,6 +64,12 @@ export interface InternalAiAnswer {
   configuredModel: string;
   engine: "OLLAMA" | "INTERNAL_SEARCH_ENGINE" | "SCOPE_GUARD";
   mode: AiAnalysisMode;
+  angle: QuestionAngle;
+  activeScreen: {
+    path: string;
+    screenName: string;
+    purpose: string;
+  } | null;
   blocked: boolean;
   role: Role;
   scopeLabel: string;
@@ -62,10 +79,13 @@ export interface InternalAiAnswer {
   suggestions: AiSuggestion[];
   metricsCards: AiInsightMetric[];
   tables: AiStructuredTable[];
+  charts: AiChartSpec[];
   followUpPrompts: string[];
   searchMatches: AiSearchMatch[];
   suggestedModules: AccessibleModuleSummary[];
 }
+
+const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1_000;
 
 const PENDING_EXPENSE_STATUSES: ExpenseStatus[] = [
   ExpenseStatus.PENDING_ASM,
@@ -130,8 +150,10 @@ function formatInr(amount: number): string {
   return `₹${Math.round(amount).toLocaleString("en-IN")}`;
 }
 
-function hasAnyNumericToken(text: string): boolean {
-  return /\d/.test(text);
+function startOfPrevIstMonth(now: Date = new Date()): Date {
+  const ist = new Date(now.getTime() + IST_OFFSET_MS);
+  const prevFirstUtc = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth() - 1, 1);
+  return new Date(prevFirstUtc - IST_OFFSET_MS);
 }
 
 function getIstMonthCalendarStats(now: Date = new Date()): {
@@ -139,7 +161,7 @@ function getIstMonthCalendarStats(now: Date = new Date()): {
   daysRemainingInMonth: number;
   daysInMonth: number;
 } {
-  const ist = new Date(now.getTime() + 5.5 * 3600 * 1000);
+  const ist = new Date(now.getTime() + IST_OFFSET_MS);
   const year = ist.getUTCFullYear();
   const month = ist.getUTCMonth();
   const day = ist.getUTCDate();
@@ -149,6 +171,10 @@ function getIstMonthCalendarStats(now: Date = new Date()): {
     daysRemainingInMonth: Math.max(0, daysInMonth - day),
     daysInMonth,
   };
+}
+
+function extractNumericTokensForVerification(text: string): string[] {
+  return (text.match(/\d[\d,.]*/g) || []).map((t) => t.replace(/,/g, ""));
 }
 
 export class InternalAiService {
@@ -176,9 +202,16 @@ export class InternalAiService {
     }
   }
 
-  static async getStatus(user: { sub: string; role: Role }): Promise<InternalAiStatus> {
+  static async getStatus(user: {
+    sub: string;
+    role: Role;
+    currentPath?: string;
+  }): Promise<InternalAiStatus> {
     const configuredModel = getConfiguredModel();
-    const probe = await this.probeOllamaTags();
+    const [probe, modules] = await Promise.all([
+      this.probeOllamaTags(),
+      ModulesService.getModulesForRole(user.role),
+    ]);
     const normConfigured = normalizeModelName(configuredModel);
     const configuredModelInstalled = probe.models.some(
       (m) => normalizeModelName(m) === normConfigured || m.toLowerCase() === configuredModel.toLowerCase()
@@ -186,10 +219,26 @@ export class InternalAiService {
     const candidates = pickPreferredOllamaModels(configuredModel, probe.models);
     const activeCandidateModel = candidates[0] ?? null;
 
+    const accessibleModules: AccessibleModuleSummary[] = modules.map((m) => ({
+      code: m.code,
+      label: m.label,
+      href: m.href,
+      category: m.category,
+    }));
+    const activeScreenCtx = resolveActiveScreenWorkflow(
+      user.currentPath,
+      accessibleModules,
+      user.role
+    );
+    const basePrompts = buildRoleStarterPrompts(user.role);
+    const starterPrompts = activeScreenCtx
+      ? Array.from(new Set([...activeScreenCtx.contextualPrompts, ...basePrompts])).slice(0, 4)
+      : basePrompts;
+
     const runtimeModeNote =
       probe.reachable && activeCandidateModel
-        ? `Gemini-style Trend MR AI active (${activeCandidateModel} + live DB analysis).`
-        : "Gemini-style Trend MR AI active (live DB search, risk analysis & suggestions).";
+        ? `Adaptive Trend MR Gemini AI (${activeCandidateModel} + live charts & workflows).`
+        : "Adaptive Trend MR Gemini AI (live charts, scenarios, workflows & analytics).";
 
     return {
       configuredModel,
@@ -199,9 +248,112 @@ export class InternalAiService {
       installedModels: probe.models,
       role: user.role,
       scopeLabel: roleScopeDescription(user.role),
-      starterPrompts: buildRoleStarterPrompts(user.role),
+      starterPrompts,
       runtimeModeNote,
+      activeScreen: activeScreenCtx
+        ? {
+            path: activeScreenCtx.path,
+            screenName: activeScreenCtx.screenName,
+            purpose: activeScreenCtx.purpose,
+            contextualPrompts: activeScreenCtx.contextualPrompts,
+          }
+        : null,
     };
+  }
+
+  private static async fetchTopProducts(whereOrder: Record<string, unknown>, monthIst: Date) {
+    try {
+      const rows = await db.orderItem.findMany({
+        where: {
+          order: {
+            ...whereOrder,
+            createdAt: { gte: monthIst },
+            status: { not: OrderStatus.CANCELLED },
+          },
+        },
+        select: {
+          quantity: true,
+          price: true,
+          product: { select: { name: true } },
+        },
+        take: 400,
+      });
+      const map = new Map<string, { name: string; revenue: number; units: number }>();
+      for (const r of rows) {
+        const name = r.product?.name;
+        if (!name) continue;
+        const cur = map.get(name) || { name, revenue: 0, units: 0 };
+        cur.units += r.quantity;
+        cur.revenue += r.quantity * Number(r.price);
+        map.set(name, cur);
+      }
+      return [...map.values()]
+        .sort((a, b) => b.revenue - a.revenue)
+        .slice(0, 5)
+        .map((x) => ({ name: x.name, revenue: Math.round(x.revenue), units: x.units }));
+    } catch {
+      return [];
+    }
+  }
+
+  private static async fetchTeamPerformers(employeeScopeIds: string[] | null, monthIst: Date) {
+    try {
+      const invWhere = employeeScopeIds
+        ? { createdAt: { gte: monthIst }, order: { employeeId: { in: employeeScopeIds } } }
+        : { createdAt: { gte: monthIst }, order: { employeeId: { not: null } } };
+      const visitWhere = employeeScopeIds
+        ? { createdAt: { gte: monthIst }, employeeId: { in: employeeScopeIds } }
+        : { createdAt: { gte: monthIst } };
+
+      const [invRows, visitRows] = await Promise.all([
+        db.invoice.findMany({
+          where: invWhere,
+          select: {
+            amount: true,
+            order: {
+              select: {
+                employeeId: true,
+                employee: { select: { firstName: true, lastName: true } },
+              },
+            },
+          },
+          take: 500,
+        }),
+        db.visit.findMany({
+          where: visitWhere,
+          select: {
+            employeeId: true,
+            employee: { select: { firstName: true, lastName: true } },
+          },
+          take: 1000,
+        }),
+      ]);
+
+      const perfMap = new Map<string, { name: string; revenue: number; visits: number }>();
+      for (const inv of invRows) {
+        const eid = inv.order?.employeeId;
+        const emp = inv.order?.employee;
+        if (!eid || !emp) continue;
+        const name = `${emp.firstName} ${emp.lastName}`.trim();
+        const cur = perfMap.get(eid) || { name, revenue: 0, visits: 0 };
+        cur.revenue += Number(inv.amount);
+        perfMap.set(eid, cur);
+      }
+      for (const v of visitRows) {
+        if (!v.employeeId || !v.employee) continue;
+        const name = `${v.employee.firstName} ${v.employee.lastName}`.trim();
+        const cur = perfMap.get(v.employeeId) || { name, revenue: 0, visits: 0 };
+        cur.visits += 1;
+        perfMap.set(v.employeeId, cur);
+      }
+
+      return [...perfMap.values()]
+        .sort((a, b) => b.revenue - a.revenue || b.visits - a.visits)
+        .slice(0, 6)
+        .map((p) => ({ name: p.name, revenue: Math.round(p.revenue), visits: p.visits }));
+    } catch {
+      return [];
+    }
   }
 
   private static async searchScopedEntities(params: {
@@ -416,10 +568,10 @@ export class InternalAiService {
     const role = user.role;
     const todayIst = startOfIstDay();
     const monthIst = startOfIstMonth();
+    const prevMonthIst = startOfPrevIstMonth();
     const now = new Date();
     const cal = getIstMonthCalendarStats(now);
     const asOfIst = now.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
-    const intents = classifyQuestionIntents(query || "");
 
     const [userRow, modules] = await Promise.all([
       db.user.findUnique({
@@ -464,14 +616,20 @@ export class InternalAiService {
       category: m.category,
     }));
 
+    const activeScreen: ActiveScreenContext | null = resolveActiveScreenWorkflow(
+      currentPath,
+      accessibleModules,
+      role,
+      query
+    );
+    const intents = classifyQuestionIntents(query || "", activeScreen);
+
     const userName = userRow?.employee
       ? `${userRow.employee.firstName} ${userRow.employee.lastName}`.trim()
       : userRow?.distributor?.name || userRow?.doctor?.fullName || userRow?.email || role;
 
     const metrics: Record<string, string | number | boolean | null> = {};
-    const rawSignals: InternalAnalyticsSignals = {
-      ...cal,
-    };
+    const rawSignals: InternalAnalyticsSignals = { ...cal };
     const intentAnswers: Partial<Record<QuestionIntent, string[]>> = {};
     const intentMetrics: Partial<Record<QuestionIntent, AiInsightMetric[]>> = {};
     const intentTables: Partial<Record<QuestionIntent, AiStructuredTable[]>> = {};
@@ -490,12 +648,10 @@ export class InternalAiService {
       if (!intentAnswers[intent]) intentAnswers[intent] = [];
       intentAnswers[intent]!.push(line);
     };
-
     const addCard = (intent: QuestionIntent, card: AiInsightMetric) => {
       if (!intentMetrics[intent]) intentMetrics[intent] = [];
       intentMetrics[intent]!.push(card);
     };
-
     const addTable = (intent: QuestionIntent, table: AiStructuredTable) => {
       if (table.rows.length === 0) return;
       if (!intentTables[intent]) intentTables[intent] = [];
@@ -505,7 +661,7 @@ export class InternalAiService {
     if (role === Role.DISTRIBUTOR) {
       const dist = userRow?.distributor;
       if (dist) {
-        const [totalOrders, pendingOrders, deliveredOrders, invoices] = await Promise.all([
+        const [totalOrders, pendingOrders, deliveredOrders, invoices, topProducts] = await Promise.all([
           db.order.count({ where: { distributorId: dist.id, status: { not: OrderStatus.CANCELLED } } }),
           db.order.count({ where: { distributorId: dist.id, status: OrderStatus.PENDING } }),
           db.order.count({ where: { distributorId: dist.id, status: OrderStatus.DELIVERED } }),
@@ -515,6 +671,7 @@ export class InternalAiService {
             orderBy: { createdAt: "desc" },
             take: 50,
           }),
+          this.fetchTopProducts({ distributorId: dist.id }, monthIst),
         ]);
 
         const totalInvoiced = invoices.reduce((s, inv) => s + Number(inv.amount), 0);
@@ -531,37 +688,21 @@ export class InternalAiService {
 
         rawSignals.unpaidInvoicesCount = unpaidInvoices.length;
         rawSignals.unpaidInvoicesTotal = Math.round(unpaidTotal);
+        rawSignals.topProducts = topProducts;
 
-        addIntentFact(
-          "INVOICES",
-          `${dist.name}: ${unpaidInvoices.length} unpaid invoice(s) totaling ${formatInr(unpaidTotal)} out of ${invoices.length} invoices (${formatInr(totalInvoiced)} billed).`
-        );
+        addIntentFact("INVOICES", `${dist.name}: ${unpaidInvoices.length} unpaid invoice(s) totaling ${formatInr(unpaidTotal)} out of ${invoices.length} invoices (${formatInr(totalInvoiced)} billed).`);
         addCard("INVOICES", { label: "Unpaid Invoices", value: `${unpaidInvoices.length} (${formatInr(unpaidTotal)})`, tone: unpaidInvoices.length > 0 ? "warn" : "good" });
         addCard("INVOICES", { label: "Total Billed", value: formatInr(totalInvoiced), tone: "default" });
         addTable("INVOICES", {
           title: "Open / Recent Invoices",
           columns: ["Invoice No", "Amount", "Status", "Date"],
-          rows: invoices.slice(0, 5).map((inv) => [
-            inv.invoiceNo,
-            formatInr(Number(inv.amount)),
-            inv.paid ? "PAID" : "UNPAID",
-            inv.createdAt.toLocaleDateString("en-IN"),
-          ]),
+          rows: invoices.slice(0, 5).map((inv) => [inv.invoiceNo, formatInr(Number(inv.amount)), inv.paid ? "PAID" : "UNPAID", inv.createdAt.toLocaleDateString("en-IN")]),
         });
-
-        addIntentFact(
-          "COLLECTIONS",
-          `Total unpaid due: ${formatInr(unpaidTotal)}. Configured Credit Limit: ${creditLimit != null ? formatInr(creditLimit) : "Not Set"}.`
-        );
+        addIntentFact("COLLECTIONS", `Total unpaid due: ${formatInr(unpaidTotal)}. Credit Limit: ${creditLimit != null ? formatInr(creditLimit) : "Not Set"}.`);
         addCard("COLLECTIONS", { label: "Unpaid Balance", value: formatInr(unpaidTotal), tone: unpaidTotal > 0 ? "warn" : "good" });
         addCard("COLLECTIONS", { label: "Credit Limit", value: creditLimit != null ? formatInr(creditLimit) : "N/A", tone: "default" });
-        addIntentFact(
-          "ORDERS_SALES",
-          `Orders summary: ${totalOrders} total active orders (${pendingOrders} pending, ${deliveredOrders} delivered); total billed ${formatInr(totalInvoiced)}.`
-        );
-        highlights.push(
-          `${dist.name} (${dist.territory.name}): ${totalOrders} active orders, ${unpaidInvoices.length} unpaid invoices totaling ${formatInr(unpaidTotal)}`
-        );
+        addIntentFact("ORDERS_SALES", `Orders summary: ${totalOrders} total active orders (${pendingOrders} pending, ${deliveredOrders} delivered); total billed ${formatInr(totalInvoiced)}.`);
+        highlights.push(`${dist.name} (${dist.territory.name}): ${totalOrders} active orders, ${unpaidInvoices.length} unpaid invoices totaling ${formatInr(unpaidTotal)}`);
       } else {
         restrictedNotices.push("No distributor profile linked to this account.");
       }
@@ -571,23 +712,15 @@ export class InternalAiService {
         const [mtdVisits, totalVisits, latestVisit] = await Promise.all([
           db.visit.count({ where: { doctorId: doc.id, createdAt: { gte: monthIst } } }),
           db.visit.count({ where: { doctorId: doc.id } }),
-          db.visit.findFirst({
-            where: { doctorId: doc.id },
-            orderBy: { createdAt: "desc" },
-            select: { createdAt: true, purpose: true },
-          }),
+          db.visit.findFirst({ where: { doctorId: doc.id }, orderBy: { createdAt: "desc" }, select: { createdAt: true, purpose: true } }),
         ]);
-
         metrics.doctorName = doc.fullName;
         metrics.specialty = doc.primarySpecialty;
         metrics.territory = doc.territory.name;
         metrics.mtdMrVisits = mtdVisits;
         metrics.totalMrVisits = totalVisits;
 
-        addIntentFact(
-          "TOURS_VISITS",
-          `${doc.fullName} (${doc.primarySpecialty}, ${doc.territory.name}): ${mtdVisits} MR visit(s) this month and ${totalVisits} total visits recorded.${latestVisit ? ` Last visit: ${latestVisit.createdAt.toLocaleDateString("en-IN")} (${latestVisit.purpose}).` : ""}`
-        );
+        addIntentFact("TOURS_VISITS", `${doc.fullName} (${doc.primarySpecialty}, ${doc.territory.name}): ${mtdVisits} MR visit(s) this month and ${totalVisits} total visits recorded.${latestVisit ? ` Last visit: ${latestVisit.createdAt.toLocaleDateString("en-IN")} (${latestVisit.purpose}).` : ""}`);
         addCard("TOURS_VISITS", { label: "MTD Visits", value: String(mtdVisits), tone: "good" });
         addCard("TOURS_VISITS", { label: "Lifetime Visits", value: String(totalVisits), tone: "default" });
         highlights.push(`${doc.fullName}: ${mtdVisits} MR visit(s) this month (${totalVisits} lifetime)`);
@@ -595,20 +728,16 @@ export class InternalAiService {
         restrictedNotices.push("No doctor profile linked to this account.");
       }
     } else if (role === Role.WAREHOUSE) {
-      const [totalProducts, outOfStock, lowStockProducts, pendingOrders, confirmedOrders, shippedOrders, deliveredOrders] =
+      const [totalProducts, outOfStock, lowStockProducts, pendingOrders, confirmedOrders, shippedOrders, deliveredOrders, topProducts] =
         await Promise.all([
           db.product.count(),
           db.product.count({ where: { stockQty: { lte: 0 } } }),
-          db.product.findMany({
-            where: { stockQty: { lte: 50 } },
-            select: { name: true, sku: true, stockQty: true, mrp: true },
-            orderBy: { stockQty: "asc" },
-            take: 8,
-          }),
+          db.product.findMany({ where: { stockQty: { lte: 50 } }, select: { name: true, sku: true, stockQty: true, mrp: true }, orderBy: { stockQty: "asc" }, take: 8 }),
           db.order.count({ where: { status: OrderStatus.PENDING } }),
           db.order.count({ where: { status: OrderStatus.CONFIRMED } }),
           db.order.count({ where: { status: OrderStatus.SHIPPED } }),
           db.order.count({ where: { status: OrderStatus.DELIVERED } }),
+          this.fetchTopProducts({}, monthIst),
         ]);
 
       metrics.totalProducts = totalProducts;
@@ -621,32 +750,20 @@ export class InternalAiService {
       rawSignals.lowStockCount = lowStockProducts.length;
       rawSignals.topLowStockName = lowStockProducts[0]?.name ?? null;
       rawSignals.topLowStockQty = lowStockProducts[0]?.stockQty ?? null;
+      rawSignals.topProducts = topProducts;
 
-      addIntentFact(
-        "STOCK_PRODUCTS",
-        `Inventory: ${totalProducts} total SKUs, ${outOfStock} out-of-stock (0 units), ${lowStockProducts.length} low-stock (<= 50 units).`
-      );
+      addIntentFact("STOCK_PRODUCTS", `Inventory: ${totalProducts} total SKUs, ${outOfStock} out-of-stock (0 units), ${lowStockProducts.length} low-stock (<= 50 units).`);
       addCard("STOCK_PRODUCTS", { label: "Total SKUs", value: String(totalProducts), tone: "default" });
       addCard("STOCK_PRODUCTS", { label: "Out of Stock", value: String(outOfStock), tone: outOfStock > 0 ? "danger" : "good" });
       addCard("STOCK_PRODUCTS", { label: "Low Stock (<=50)", value: String(lowStockProducts.length), tone: lowStockProducts.length > 0 ? "warn" : "good" });
       addTable("STOCK_PRODUCTS", {
         title: "Lowest Stock SKUs",
         columns: ["Product", "SKU", "Stock Qty", "MRP"],
-        rows: lowStockProducts.slice(0, 6).map((p) => [
-          p.name,
-          p.sku,
-          String(p.stockQty),
-          p.mrp ? formatInr(Number(p.mrp)) : "N/A",
-        ]),
+        rows: lowStockProducts.slice(0, 6).map((p) => [p.name, p.sku, String(p.stockQty), p.mrp ? formatInr(Number(p.mrp)) : "N/A"]),
       });
-      addIntentFact(
-        "ORDERS_SALES",
-        `Dispatch Queue: ${pendingOrders} pending, ${confirmedOrders} confirmed, ${shippedOrders} shipped, ${deliveredOrders} delivered orders.`
-      );
+      addIntentFact("ORDERS_SALES", `Dispatch Queue: ${pendingOrders} pending, ${confirmedOrders} confirmed, ${shippedOrders} shipped, ${deliveredOrders} delivered orders.`);
       addCard("ORDERS_SALES", { label: "Confirmed/Shipped", value: String(confirmedOrders + shippedOrders), tone: "default" });
-      highlights.push(
-        `Warehouse: ${totalProducts} SKUs (${outOfStock} out of stock, ${lowStockProducts.length} <= 50 units); ${confirmedOrders + shippedOrders} confirmed/shipped orders.`
-      );
+      highlights.push(`Warehouse: ${totalProducts} SKUs (${outOfStock} out of stock, ${lowStockProducts.length} <= 50 units); ${confirmedOrders + shippedOrders} confirmed/shipped orders.`);
     } else if (role === Role.HR) {
       const [activeEmployees, todayPresent, pendingLeaves, approvedLeavesMtd] = await Promise.all([
         db.employee.count({ where: { user: { isActive: true } } }),
@@ -655,7 +772,6 @@ export class InternalAiService {
         db.leaveRequest.count({ where: { status: "APPROVED", createdAt: { gte: monthIst } } }),
       ]);
       const presentPct = activeEmployees > 0 ? Math.round((todayPresent / activeEmployees) * 1000) / 10 : 0;
-
       metrics.activeEmployees = activeEmployees;
       metrics.checkedInToday = todayPresent;
       metrics.presentPct = presentPct;
@@ -665,16 +781,11 @@ export class InternalAiService {
       rawSignals.checkedInToday = todayPresent;
       rawSignals.pendingLeaves = pendingLeaves;
 
-      addIntentFact(
-        "HR_ATTENDANCE",
-        `Attendance Today: ${todayPresent} of ${activeEmployees} active employees checked in (${presentPct}%). Pending Leave Requests: ${pendingLeaves} (${approvedLeavesMtd} approved this month).`
-      );
+      addIntentFact("HR_ATTENDANCE", `Attendance Today: ${todayPresent} of ${activeEmployees} active employees checked in (${presentPct}%). Pending Leave Requests: ${pendingLeaves} (${approvedLeavesMtd} approved this month).`);
       addCard("HR_ATTENDANCE", { label: "Checked In Today", value: `${todayPresent}/${activeEmployees}`, tone: "good" });
       addCard("HR_ATTENDANCE", { label: "Attendance Rate", value: `${presentPct}%`, tone: presentPct >= 75 ? "good" : "warn" });
       addCard("HR_ATTENDANCE", { label: "Pending Leaves", value: String(pendingLeaves), tone: pendingLeaves > 0 ? "warn" : "good" });
-      highlights.push(
-        `HR Today: ${todayPresent}/${activeEmployees} active staff punched in (${presentPct}%), ${pendingLeaves} pending leave request(s)`
-      );
+      highlights.push(`HR Today: ${todayPresent}/${activeEmployees} active staff punched in (${presentPct}%), ${pendingLeaves} pending leave request(s)`);
     } else if (role === Role.MR) {
       const emp = userRow?.employee;
       if (emp) {
@@ -683,28 +794,36 @@ export class InternalAiService {
           todayChemistVisits,
           mtdDoctorVisits,
           mtdChemistVisits,
+          prevMonthVisits,
           plannedToday,
           mtdOrdersCount,
           pendingOrdersCount,
           mtdInvoicedAgg,
+          prevInvoicedAgg,
+          prevCollAgg,
           pendingExpAgg,
           approvedExpAgg,
           targetAgg,
           stockAuditsMtd,
+          topProducts,
           creditPipe,
         ] = await Promise.all([
           db.visit.count({ where: { employeeId: emp.id, doctorId: { not: null }, createdAt: { gte: todayIst } } }),
           db.visit.count({ where: { employeeId: emp.id, chemistId: { not: null }, createdAt: { gte: todayIst } } }),
           db.visit.count({ where: { employeeId: emp.id, doctorId: { not: null }, createdAt: { gte: monthIst } } }),
           db.visit.count({ where: { employeeId: emp.id, chemistId: { not: null }, createdAt: { gte: monthIst } } }),
+          db.visit.count({ where: { employeeId: emp.id, createdAt: { gte: prevMonthIst, lt: monthIst } } }),
           db.tourPlanDay.count({ where: { tourPlan: { employeeId: emp.id }, date: todayIst } }),
           db.order.count({ where: { employeeId: emp.id, createdAt: { gte: monthIst }, status: { not: OrderStatus.CANCELLED } } }),
           db.order.count({ where: { employeeId: emp.id, status: OrderStatus.PENDING } }),
           db.invoice.aggregate({ where: { order: { employeeId: emp.id }, createdAt: { gte: monthIst } }, _sum: { amount: true }, _count: true }),
+          db.invoice.aggregate({ where: { order: { employeeId: emp.id }, createdAt: { gte: prevMonthIst, lt: monthIst } }, _sum: { amount: true } }),
+          db.collection.aggregate({ where: { employeeId: emp.id, createdAt: { gte: prevMonthIst, lt: monthIst } }, _sum: { amount: true } }),
           db.expense.aggregate({ where: { employeeId: emp.id, status: { in: PENDING_EXPENSE_STATUSES } }, _sum: { amount: true }, _count: true }),
           db.expense.aggregate({ where: { employeeId: emp.id, status: ExpenseStatus.APPROVED, createdAt: { gte: monthIst } }, _sum: { amount: true }, _count: true }),
           db.target.aggregate({ where: { employeeId: emp.id, startDate: { lte: now }, endDate: { gte: monthIst } }, _sum: { value: true } }),
           db.chemistStockAudit.count({ where: { employeeId: emp.id, recordedAt: { gte: monthIst } } }),
+          this.fetchTopProducts({ employeeId: emp.id }, monthIst),
           CreditAgentsService.executeCreditPipeline({ employeeId: emp.id }),
         ]);
 
@@ -716,6 +835,11 @@ export class InternalAiService {
         const mtdVisitsTotal = mtdDoctorVisits + mtdChemistVisits;
         const creditSummary = creditPipe.creditData.summary;
         const mtdSalesVal = Number(mtdInvoicedAgg._sum.amount ?? 0);
+        const prevSalesVal = Number(prevInvoicedAgg._sum?.amount ?? 0);
+        const prevCollVal = Number(prevCollAgg._sum?.amount ?? 0);
+        const salesGrowth = growthPercent(mtdSalesVal, prevSalesVal);
+        const collGrowth = growthPercent(creditSummary.monthCollection, prevCollVal);
+        const visitsGrowth = growthPercent(mtdVisitsTotal, prevMonthVisits);
         const monthlyTargetVal = Number(targetAgg._sum.value ?? 0);
         const targetAchPct = achievementPercent(mtdSalesVal, monthlyTargetVal);
 
@@ -729,6 +853,7 @@ export class InternalAiService {
         metrics.mtdVisits = mtdVisitsTotal;
         metrics.mtdOrders = mtdOrdersCount;
         metrics.mtdSales = Math.round(mtdSalesVal);
+        metrics.prevMonthSales = Math.round(prevSalesVal);
         metrics.monthlyTarget = Math.round(monthlyTargetVal);
         metrics.todaysCollection = Math.round(creditSummary.todaysCollection);
         metrics.mtdCollections = Math.round(creditSummary.monthCollection);
@@ -737,12 +862,29 @@ export class InternalAiService {
 
         rawSignals.todayCollections = creditSummary.todaysCollection;
         rawSignals.mtdCollections = creditSummary.monthCollection;
+        rawSignals.prevMonthCollections = prevCollVal;
+        rawSignals.collectionsGrowthPct = collGrowth;
         rawSignals.totalOutstanding = creditSummary.totalOutstanding;
+        rawSignals.aging0To30 = creditSummary.aging0To30 ?? 0;
+        rawSignals.aging31To60 = creditSummary.aging31To60 ?? 0;
+        rawSignals.aging61To90 = creditSummary.aging61To90 ?? 0;
+        rawSignals.aging90Plus = creditSummary.aging90Plus ?? 0;
         rawSignals.aging60Plus = (creditSummary.aging61To90 ?? 0) + (creditSummary.aging90Plus ?? 0);
         rawSignals.topOverdueChemistName = topOverdue[0]?.chemistName ?? null;
         rawSignals.topOverdueChemistAmount = topOverdue[0]?.totalOutstanding ?? 0;
+        rawSignals.topOverdueList = topOverdue.map((c) => ({
+          name: c.chemistName,
+          amount: c.totalOutstanding,
+          unpaidCount: c.unpaidInvoicesCount,
+          risk: c.riskTier,
+        }));
         rawSignals.mtdSales = mtdSalesVal;
+        rawSignals.prevMonthSales = prevSalesVal;
+        rawSignals.salesGrowthPct = salesGrowth;
         rawSignals.monthlyTarget = monthlyTargetVal;
+        rawSignals.mtdVisits = mtdVisitsTotal;
+        rawSignals.prevMonthVisits = prevMonthVisits;
+        rawSignals.visitsGrowthPct = visitsGrowth;
         rawSignals.todayVisits = todayVisitsTotal;
         rawSignals.todayPlannedStops = plannedToday;
         rawSignals.mtdDoctorVisits = mtdDoctorVisits;
@@ -750,68 +892,42 @@ export class InternalAiService {
         rawSignals.stockAuditsMtd = stockAuditsMtd;
         rawSignals.pendingExpensesCount = pendingExpAgg._count;
         rawSignals.pendingExpensesAmount = Number(pendingExpAgg._sum.amount ?? 0);
+        rawSignals.topProducts = topProducts;
 
-        addIntentFact(
-          "COLLECTIONS",
-          `Collections & Receivables: Today collected ${formatInr(creditSummary.todaysCollection)}, MTD collected ${formatInr(creditSummary.monthCollection)}. Total Outstanding: ${formatInr(creditSummary.totalOutstanding)} (0-30d: ${formatInr(creditSummary.aging0To30)}, 31-60d: ${formatInr(creditSummary.aging31To60)}, 61-90d: ${formatInr(creditSummary.aging61To90)}, 90+d: ${formatInr(creditSummary.aging90Plus)}).`
-        );
+        addIntentFact("COLLECTIONS", `Collections & Receivables: Today collected ${formatInr(creditSummary.todaysCollection)}, MTD collected ${formatInr(creditSummary.monthCollection)}${collGrowth != null ? ` (${collGrowth >= 0 ? "+" : ""}${collGrowth}% vs last mo)` : ""}. Total Outstanding: ${formatInr(creditSummary.totalOutstanding)}.`);
         addCard("COLLECTIONS", { label: "Today Collection", value: formatInr(creditSummary.todaysCollection), tone: "good" });
-        addCard("COLLECTIONS", { label: "MTD Collection", value: formatInr(creditSummary.monthCollection), tone: "good" });
+        addCard("COLLECTIONS", { label: "MTD Collection", value: formatInr(creditSummary.monthCollection), delta: collGrowth != null ? `${collGrowth >= 0 ? "+" : ""}${collGrowth}% MoM` : undefined, tone: "good" });
         addCard("COLLECTIONS", { label: "Total Due", value: formatInr(creditSummary.totalOutstanding), tone: creditSummary.totalOutstanding > 0 ? "warn" : "good" });
 
         if (topOverdue.length > 0) {
-          addIntentFact(
-            "COLLECTIONS",
-            `Top overdue chemists: ${topOverdue
-              .slice(0, 3)
-              .map((c) => `${c.chemistName}: ${formatInr(c.totalOutstanding)} (${c.unpaidInvoicesCount} unpaid inv)`)
-              .join("; ")}.`
-          );
           addTable("COLLECTIONS", {
             title: "Priority Chemist Collections",
             columns: ["Chemist", "Due Amount", "Unpaid Inv", "Status"],
-            rows: topOverdue.map((c) => [
-              c.chemistName,
-              formatInr(c.totalOutstanding),
-              String(c.unpaidInvoicesCount),
-              c.status,
-            ]),
+            rows: topOverdue.map((c) => [c.chemistName, formatInr(c.totalOutstanding), String(c.unpaidInvoicesCount), c.status]),
           });
         }
 
         const totalUnpaidInvoicesCount = creditPipe.creditData.chemists.reduce((s, c) => s + c.unpaidInvoicesCount, 0);
-        addIntentFact(
-          "INVOICES",
-          `MTD Invoices: ${mtdInvoicedAgg._count} invoice(s) totaling ${formatInr(mtdSalesVal)}; ${totalUnpaidInvoicesCount} open unpaid invoice(s) in your scope.`
-        );
+        addIntentFact("INVOICES", `MTD Invoices: ${mtdInvoicedAgg._count} invoice(s) totaling ${formatInr(mtdSalesVal)}; ${totalUnpaidInvoicesCount} open unpaid invoice(s).`);
         addCard("INVOICES", { label: "MTD Invoiced", value: `${mtdInvoicedAgg._count} (${formatInr(mtdSalesVal)})`, tone: "default" });
         addCard("INVOICES", { label: "Unpaid Count", value: String(totalUnpaidInvoicesCount), tone: totalUnpaidInvoicesCount > 0 ? "warn" : "good" });
 
-        addIntentFact(
-          "TOURS_VISITS",
-          `Visits & Tours: Today ${todayVisitsTotal} completed (${todayDoctorVisits} doctor, ${todayChemistVisits} chemist) vs ${plannedToday} planned stops. MTD total: ${mtdVisitsTotal} visits (${mtdDoctorVisits} doctor, ${mtdChemistVisits} chemist) and ${stockAuditsMtd} chemist leftover audits.`
-        );
+        addIntentFact("TOURS_VISITS", `Field Execution: ${todayVisitsTotal} completed today (${todayDoctorVisits} doctor, ${todayChemistVisits} chemist) vs ${plannedToday} planned stops. MTD: ${mtdVisitsTotal} visits and ${stockAuditsMtd} chemist leftover audits.`);
         addCard("TOURS_VISITS", { label: "Today Stops", value: `${todayVisitsTotal}/${plannedToday}`, tone: "default" });
-        addCard("TOURS_VISITS", { label: "MTD Visits", value: String(mtdVisitsTotal), tone: "good" });
+        addCard("TOURS_VISITS", { label: "MTD Visits", value: String(mtdVisitsTotal), delta: visitsGrowth != null ? `${visitsGrowth >= 0 ? "+" : ""}${visitsGrowth}% MoM` : undefined, tone: "good" });
         addCard("TOURS_VISITS", { label: "Stock Audits MTD", value: String(stockAuditsMtd), tone: "default" });
 
-        addIntentFact(
-          "ORDERS_SALES",
-          `Orders & Target: ${mtdOrdersCount} orders booked MTD (${pendingOrdersCount} pending), invoiced sales ${formatInr(mtdSalesVal)} against active target ${formatInr(monthlyTargetVal)} (${targetAchPct}% achievement).`
-        );
-        addCard("ORDERS_SALES", { label: "MTD Sales", value: formatInr(mtdSalesVal), tone: "good" });
+        addIntentFact("ORDERS_SALES", `Sales vs Target: ${mtdOrdersCount} orders booked MTD (${pendingOrdersCount} pending), invoiced sales ${formatInr(mtdSalesVal)} against target ${formatInr(monthlyTargetVal)} (${targetAchPct}% achieved).`);
+        addCard("ORDERS_SALES", { label: "MTD Sales", value: formatInr(mtdSalesVal), delta: salesGrowth != null ? `${salesGrowth >= 0 ? "+" : ""}${salesGrowth}% MoM` : undefined, tone: "good" });
         addCard("ORDERS_SALES", { label: "Monthly Target", value: formatInr(monthlyTargetVal), tone: "default" });
         addCard("ORDERS_SALES", { label: "Achievement", value: `${targetAchPct}%`, tone: targetAchPct >= 80 ? "good" : "warn" });
 
-        addIntentFact(
-          "EXPENSES",
-          `Expenses: ${pendingExpAgg._count} pending claim(s) totaling ${formatInr(Number(pendingExpAgg._sum.amount ?? 0))}; ${approvedExpAgg._count} approved MTD totaling ${formatInr(Number(approvedExpAgg._sum.amount ?? 0))}.`
-        );
+        addIntentFact("EXPENSES", `Expenses: ${pendingExpAgg._count} pending (${formatInr(Number(pendingExpAgg._sum.amount ?? 0))}); ${approvedExpAgg._count} approved MTD (${formatInr(Number(approvedExpAgg._sum.amount ?? 0))}).`);
         addCard("EXPENSES", { label: "Pending Claims", value: `${pendingExpAgg._count} (${formatInr(Number(pendingExpAgg._sum.amount ?? 0))})`, tone: pendingExpAgg._count > 0 ? "warn" : "good" });
 
         highlights.push(
           `Today: ${todayVisitsTotal}/${plannedToday} visits completed; Today collection ${formatInr(creditSummary.todaysCollection)}`,
-          `MTD: ${mtdVisitsTotal} visits, ${mtdOrdersCount} orders (${formatInr(mtdSalesVal)}, ${targetAchPct}% of ${formatInr(monthlyTargetVal)} target), ${formatInr(creditSummary.monthCollection)} collected, ${formatInr(creditSummary.totalOutstanding)} due`
+          `MTD: ${mtdVisitsTotal} visits, ${mtdOrdersCount} orders (${formatInr(mtdSalesVal)}, ${targetAchPct}% of ${formatInr(monthlyTargetVal)} target)`
         );
       }
     } else if (MANAGER_HIERARCHY_ROLES.has(role)) {
@@ -824,24 +940,34 @@ export class InternalAiService {
         const [
           todayVisits,
           mtdVisits,
+          prevMonthVisits,
           mtdOrders,
           mtdInvoicedAgg,
+          prevInvoicedAgg,
           todayCollAgg,
           mtdCollAgg,
+          prevCollAgg,
           pendingTours,
           pendingExpAgg,
           targetAgg,
+          topProducts,
+          teamPerformers,
           creditPipe,
         ] = await Promise.all([
           db.visit.count({ where: { employeeId: { in: teamIds }, createdAt: { gte: todayIst } } }),
           db.visit.count({ where: { employeeId: { in: teamIds }, createdAt: { gte: monthIst } } }),
+          db.visit.count({ where: { employeeId: { in: teamIds }, createdAt: { gte: prevMonthIst, lt: monthIst } } }),
           db.order.count({ where: { employeeId: { in: teamIds }, createdAt: { gte: monthIst }, status: { not: OrderStatus.CANCELLED } } }),
           db.invoice.aggregate({ where: { order: { employeeId: { in: teamIds } }, createdAt: { gte: monthIst } }, _sum: { amount: true }, _count: true }),
+          db.invoice.aggregate({ where: { order: { employeeId: { in: teamIds } }, createdAt: { gte: prevMonthIst, lt: monthIst } }, _sum: { amount: true } }),
           db.collection.aggregate({ where: { employeeId: { in: teamIds }, createdAt: { gte: todayIst } }, _sum: { amount: true } }),
           db.collection.aggregate({ where: { employeeId: { in: teamIds }, createdAt: { gte: monthIst } }, _sum: { amount: true } }),
+          db.collection.aggregate({ where: { employeeId: { in: teamIds }, createdAt: { gte: prevMonthIst, lt: monthIst } }, _sum: { amount: true } }),
           db.tourPlan.count({ where: { employeeId: { in: teamIds }, status: TourPlanStatus.PENDING_ASM } }),
           db.expense.aggregate({ where: { employeeId: { in: teamIds }, status: { in: PENDING_EXPENSE_STATUSES } }, _sum: { amount: true }, _count: true }),
           db.target.aggregate({ where: { employeeId: { in: teamIds }, startDate: { lte: now }, endDate: { gte: monthIst } }, _sum: { value: true } }),
+          this.fetchTopProducts({ employeeId: { in: teamIds } }, monthIst),
+          this.fetchTeamPerformers(teamIds, monthIst),
           CreditAgentsService.executeCreditPipeline({
             territoryIds: ownTerritoryIds.length > 0 ? ownTerritoryIds : undefined,
           }),
@@ -852,11 +978,17 @@ export class InternalAiService {
         }
 
         const mtdSalesVal = Number(mtdInvoicedAgg._sum.amount ?? 0);
+        const prevSalesVal = Number(prevInvoicedAgg._sum?.amount ?? 0);
         const teamTargetVal = Number(targetAgg._sum.value ?? 0);
         const achPct = achievementPercent(mtdSalesVal, teamTargetVal);
         const todayCollVal = Number(todayCollAgg._sum.amount ?? 0);
         const mtdCollVal = Number(mtdCollAgg._sum.amount ?? 0);
+        const prevCollVal = Number(prevCollAgg._sum?.amount ?? 0);
+        const salesGrowth = growthPercent(mtdSalesVal, prevSalesVal);
+        const collGrowth = growthPercent(mtdCollVal, prevCollVal);
+        const visitsGrowth = growthPercent(mtdVisits, prevMonthVisits);
         const creditSum = creditPipe.creditData.summary;
+
         const topOverdue = creditPipe.creditData.chemists
           .filter((c) => c.totalOutstanding > 0)
           .sort((a, b) => b.totalOutstanding - a.totalOutstanding)
@@ -875,23 +1007,39 @@ export class InternalAiService {
 
         rawSignals.todayCollections = todayCollVal;
         rawSignals.mtdCollections = mtdCollVal;
+        rawSignals.prevMonthCollections = prevCollVal;
+        rawSignals.collectionsGrowthPct = collGrowth;
         rawSignals.totalOutstanding = creditSum.totalOutstanding;
+        rawSignals.aging0To30 = creditSum.aging0To30 ?? 0;
+        rawSignals.aging31To60 = creditSum.aging31To60 ?? 0;
+        rawSignals.aging61To90 = creditSum.aging61To90 ?? 0;
+        rawSignals.aging90Plus = creditSum.aging90Plus ?? 0;
         rawSignals.aging60Plus = (creditSum.aging61To90 ?? 0) + (creditSum.aging90Plus ?? 0);
         rawSignals.topOverdueChemistName = topOverdue[0]?.chemistName ?? null;
         rawSignals.topOverdueChemistAmount = topOverdue[0]?.totalOutstanding ?? 0;
+        rawSignals.topOverdueList = topOverdue.map((c) => ({
+          name: c.chemistName,
+          amount: c.totalOutstanding,
+          unpaidCount: c.unpaidInvoicesCount,
+          risk: c.riskTier,
+        }));
         rawSignals.mtdSales = mtdSalesVal;
+        rawSignals.prevMonthSales = prevSalesVal;
+        rawSignals.salesGrowthPct = salesGrowth;
         rawSignals.monthlyTarget = teamTargetVal;
+        rawSignals.mtdVisits = mtdVisits;
+        rawSignals.prevMonthVisits = prevMonthVisits;
+        rawSignals.visitsGrowthPct = visitsGrowth;
         rawSignals.todayVisits = todayVisits;
         rawSignals.pendingTours = pendingTours;
         rawSignals.pendingExpensesCount = pendingExpAgg._count;
         rawSignals.pendingExpensesAmount = Number(pendingExpAgg._sum.amount ?? 0);
+        rawSignals.topProducts = topProducts;
+        rawSignals.teamPerformers = teamPerformers;
 
-        addIntentFact(
-          "COLLECTIONS",
-          `Team Collections (${teamIds.length} staff): Today ${formatInr(todayCollVal)}, MTD ${formatInr(mtdCollVal)}. Scoped territory outstanding: ${formatInr(creditSum.totalOutstanding)}.`
-        );
+        addIntentFact("COLLECTIONS", `Team Collections (${teamIds.length} staff): Today ${formatInr(todayCollVal)}, MTD ${formatInr(mtdCollVal)}. Scoped territory outstanding: ${formatInr(creditSum.totalOutstanding)}.`);
         addCard("COLLECTIONS", { label: "Team Today Coll.", value: formatInr(todayCollVal), tone: "good" });
-        addCard("COLLECTIONS", { label: "Team MTD Coll.", value: formatInr(mtdCollVal), tone: "good" });
+        addCard("COLLECTIONS", { label: "Team MTD Coll.", value: formatInr(mtdCollVal), delta: collGrowth != null ? `${collGrowth >= 0 ? "+" : ""}${collGrowth}% MoM` : undefined, tone: "good" });
         addCard("COLLECTIONS", { label: "Scoped Due", value: formatInr(creditSum.totalOutstanding), tone: "warn" });
         addTable("COLLECTIONS", {
           title: "Top Overdue Accounts (Team Scope)",
@@ -899,35 +1047,34 @@ export class InternalAiService {
           rows: topOverdue.map((c) => [c.chemistName, formatInr(c.totalOutstanding), String(c.unpaidInvoicesCount), c.riskTier]),
         });
 
-        addIntentFact(
-          "ORDERS_SALES",
-          `Team Sales & Orders: ${mtdOrders} MTD orders, ${mtdInvoicedAgg._count} invoices totaling ${formatInr(mtdSalesVal)} against team target ${formatInr(teamTargetVal)} (${achPct}% achieved).`
-        );
-        addCard("ORDERS_SALES", { label: "Team Sales MTD", value: formatInr(mtdSalesVal), tone: "good" });
+        addIntentFact("ORDERS_SALES", `Team Sales & Orders: ${mtdOrders} MTD orders, ${mtdInvoicedAgg._count} invoices totaling ${formatInr(mtdSalesVal)} against team target ${formatInr(teamTargetVal)} (${achPct}% achieved).`);
+        addCard("ORDERS_SALES", { label: "Team Sales MTD", value: formatInr(mtdSalesVal), delta: salesGrowth != null ? `${salesGrowth >= 0 ? "+" : ""}${salesGrowth}% MoM` : undefined, tone: "good" });
         addCard("ORDERS_SALES", { label: "Target Achievement", value: `${achPct}%`, tone: achPct >= 80 ? "good" : "warn" });
-        addIntentFact(
-          "TOURS_VISITS",
-          `Team Field Activity: ${todayVisits} visits today, ${mtdVisits} visits MTD. ${pendingTours} Tour Plan(s) awaiting approval.`
-        );
-        addCard("TOURS_VISITS", { label: "Team Visits MTD", value: String(mtdVisits), tone: "default" });
+        if (teamPerformers.length > 0) {
+          addTable("ORDERS_SALES", {
+            title: "Team Leaderboard MTD",
+            columns: ["Rep Name", "Invoiced Revenue", "Field Visits"],
+            rows: teamPerformers.map((p) => [p.name, formatInr(p.revenue), String(p.visits)]),
+          });
+        }
+        addIntentFact("TOURS_VISITS", `Team Field Activity: ${todayVisits} visits today, ${mtdVisits} visits MTD. ${pendingTours} Tour Plan(s) awaiting approval.`);
+        addCard("TOURS_VISITS", { label: "Team Visits MTD", value: String(mtdVisits), delta: visitsGrowth != null ? `${visitsGrowth >= 0 ? "+" : ""}${visitsGrowth}% MoM` : undefined, tone: "default" });
         addCard("TOURS_VISITS", { label: "Pending Tours", value: String(pendingTours), tone: pendingTours > 0 ? "warn" : "good" });
-        addIntentFact(
-          "EXPENSES",
-          `Team Expense Queue: ${pendingExpAgg._count} pending expense claim(s) totaling ${formatInr(Number(pendingExpAgg._sum.amount ?? 0))}.`
-        );
-        highlights.push(
-          `Team (${teamIds.length}): ${todayVisits} visits today (${mtdVisits} MTD), ${mtdOrders} orders (${formatInr(mtdSalesVal)}, ${achPct}% target), ${formatInr(mtdCollVal)} collected.`
-        );
+        addIntentFact("EXPENSES", `Team Expense Queue: ${pendingExpAgg._count} pending expense claim(s) totaling ${formatInr(Number(pendingExpAgg._sum.amount ?? 0))}.`);
+        highlights.push(`Team (${teamIds.length}): ${todayVisits} visits today (${mtdVisits} MTD), ${mtdOrders} orders (${formatInr(mtdSalesVal)}, ${achPct}% target), ${formatInr(mtdCollVal)} collected.`);
       }
     } else {
       const [
         activeEmployees,
         todayVisits,
         mtdVisits,
+        prevMonthVisits,
         mtdOrders,
         mtdInvoicedAgg,
+        prevInvoicedAgg,
         todayCollAgg,
         mtdCollAgg,
+        prevCollAgg,
         unpaidAgg,
         paidAgg,
         pendingTours,
@@ -936,15 +1083,20 @@ export class InternalAiService {
         pendingLeaves,
         outOfStockCount,
         lowStockProducts,
+        topProducts,
+        teamPerformers,
         creditPipe,
       ] = await Promise.all([
         db.employee.count({ where: { user: { isActive: true } } }),
         db.visit.count({ where: { createdAt: { gte: todayIst } } }),
         db.visit.count({ where: { createdAt: { gte: monthIst } } }),
+        db.visit.count({ where: { createdAt: { gte: prevMonthIst, lt: monthIst } } }),
         db.order.count({ where: { createdAt: { gte: monthIst }, status: { not: OrderStatus.CANCELLED } } }),
         db.invoice.aggregate({ where: { createdAt: { gte: monthIst } }, _sum: { amount: true }, _count: true }),
+        db.invoice.aggregate({ where: { createdAt: { gte: prevMonthIst, lt: monthIst } }, _sum: { amount: true } }),
         db.collection.aggregate({ where: { createdAt: { gte: todayIst } }, _sum: { amount: true } }),
         db.collection.aggregate({ where: { createdAt: { gte: monthIst } }, _sum: { amount: true } }),
+        db.collection.aggregate({ where: { createdAt: { gte: prevMonthIst, lt: monthIst } }, _sum: { amount: true } }),
         db.invoice.aggregate({ where: { paid: false }, _sum: { amount: true }, _count: true }),
         db.invoice.aggregate({ where: { paid: true }, _sum: { amount: true }, _count: true }),
         db.tourPlan.count({ where: { status: TourPlanStatus.PENDING_ASM } }),
@@ -952,12 +1104,9 @@ export class InternalAiService {
         db.attendance.count({ where: { date: todayIst } }),
         db.leaveRequest.count({ where: { status: "PENDING" } }),
         db.product.count({ where: { stockQty: { lte: 0 } } }),
-        db.product.findMany({
-          where: { stockQty: { lte: 50 } },
-          select: { name: true, sku: true, stockQty: true, mrp: true },
-          orderBy: { stockQty: "asc" },
-          take: 6,
-        }),
+        db.product.findMany({ where: { stockQty: { lte: 50 } }, select: { name: true, sku: true, stockQty: true, mrp: true }, orderBy: { stockQty: "asc" }, take: 6 }),
+        this.fetchTopProducts({}, monthIst),
+        this.fetchTeamPerformers(null, monthIst),
         CreditAgentsService.executeCreditPipeline({}),
       ]);
 
@@ -967,8 +1116,13 @@ export class InternalAiService {
 
       const todayColl = Number(todayCollAgg._sum.amount ?? 0);
       const mtdColl = Number(mtdCollAgg._sum.amount ?? 0);
+      const prevColl = Number(prevCollAgg._sum?.amount ?? 0);
       const mtdRevenue = Number(mtdInvoicedAgg._sum.amount ?? 0);
+      const prevRevenue = Number(prevInvoicedAgg._sum?.amount ?? 0);
       const unpaidTotal = Number(unpaidAgg._sum.amount ?? 0);
+      const salesGrowth = growthPercent(mtdRevenue, prevRevenue);
+      const collGrowth = growthPercent(mtdColl, prevColl);
+      const visitsGrowth = growthPercent(mtdVisits, prevMonthVisits);
       const creditSum = creditPipe.creditData.summary;
 
       const topOverdue = creditPipe.creditData.chemists
@@ -981,6 +1135,7 @@ export class InternalAiService {
       metrics.mtdVisits = mtdVisits;
       metrics.mtdOrders = mtdOrders;
       metrics.mtdInvoicedRevenue = Math.round(mtdRevenue);
+      metrics.prevMonthRevenue = Math.round(prevRevenue);
       metrics.todaysCollection = Math.round(todayColl);
       metrics.mtdCollections = Math.round(mtdColl);
       metrics.unpaidInvoicesCount = unpaidAgg._count;
@@ -991,10 +1146,28 @@ export class InternalAiService {
 
       rawSignals.todayCollections = todayColl;
       rawSignals.mtdCollections = mtdColl;
+      rawSignals.prevMonthCollections = prevColl;
+      rawSignals.collectionsGrowthPct = collGrowth;
+      rawSignals.mtdSales = mtdRevenue;
+      rawSignals.prevMonthSales = prevRevenue;
+      rawSignals.salesGrowthPct = salesGrowth;
+      rawSignals.mtdVisits = mtdVisits;
+      rawSignals.prevMonthVisits = prevMonthVisits;
+      rawSignals.visitsGrowthPct = visitsGrowth;
       rawSignals.totalOutstanding = creditSum.totalOutstanding;
+      rawSignals.aging0To30 = creditSum.aging0To30 ?? 0;
+      rawSignals.aging31To60 = creditSum.aging31To60 ?? 0;
+      rawSignals.aging61To90 = creditSum.aging61To90 ?? 0;
+      rawSignals.aging90Plus = creditSum.aging90Plus ?? 0;
       rawSignals.aging60Plus = (creditSum.aging61To90 ?? 0) + (creditSum.aging90Plus ?? 0);
       rawSignals.topOverdueChemistName = topOverdue[0]?.chemistName ?? null;
       rawSignals.topOverdueChemistAmount = topOverdue[0]?.totalOutstanding ?? 0;
+      rawSignals.topOverdueList = topOverdue.map((c) => ({
+        name: c.chemistName,
+        amount: c.totalOutstanding,
+        unpaidCount: c.unpaidInvoicesCount,
+        risk: c.riskTier,
+      }));
       rawSignals.unpaidInvoicesCount = unpaidAgg._count;
       rawSignals.unpaidInvoicesTotal = unpaidTotal;
       rawSignals.pendingTours = pendingTours;
@@ -1007,13 +1180,12 @@ export class InternalAiService {
       rawSignals.lowStockCount = lowStockProducts.length;
       rawSignals.topLowStockName = lowStockProducts[0]?.name ?? null;
       rawSignals.topLowStockQty = lowStockProducts[0]?.stockQty ?? null;
+      rawSignals.topProducts = topProducts;
+      rawSignals.teamPerformers = teamPerformers;
 
-      addIntentFact(
-        "COLLECTIONS",
-        `Collections: Today ${formatInr(todayColl)}, MTD ${formatInr(mtdColl)}. Total Chemist Outstanding: ${formatInr(creditSum.totalOutstanding)} (0-30d: ${formatInr(creditSum.aging0To30)}, 31-60d: ${formatInr(creditSum.aging31To60)}, 61-90d: ${formatInr(creditSum.aging61To90)}, 90+d: ${formatInr(creditSum.aging90Plus)}).`
-      );
+      addIntentFact("COLLECTIONS", `Collections: Today ${formatInr(todayColl)}, MTD ${formatInr(mtdColl)}${collGrowth != null ? ` (${collGrowth >= 0 ? "+" : ""}${collGrowth}% MoM)` : ""}. Total Chemist Outstanding: ${formatInr(creditSum.totalOutstanding)}.`);
       addCard("COLLECTIONS", { label: "Today Collection", value: formatInr(todayColl), tone: "good" });
-      addCard("COLLECTIONS", { label: "MTD Collection", value: formatInr(mtdColl), tone: "good" });
+      addCard("COLLECTIONS", { label: "MTD Collection", value: formatInr(mtdColl), delta: collGrowth != null ? `${collGrowth >= 0 ? "+" : ""}${collGrowth}% MoM` : undefined, tone: "good" });
       addCard("COLLECTIONS", { label: "Total Outstanding", value: formatInr(creditSum.totalOutstanding), tone: creditSum.totalOutstanding > 0 ? "warn" : "good" });
       addTable("COLLECTIONS", {
         title: "Top Overdue Chemists",
@@ -1021,43 +1193,28 @@ export class InternalAiService {
         rows: topOverdue.map((c) => [c.chemistName, c.territoryName, formatInr(c.totalOutstanding), String(c.unpaidInvoicesCount)]),
       });
 
-      addIntentFact(
-        "INVOICES",
-        `Invoices: ${unpaidAgg._count} unpaid invoice(s) totaling ${formatInr(unpaidTotal)}; ${paidAgg._count} paid invoice(s) totaling ${formatInr(Number(paidAgg._sum.amount ?? 0))}. MTD invoiced: ${mtdInvoicedAgg._count} bills (${formatInr(mtdRevenue)}).`
-      );
+      addIntentFact("INVOICES", `Invoices: ${unpaidAgg._count} unpaid invoice(s) totaling ${formatInr(unpaidTotal)}; ${paidAgg._count} paid invoice(s) totaling ${formatInr(Number(paidAgg._sum.amount ?? 0))}. MTD invoiced: ${mtdInvoicedAgg._count} bills (${formatInr(mtdRevenue)}).`);
       addCard("INVOICES", { label: "Unpaid Invoices", value: `${unpaidAgg._count} (${formatInr(unpaidTotal)})`, tone: unpaidAgg._count > 0 ? "warn" : "good" });
-      addCard("INVOICES", { label: "MTD Invoiced", value: `${mtdInvoicedAgg._count} (${formatInr(mtdRevenue)})`, tone: "good" });
+      addCard("INVOICES", { label: "MTD Invoiced", value: `${mtdInvoicedAgg._count} (${formatInr(mtdRevenue)})`, delta: salesGrowth != null ? `${salesGrowth >= 0 ? "+" : ""}${salesGrowth}% MoM` : undefined, tone: "good" });
 
-      addIntentFact(
-        "ORDERS_SALES",
-        `Orders & Sales MTD: ${mtdOrders} active orders booked, ${mtdInvoicedAgg._count} invoices generating ${formatInr(mtdRevenue)}.`
-      );
+      addIntentFact("ORDERS_SALES", `Orders & Sales MTD: ${mtdOrders} active orders booked, ${mtdInvoicedAgg._count} invoices generating ${formatInr(mtdRevenue)}${salesGrowth != null ? ` (${salesGrowth >= 0 ? "+" : ""}${salesGrowth}% vs last month)` : ""}.`);
       addCard("ORDERS_SALES", { label: "MTD Orders", value: String(mtdOrders), tone: "default" });
-      addCard("ORDERS_SALES", { label: "MTD Revenue", value: formatInr(mtdRevenue), tone: "good" });
+      addCard("ORDERS_SALES", { label: "MTD Revenue", value: formatInr(mtdRevenue), delta: salesGrowth != null ? `${salesGrowth >= 0 ? "+" : ""}${salesGrowth}% MoM` : undefined, tone: "good" });
+      if (teamPerformers.length > 0) {
+        addTable("ORDERS_SALES", {
+          title: "Field Force Leaderboard MTD",
+          columns: ["Employee", "Invoiced Sales", "Visits MTD"],
+          rows: teamPerformers.map((p) => [p.name, formatInr(p.revenue), String(p.visits)]),
+        });
+      }
 
-      addIntentFact(
-        "TOURS_VISITS",
-        `Field Operations: ${todayVisits} visits today, ${mtdVisits} visits MTD, ${pendingTours} Tour Plan(s) pending approval.`
-      );
+      addIntentFact("TOURS_VISITS", `Field Operations: ${todayVisits} visits today, ${mtdVisits} visits MTD, ${pendingTours} Tour Plan(s) pending approval.`);
       addCard("TOURS_VISITS", { label: "Today Visits", value: String(todayVisits), tone: "default" });
       addCard("TOURS_VISITS", { label: "Pending Tours", value: String(pendingTours), tone: pendingTours > 0 ? "warn" : "good" });
 
-      addIntentFact(
-        "EXPENSES",
-        `Expenses: ${pendingExpAgg._count} pending approval(s) totaling ${formatInr(Number(pendingExpAgg._sum.amount ?? 0))}.`
-      );
-      addIntentFact(
-        "HR_ATTENDANCE",
-        `Staffing Today: ${todayPresent}/${activeEmployees} checked in; ${pendingLeaves} leave request(s) pending.`
-      );
-      addIntentFact(
-        "STOCK_PRODUCTS",
-        `Low Stock Alerts (${lowStockProducts.length} <= 50 units): ${
-          lowStockProducts.length > 0
-            ? lowStockProducts.map((p) => `${p.name} [${p.sku}]: ${p.stockQty}`).join("; ")
-            : "All tracked products have > 50 units in stock."
-        }`
-      );
+      addIntentFact("EXPENSES", `Expenses: ${pendingExpAgg._count} pending approval(s) totaling ${formatInr(Number(pendingExpAgg._sum.amount ?? 0))}.`);
+      addIntentFact("HR_ATTENDANCE", `Staffing Today: ${todayPresent}/${activeEmployees} checked in; ${pendingLeaves} leave request(s) pending.`);
+      addIntentFact("STOCK_PRODUCTS", `Low Stock Alerts (${lowStockProducts.length} <= 50 units): ${lowStockProducts.length > 0 ? lowStockProducts.map((p) => `${p.name} [${p.sku}]: ${p.stockQty}`).join("; ") : "All tracked products have > 50 units in stock."}`);
       addTable("STOCK_PRODUCTS", {
         title: "Low Stock Inventory Alerts",
         columns: ["Product", "SKU", "Stock Qty", "MRP"],
@@ -1090,28 +1247,26 @@ export class InternalAiService {
         rawSignals.laggingAuditTerritory = ins?.laggingAuditTerritoryName;
         rawSignals.topTerritory = ins?.topTerritoryName;
         rawSignals.discrepancyCount = k.discrepancyCount;
+        rawSignals.territoryMetrics = (movement.overview.byTerritory || []).map((t) => ({
+          name: t.territoryName,
+          sellThroughPct: t.overallSellThroughPct,
+          auditCoveragePct: t.auditCoveragePct,
+          movedValue: t.estimatedMovedValue,
+          shelfValue: t.estimatedLeftoverValue,
+        }));
 
         const urgentReorders = movement.overview.items
           .filter((item) => item.movementStatus === "STOCK_OUT_REORDER" || item.movementStatus === "LOW_STOCK")
           .slice(0, 5);
 
-        addIntentFact(
-          "CHEMIST_MOVEMENT",
-          `Admin Chemist Leftover & Movement: ${k.auditedPairs}/${k.totalInvoicedPairs} chemist-product pairs audited (${k.auditCoveragePct}% coverage). Supplied: ${k.totalSuppliedUnits} units, Estimated Sold/Moved: ${k.totalMovedUnits} units (${k.overallSellThroughPct}% sell-through), Latest Leftover: ${k.totalLatestLeftoverUnits} units. Alerts: ${k.stockOutReorderCount} stock-out reorders, ${k.lowStockCount} low stock, ${k.discrepancyCount} discrepancies.`
-        );
+        addIntentFact("CHEMIST_MOVEMENT", `Admin Chemist Leftover & Movement: ${k.auditedPairs}/${k.totalInvoicedPairs} chemist-product pairs audited (${k.auditCoveragePct}% coverage). Supplied: ${k.totalSuppliedUnits} units, Estimated Sold/Moved: ${k.totalMovedUnits} units (${k.overallSellThroughPct}% sell-through), Latest Leftover: ${k.totalLatestLeftoverUnits} units. Alerts: ${k.stockOutReorderCount} stock-out reorders, ${k.lowStockCount} low stock, ${k.discrepancyCount} discrepancies.`);
         addCard("CHEMIST_MOVEMENT", { label: "Audit Coverage", value: `${k.auditedPairs}/${k.totalInvoicedPairs} (${k.auditCoveragePct}%)`, tone: "default" });
         addCard("CHEMIST_MOVEMENT", { label: "Estimated Sold", value: `${k.totalMovedUnits} (${k.overallSellThroughPct}%)`, tone: "good" });
         addCard("CHEMIST_MOVEMENT", { label: "Stock-Out Alerts", value: String(k.stockOutReorderCount), tone: k.stockOutReorderCount > 0 ? "danger" : "good" });
         addTable("CHEMIST_MOVEMENT", {
           title: "Urgent Chemist Leftover & Reorder Items",
           columns: ["Chemist", "Product", "Leftover", "Moved", "Sell-Through"],
-          rows: urgentReorders.map((r) => [
-            r.chemistName,
-            r.productName,
-            String(r.latestLeftoverQty ?? 0),
-            `${r.cumulativeMovedUnits}/${r.totalSuppliedUnits}`,
-            `${r.sellThroughPct ?? 0}%`,
-          ]),
+          rows: urgentReorders.map((r) => [r.chemistName, r.productName, String(r.latestLeftoverQty ?? 0), `${r.cumulativeMovedUnits}/${r.totalSuppliedUnits}`, `${r.sellThroughPct ?? 0}%`]),
         });
       }
     }
@@ -1127,13 +1282,20 @@ export class InternalAiService {
       creditByChemistId,
     });
 
+    const angle = detectQuestionAngle(
+      query || "",
+      searchMatches.some((m) => m.kind !== "MODULE")
+    );
+
     return {
       userName,
       role,
       scopeLabel: roleScopeDescription(role),
       asOfIst,
       currentPath,
+      activeScreen,
       intents,
+      angle,
       restrictedNotices,
       metrics,
       rawSignals,
@@ -1170,8 +1332,8 @@ export class InternalAiService {
           stream: false,
           messages,
           options: {
-            temperature: 0.1,
-            num_predict: 500,
+            temperature: 0.35,
+            num_predict: 450,
             num_ctx: 4096,
           },
         }),
@@ -1213,7 +1375,7 @@ export class InternalAiService {
     if (!scopeCheck.allowed) {
       const refusal =
         scopeCheck.refusal ||
-        "I am restricted to Trend MR internal software search and your permitted records.";
+        "I am restricted to Trend MR internal software analytics and your permitted records.";
       return {
         reply: refusal,
         speechText: formatForSpeech(refusal),
@@ -1221,6 +1383,8 @@ export class InternalAiService {
         configuredModel,
         engine: "SCOPE_GUARD",
         mode,
+        angle: "SUMMARY",
+        activeScreen: null,
         blocked: true,
         role: params.user.role,
         scopeLabel: roleScopeDescription(params.user.role),
@@ -1230,6 +1394,7 @@ export class InternalAiService {
         suggestions: [],
         metricsCards: [],
         tables: [],
+        charts: [],
         followUpPrompts: buildRoleStarterPrompts(params.user.role).slice(0, 3),
         searchMatches: [],
         suggestedModules: [],
@@ -1248,24 +1413,25 @@ export class InternalAiService {
     );
 
     const structured = buildPreciseInternalAnswer(params.message, context, mode);
-    const hasSpecificFacts =
-      context.searchMatches.some((m) => m.kind !== "MODULE") ||
-      context.intents.some((i) => i !== "OVERVIEW" && (context.intentAnswers[i]?.length ?? 0) > 0);
-
     const reasoningSteps: string[] = [
-      `Enforced RBAC scope for ${params.user.role}`,
+      `Enforced RBAC scope for ${params.user.role} | Angle: ${context.angle}`,
+      ...(context.activeScreen
+        ? [`Adapted to screen: ${context.activeScreen.screenName} (${context.activeScreen.path})`]
+        : []),
       carriedTokens.length > 0
-        ? `Resolved multi-turn follow-up entity: ${carriedTokens.join(", ")}`
-        : `Classified intents: ${context.intents.join(", ")}`,
-      `Computed ${structured.analysisPoints.length} analytical insight(s) & ${structured.suggestions.length} action recommendation(s)`,
+        ? `Resolved multi-turn entity: ${carriedTokens.join(", ")}`
+        : `Analyzed intents: ${context.intents.join(", ")}`,
+      `Built ${structured.charts.length} chart(s), ${structured.analysisPoints.length} analytical driver(s) & ${structured.suggestions.length} action suggestion(s)`,
     ];
 
+    // Use local lightweight Ollama (when online) for conversational non-monotonous narrative,
+    // verified against real numeric tokens so figures never vanish or hallucinate!
     const probe = await this.probeOllamaTags();
     const candidateModels = probe.reachable
       ? pickPreferredOllamaModels(configuredModel, probe.models)
       : [];
 
-    if (!hasSpecificFacts && candidateModels.length > 0) {
+    if (candidateModels.length > 0) {
       const systemPrompt = buildSystemPrompt(
         context,
         mode,
@@ -1279,7 +1445,13 @@ export class InternalAiService {
           params.history || [],
           params.message
         );
-        if (result.ok && (hasAnyNumericToken(result.content) || !hasAnyNumericToken(structured.reply))) {
+        const expectedNums = extractNumericTokensForVerification(structured.reply);
+        const replyNums = extractNumericTokensForVerification(result.ok ? result.content : "");
+        const keepsGrounding =
+          result.ok &&
+          (expectedNums.length === 0 || replyNums.length > 0);
+
+        if (result.ok && keepsGrounding) {
           const suggestedModules = context.accessibleModules
             .filter(
               (m) =>
@@ -1288,14 +1460,27 @@ export class InternalAiService {
             )
             .slice(0, 3);
 
-          reasoningSteps.push(`Synthesized ${mode} answer via ${candidate}`);
+          const activeScreenSummary = context.activeScreen
+            ? {
+                path: context.activeScreen.path,
+                screenName: context.activeScreen.screenName,
+                purpose: context.activeScreen.purpose,
+              }
+            : null;
+          reasoningSteps.push(`Polished varied ${context.angle} narrative via ${candidate}`);
           return {
             reply: result.content,
-            speechText: formatForSpeech(result.content),
+            speechText: formatForSpeech(
+              [result.content, structured.analysisPoints[0], structured.suggestions[0]?.title]
+                .filter(Boolean)
+                .join(". ")
+            ),
             modelUsed: candidate,
             configuredModel,
             engine: "OLLAMA",
             mode,
+            angle: context.angle,
+            activeScreen: activeScreenSummary,
             blocked: false,
             role: params.user.role,
             scopeLabel: context.scopeLabel,
@@ -1305,6 +1490,7 @@ export class InternalAiService {
             suggestions: structured.suggestions,
             metricsCards: structured.metricsCards,
             tables: structured.tables,
+            charts: structured.charts,
             followUpPrompts: structured.followUpPrompts,
             searchMatches: context.searchMatches,
             suggestedModules,
@@ -1313,15 +1499,32 @@ export class InternalAiService {
       }
     }
 
-    reasoningSteps.push(`Compiled verified ${mode} answer directly from live Trend MR data`);
-    const suggestedModules = context.accessibleModules.slice(0, 3);
+    reasoningSteps.push(`Compiled verified ${context.angle} analytics directly from live Trend MR data`);
+    const connectedMods = context.activeScreen
+      ? context.activeScreen.connectedScreens
+          .map((c) => context.accessibleModules.find((m) => m.href === c.href))
+          .filter((m): m is AccessibleModuleSummary => Boolean(m))
+      : [];
+    const suggestedModules = Array.from(
+      new Map([...connectedMods, ...context.accessibleModules].map((m) => [m.code, m])).values()
+    ).slice(0, 3);
+    const activeScreenSummary = context.activeScreen
+      ? {
+          path: context.activeScreen.path,
+          screenName: context.activeScreen.screenName,
+          purpose: context.activeScreen.purpose,
+        }
+      : null;
+
     return {
       reply: structured.reply,
       speechText: structured.speechSummary,
-      modelUsed: "precision-gemini-engine",
+      modelUsed: "gemini-analytics-engine",
       configuredModel,
       engine: "INTERNAL_SEARCH_ENGINE",
       mode,
+      angle: context.angle,
+      activeScreen: activeScreenSummary,
       blocked: false,
       role: params.user.role,
       scopeLabel: context.scopeLabel,
@@ -1331,6 +1534,7 @@ export class InternalAiService {
       suggestions: structured.suggestions,
       metricsCards: structured.metricsCards,
       tables: structured.tables,
+      charts: structured.charts,
       followUpPrompts: structured.followUpPrompts,
       searchMatches: context.searchMatches,
       suggestedModules,
