@@ -11,7 +11,10 @@ jest.mock("../lib/db", () => ({
 }));
 
 import * as dbMod from "../lib/db";
-import { buildAdminChemistMovementOverview } from "../lib/admin-chemist-movement";
+import {
+  buildAdminChemistMovementOverview,
+  sortChemistMovementItems,
+} from "../lib/admin-chemist-movement";
 import {
   buildAdminChemistMovementCsv,
   buildAdminChemistMovementHtml,
@@ -279,5 +282,102 @@ describe("Admin-Only Chemist Leftover Stock & Item Movement Progress", () => {
     const html = buildAdminChemistMovementHtml(overview, overview.items, "All", "Admin");
     expect(html).toContain("Sri Sai Pharmacy");
     expect(html).toContain("tmr-watermark-layer");
+  });
+
+  it("sorts items strictly by latest MR update first (LATEST_UPDATE default) and builds chronological recentAudits feed", () => {
+    const overview = buildAdminChemistMovementOverview({
+      now: new Date("2026-12-11T08:00:00Z"),
+      lines: [
+        {
+          invoiceId: "inv-old",
+          invoiceNo: "INV-OLD",
+          invoiceCreatedAt: new Date("2026-12-01T10:00:00Z"),
+          orderStatus: "DELIVERED",
+          chemistId: "c-old",
+          chemistName: "Alpha Meds",
+          chemistArea: "Area A",
+          territoryId: "t-1",
+          territoryName: "North Zone",
+          region: "North",
+          productId: "p-1",
+          productName: "CardioMax 10",
+          sku: "CM-10",
+          packSize: "10s",
+          quantity: 20,
+          freeQty: 0,
+          price: 100,
+          discountPct: 0,
+          gstPct: 12,
+          batchNo: "B1",
+        },
+        {
+          invoiceId: "inv-new",
+          invoiceNo: "INV-NEW",
+          invoiceCreatedAt: new Date("2026-12-05T10:00:00Z"),
+          orderStatus: "DELIVERED",
+          chemistId: "c-new",
+          chemistName: "Zulu Pharmacy",
+          chemistArea: "Area B",
+          territoryId: "t-1",
+          territoryName: "North Zone",
+          region: "North",
+          productId: "p-1",
+          productName: "CardioMax 10",
+          sku: "CM-10",
+          packSize: "10s",
+          quantity: 20,
+          freeQty: 0,
+          price: 100,
+          discountPct: 0,
+          gstPct: 12,
+          batchNo: "B2",
+        },
+      ],
+      audits: [
+        {
+          auditId: "aud-older",
+          visitId: "v-1",
+          chemistId: "c-old",
+          productId: "p-1",
+          leftoverQty: 0, // STOCK_OUT_REORDER
+          invoicedQtyToDate: 20,
+          previousLeftoverQty: null,
+          notes: "Stock empty days ago",
+          recordedAt: new Date("2026-12-06T09:00:00Z"),
+          mrName: "Old Rep",
+        },
+        {
+          auditId: "aud-just-now",
+          visitId: "v-2",
+          chemistId: "c-new",
+          productId: "p-1",
+          leftoverQty: 12, // STEADY (lower urgency than stock-out, but MOST RECENT update)
+          invoicedQtyToDate: 20,
+          previousLeftoverQty: null,
+          notes: "Just counted during morning call",
+          recordedAt: new Date("2026-12-11T07:55:00Z"),
+          mrName: "Fresh Rep",
+        },
+      ],
+    });
+
+    // Default sort puts the latest MR update ("Zulu Pharmacy") at index 0
+    expect(overview.items[0].chemistName).toBe("Zulu Pharmacy");
+    expect(overview.items[1].chemistName).toBe("Alpha Meds");
+
+    // Recent audits chronological feed puts newest update at index 0
+    expect(overview.recentAudits?.[0]).toMatchObject({
+      auditId: "aud-just-now",
+      chemistName: "Zulu Pharmacy",
+      leftoverQty: 12,
+      mrName: "Fresh Rep",
+    });
+
+    // Switching to PRIORITY puts STOCK_OUT_REORDER ("Alpha Meds") first
+    const byPriority = sortChemistMovementItems(overview.items, "PRIORITY");
+    expect(byPriority[0].chemistName).toBe("Alpha Meds");
+
+    // By Chemist also brings most recently updated chemist first
+    expect(overview.byChemist[0].chemistName).toBe("Zulu Pharmacy");
   });
 });

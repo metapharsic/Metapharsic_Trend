@@ -3,7 +3,10 @@
 import React, { useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, ClipboardCheck, Package, RefreshCw } from "lucide-react";
 import { ScrollSearchBar } from "@/components/ui/scroll-search-bar";
-import type { InvoicedChemistStockContext } from "@/lib/chemist-stock";
+import {
+  evaluateLeftoverQuantityCheck,
+  type InvoicedChemistStockContext,
+} from "@/lib/chemist-stock";
 
 interface ChemistLeftoverStockCardProps {
   context: InvoicedChemistStockContext | null;
@@ -158,7 +161,15 @@ export function ChemistLeftoverStockCard({
           {filteredItems.map((item) => {
             const rawVal = countsByProduct[item.productId] ?? "";
             const isValid = isValidCountStr(rawVal);
-            const showErr = showMissingHighlight && !isValid;
+            const numericVal = isValid ? Number(rawVal) : null;
+            const qtyCheck =
+              numericVal !== null ? evaluateLeftoverQuantityCheck(item, numericVal) : null;
+            const hasCeilingWarning = Boolean(
+              qtyCheck && (qtyCheck.exceedsTotalInvoiced || qtyCheck.exceedsExpectedStep)
+            );
+            const noteText = (notesByProduct[item.productId] ?? "").trim();
+            const needsNoteForDiscrepancy = hasCeilingWarning && !noteText;
+            const showErr = showMissingHighlight && (!isValid || needsNoteForDiscrepancy);
 
             return (
               <div
@@ -166,6 +177,8 @@ export function ChemistLeftoverStockCard({
                 className={`rounded-xl border bg-white p-3 transition ${
                   showErr
                     ? "border-red-400 ring-1 ring-red-400/40"
+                    : hasCeilingWarning
+                    ? "border-amber-400 ring-1 ring-amber-300/40"
                     : isValid
                     ? "border-emerald-300"
                     : "border-slate-200"
@@ -248,14 +261,53 @@ export function ChemistLeftoverStockCard({
                   </div>
                 </div>
 
+                {qtyCheck && (
+                  <div
+                    className={`mt-2 rounded-lg px-2.5 py-1.5 text-[11px] font-medium flex items-center gap-1.5 ${
+                      hasCeilingWarning
+                        ? "bg-purple-50 text-purple-900 border border-purple-200"
+                        : numericVal === 0
+                        ? "bg-amber-50 text-amber-900 border border-amber-200"
+                        : "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                    }`}
+                  >
+                    {hasCeilingWarning ? (
+                      <>
+                        <AlertTriangle size={12} className="shrink-0 text-purple-600" />
+                        <span>{qtyCheck.warningMessage}</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 size={12} className="shrink-0 text-emerald-600" />
+                        <span>
+                          Quantity OK ·{" "}
+                          {numericVal === 0
+                            ? `0 remaining (${item.totalInvoicedUnits} moved — triggers Admin Reorder Alert)`
+                            : qtyCheck.movedSinceLastAudit !== null
+                            ? `${qtyCheck.movedSinceLastAudit} moved since prev count (${numericVal} left of ${qtyCheck.maxExpectedShelf})`
+                            : `${qtyCheck.estimatedMovedTotal} of ${item.totalInvoicedUnits} moved (${numericVal} left)`}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                )}
+
                 <div className="mt-2">
                   <input
                     type="text"
                     value={notesByProduct[item.productId] ?? ""}
                     onChange={(e) => onChangeNotes(item.productId, e.target.value)}
-                    placeholder="Optional batch / expiry or shelf note (e.g. near-expiry strips)"
+                    placeholder={
+                      hasCeilingWarning
+                        ? "Verification reason required (e.g. old batch / credit return) *"
+                        : "Optional batch / expiry or shelf note (e.g. near-expiry strips)"
+                    }
                     maxLength={200}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50/60 px-2.5 py-1 text-[11px] text-slate-700 placeholder:text-slate-400 focus:outline-none focus:border-slate-300"
+                    className={`w-full rounded-lg border px-2.5 py-1 text-[11px] text-slate-700 placeholder:text-slate-400 focus:outline-none ${
+                      needsNoteForDiscrepancy
+                        ? "border-purple-400 bg-purple-50/40 focus:border-purple-500"
+                        : "border-slate-200 bg-slate-50/60 focus:border-slate-300"
+                    }`}
                   />
                 </div>
               </div>

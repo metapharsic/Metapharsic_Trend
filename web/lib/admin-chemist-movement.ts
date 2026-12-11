@@ -9,6 +9,37 @@ export type MovementStatus =
   | "UNAUDITED"
   | "COUNT_DISCREPANCY";
 
+export type MovementSortKey =
+  | "LATEST_UPDATE"
+  | "PRIORITY"
+  | "LAST_INVOICED"
+  | "SELL_THROUGH_DESC"
+  | "MOVED_UNITS_DESC"
+  | "SHELF_VALUE_DESC"
+  | "DAYS_LEFT_ASC"
+  | "REORDER_DESC"
+  | "CHEMIST_ASC";
+
+export interface RecentChemistAuditFeedItem {
+  auditId: string;
+  visitId: string;
+  chemistId: string;
+  chemistName: string;
+  territoryName: string;
+  productId: string;
+  productName: string;
+  sku: string;
+  leftoverQty: number;
+  previousLeftoverQty: number | null;
+  totalSuppliedUnits: number;
+  movedUnits: number;
+  sellThroughPct: number | null;
+  movementStatus: MovementStatus;
+  mrName: string;
+  notes: string | null;
+  recordedAt: string;
+}
+
 export interface RawMovementInvoiceLine {
   invoiceId: string;
   invoiceNo: string;
@@ -148,6 +179,8 @@ export interface ProductMovementSummaryRow {
   estimatedMovedValue?: number;
   estimatedLeftoverValue?: number;
   suggestedReorderUnits?: number;
+  lastAuditedAt?: string | null;
+  lastAuditedByMr?: string | null;
 }
 
 export interface TerritoryMovementSummaryRow {
@@ -203,10 +236,133 @@ export interface AdminChemistMovementOverview {
     suggestedTotalReorderUnits?: number;
   };
   insights?: AdminMovementInsights;
+  recentAudits?: RecentChemistAuditFeedItem[];
   items: ChemistProductMovementRow[];
   byChemist: ChemistMovementSummaryRow[];
   byProduct: ProductMovementSummaryRow[];
   byTerritory?: TerritoryMovementSummaryRow[];
+}
+
+const MOVEMENT_STATUS_PRIORITY: Record<MovementStatus, number> = {
+  COUNT_DISCREPANCY: 1,
+  STOCK_OUT_REORDER: 2,
+  LOW_STOCK: 3,
+  FAST_MOVING: 4,
+  STEADY: 5,
+  SLOW_MOVING: 6,
+  UNAUDITED: 7,
+};
+
+function isoMs(iso: string | null | undefined): number {
+  if (!iso) return 0;
+  const t = new Date(iso).getTime();
+  return Number.isFinite(t) ? t : 0;
+}
+
+export function normalizeMovementSortKey(raw?: string | null): MovementSortKey {
+  switch ((raw || "").trim().toUpperCase()) {
+    case "PRIORITY":
+      return "PRIORITY";
+    case "LAST_INVOICED":
+      return "LAST_INVOICED";
+    case "SELL_THROUGH_DESC":
+      return "SELL_THROUGH_DESC";
+    case "MOVED_UNITS_DESC":
+      return "MOVED_UNITS_DESC";
+    case "SHELF_VALUE_DESC":
+      return "SHELF_VALUE_DESC";
+    case "DAYS_LEFT_ASC":
+      return "DAYS_LEFT_ASC";
+    case "REORDER_DESC":
+      return "REORDER_DESC";
+    case "CHEMIST_ASC":
+      return "CHEMIST_ASC";
+    default:
+      return "LATEST_UPDATE";
+  }
+}
+
+export function sortChemistMovementItems(
+  rows: ChemistProductMovementRow[],
+  sortBy: MovementSortKey = "LATEST_UPDATE"
+): ChemistProductMovementRow[] {
+  const list = [...rows];
+  return list.sort((a, b) => {
+    const aAudit = isoMs(a.latestAuditedAt);
+    const bAudit = isoMs(b.latestAuditedAt);
+    const aPri = MOVEMENT_STATUS_PRIORITY[a.movementStatus];
+    const bPri = MOVEMENT_STATUS_PRIORITY[b.movementStatus];
+
+    switch (sortBy) {
+      case "PRIORITY":
+        return (
+          aPri - bPri ||
+          bAudit - aAudit ||
+          b.totalSuppliedUnits - a.totalSuppliedUnits ||
+          a.chemistName.localeCompare(b.chemistName)
+        );
+      case "LAST_INVOICED":
+        return (
+          isoMs(b.lastInvoiceDate) - isoMs(a.lastInvoiceDate) ||
+          bAudit - aAudit ||
+          a.chemistName.localeCompare(b.chemistName)
+        );
+      case "SELL_THROUGH_DESC":
+        return (
+          (b.sellThroughPct ?? -1) - (a.sellThroughPct ?? -1) ||
+          bAudit - aAudit ||
+          a.chemistName.localeCompare(b.chemistName)
+        );
+      case "MOVED_UNITS_DESC":
+        return (
+          b.cumulativeMovedUnits - a.cumulativeMovedUnits ||
+          bAudit - aAudit ||
+          a.chemistName.localeCompare(b.chemistName)
+        );
+      case "SHELF_VALUE_DESC":
+        return (
+          (b.estimatedLeftoverValue ?? b.netInvoicedValue) -
+            (a.estimatedLeftoverValue ?? a.netInvoicedValue) ||
+          bAudit - aAudit
+        );
+      case "DAYS_LEFT_ASC":
+        return (
+          (a.estimatedDaysLeft ?? 999999) - (b.estimatedDaysLeft ?? 999999) ||
+          bAudit - aAudit
+        );
+      case "REORDER_DESC":
+        return (
+          (b.suggestedReorderQty ?? 0) - (a.suggestedReorderQty ?? 0) ||
+          bAudit - aAudit ||
+          aPri - bPri
+        );
+      case "CHEMIST_ASC":
+        return (
+          a.chemistName.localeCompare(b.chemistName) ||
+          a.productName.localeCompare(b.productName) ||
+          bAudit - aAudit
+        );
+      case "LATEST_UPDATE":
+      default: {
+        const aHasAudit = aAudit > 0 ? 1 : 0;
+        const bHasAudit = bAudit > 0 ? 1 : 0;
+        if (aHasAudit !== bHasAudit) return bHasAudit - aHasAudit;
+        if (bAudit !== aAudit) return bAudit - aAudit;
+        if (aHasAudit === 0) {
+          return (
+            isoMs(b.lastInvoiceDate) - isoMs(a.lastInvoiceDate) ||
+            b.totalSuppliedUnits - a.totalSuppliedUnits ||
+            a.chemistName.localeCompare(b.chemistName)
+          );
+        }
+        return (
+          aPri - bPri ||
+          a.chemistName.localeCompare(b.chemistName) ||
+          a.productName.localeCompare(b.productName)
+        );
+      }
+    }
+  });
 }
 
 function round1(n: number): number {
@@ -232,6 +388,7 @@ export function buildAdminChemistMovementOverview(params: {
   lines: RawMovementInvoiceLine[];
   audits: RawMovementAudit[];
   now?: Date;
+  sortBy?: MovementSortKey;
 }): AdminChemistMovementOverview {
   const now = params.now ?? new Date();
   const activeLines = params.lines.filter((l) => l.orderStatus !== "CANCELLED");
@@ -562,21 +719,39 @@ export function buildAdminChemistMovementOverview(params: {
     });
   }
 
-  const statusPriority: Record<MovementStatus, number> = {
-    COUNT_DISCREPANCY: 1,
-    STOCK_OUT_REORDER: 2,
-    LOW_STOCK: 3,
-    FAST_MOVING: 4,
-    STEADY: 5,
-    SLOW_MOVING: 6,
-    UNAUDITED: 7,
-  };
-  items.sort(
-    (a, b) =>
-      statusPriority[a.movementStatus] - statusPriority[b.movementStatus] ||
-      b.totalSuppliedUnits - a.totalSuppliedUnits ||
-      a.chemistName.localeCompare(b.chemistName)
-  );
+  const sortedItems = sortChemistMovementItems(items, params.sortBy ?? "LATEST_UPDATE");
+  items.length = 0;
+  items.push(...sortedItems);
+
+  const pairLookup = new Map(items.map((r) => [r.key, r]));
+  const recentAudits: RecentChemistAuditFeedItem[] = [...params.audits]
+    .sort((a, b) => b.recordedAt.getTime() - a.recordedAt.getTime())
+    .map((aud) => {
+      const row = pairLookup.get(`${aud.chemistId}::${aud.productId}`);
+      if (!row) return null;
+      const movedUnits = Math.max(0, row.invoicedToLatestAuditUnits - aud.leftoverQty);
+      return {
+        auditId: aud.auditId,
+        visitId: aud.visitId,
+        chemistId: row.chemistId,
+        chemistName: row.chemistName,
+        territoryName: row.territoryName,
+        productId: row.productId,
+        productName: row.productName,
+        sku: row.sku,
+        leftoverQty: aud.leftoverQty,
+        previousLeftoverQty: aud.previousLeftoverQty,
+        totalSuppliedUnits: row.totalSuppliedUnits,
+        movedUnits,
+        sellThroughPct: row.sellThroughPct,
+        movementStatus: row.movementStatus,
+        mrName: aud.mrName,
+        notes: aud.notes,
+        recordedAt: aud.recordedAt.toISOString(),
+      };
+    })
+    .filter((x): x is RecentChemistAuditFeedItem => Boolean(x))
+    .slice(0, 30);
 
   // Per-chemist summary
   const chemistMap = new Map<
@@ -680,7 +855,13 @@ export function buildAdminChemistMovementOverview(params: {
       lastAuditedAt: c.lastAudit,
       lastAuditedByMr: c.lastMr,
     }))
-    .sort((a, b) => b.stockOutSkusCount - a.stockOutSkusCount || b.totalMovedUnits - a.totalMovedUnits);
+    .sort(
+      (a, b) =>
+        isoMs(b.lastAuditedAt) - isoMs(a.lastAuditedAt) ||
+        b.stockOutSkusCount - a.stockOutSkusCount ||
+        b.totalMovedUnits - a.totalMovedUnits ||
+        a.chemistName.localeCompare(b.chemistName)
+    );
 
   // Per-product summary
   const productMap = new Map<
@@ -702,6 +883,8 @@ export function buildAdminChemistMovementOverview(params: {
       movedVal: number;
       leftoverVal: number;
       reorderUnits: number;
+      lastAudit: string | null;
+      lastMr: string | null;
     }
   >();
 
@@ -725,6 +908,8 @@ export function buildAdminChemistMovementOverview(params: {
         movedVal: r.estimatedMovedValue ?? 0,
         leftoverVal: r.estimatedLeftoverValue ?? 0,
         reorderUnits: r.suggestedReorderQty ?? 0,
+        lastAudit: r.latestAuditedAt,
+        lastMr: r.latestAuditedByMr,
       });
     } else {
       p.chemists.add(r.chemistId);
@@ -739,6 +924,10 @@ export function buildAdminChemistMovementOverview(params: {
       p.movedVal += r.estimatedMovedValue ?? 0;
       p.leftoverVal += r.estimatedLeftoverValue ?? 0;
       p.reorderUnits += r.suggestedReorderQty ?? 0;
+      if (r.latestAuditedAt && (!p.lastAudit || r.latestAuditedAt > p.lastAudit)) {
+        p.lastAudit = r.latestAuditedAt;
+        p.lastMr = r.latestAuditedByMr;
+      }
     }
   }
 
@@ -763,8 +952,15 @@ export function buildAdminChemistMovementOverview(params: {
       estimatedMovedValue: round2(p.movedVal),
       estimatedLeftoverValue: round2(p.leftoverVal),
       suggestedReorderUnits: p.reorderUnits,
+      lastAuditedAt: p.lastAudit,
+      lastAuditedByMr: p.lastMr,
     }))
-    .sort((a, b) => b.totalMovedUnits - a.totalMovedUnits || b.totalSuppliedUnits - a.totalSuppliedUnits);
+    .sort(
+      (a, b) =>
+        isoMs(b.lastAuditedAt) - isoMs(a.lastAuditedAt) ||
+        b.totalMovedUnits - a.totalMovedUnits ||
+        b.totalSuppliedUnits - a.totalSuppliedUnits
+    );
 
   // Per-territory summary
   const territoryMap = new Map<
@@ -961,6 +1157,7 @@ export function buildAdminChemistMovementOverview(params: {
       laggingAuditTerritoryName,
       headlineBullets,
     },
+    recentAudits,
     items,
     byChemist,
     byProduct,

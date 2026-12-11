@@ -29,10 +29,12 @@ import {
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
 import { ScrollSearchBar } from "@/components/ui/scroll-search-bar";
-import type {
-  AdminChemistMovementOverview,
-  ChemistProductMovementRow,
-  MovementStatus,
+import {
+  sortChemistMovementItems,
+  type AdminChemistMovementOverview,
+  type ChemistProductMovementRow,
+  type MovementSortKey,
+  type MovementStatus,
 } from "@/lib/admin-chemist-movement";
 
 interface FilterOptions {
@@ -41,13 +43,7 @@ interface FilterOptions {
   products: Array<{ id: string; name: string; sku: string }>;
 }
 
-type SortKey =
-  | "PRIORITY"
-  | "SELL_THROUGH_DESC"
-  | "MOVED_UNITS_DESC"
-  | "SHELF_VALUE_DESC"
-  | "DAYS_LEFT_ASC"
-  | "REORDER_DESC";
+type SortKey = MovementSortKey;
 
 const STATUS_META: Record<MovementStatus, { label: string; badgeClass: string }> = {
   STOCK_OUT_REORDER: {
@@ -79,15 +75,6 @@ const STATUS_META: Record<MovementStatus, { label: string; badgeClass: string }>
     badgeClass: "bg-purple-50 text-purple-700 ring-1 ring-purple-200",
   },
 };
-
-function fmtDate(iso: string | null): string {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleDateString("en-IN", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
-}
 
 function fmtDateTime(iso: string | null): string {
   if (!iso) return "—";
@@ -163,13 +150,13 @@ export function ChemistMovementTracker() {
   const [forbidden, setForbidden] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const [tab, setTab] = useState<"PAIRS" | "ACTIONS" | "TERRITORIES" | "CHEMISTS" | "PRODUCTS">("PAIRS");
+  const [tab, setTab] = useState<"PAIRS" | "RECENT_UPDATES" | "ACTIONS" | "TERRITORIES" | "CHEMISTS" | "PRODUCTS">("PAIRS");
   const [search, setSearch] = useState("");
   const [territoryId, setTerritoryId] = useState("");
   const [chemistId, setChemistId] = useState("");
   const [productId, setProductId] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
-  const [sortBy, setSortBy] = useState<SortKey>("PRIORITY");
+  const [sortBy, setSortBy] = useState<SortKey>("LATEST_UPDATE");
 
   const [selectedPair, setSelectedPair] = useState<ChemistProductMovementRow | null>(null);
   const [timelineSearch, setTimelineSearch] = useState("");
@@ -179,7 +166,12 @@ export function ChemistMovementTracker() {
   const exportMenuRef = useRef<HTMLDivElement>(null);
 
   const hasActiveFilters = Boolean(
-    search.trim() || territoryId || chemistId || productId || (statusFilter && statusFilter !== "ALL")
+    search.trim() ||
+      territoryId ||
+      chemistId ||
+      productId ||
+      (statusFilter && statusFilter !== "ALL") ||
+      sortBy !== "LATEST_UPDATE"
   );
 
   const resetAllFilters = () => {
@@ -188,7 +180,7 @@ export function ChemistMovementTracker() {
     setChemistId("");
     setProductId("");
     setStatusFilter("ALL");
-    setSortBy("PRIORITY");
+    setSortBy("LATEST_UPDATE");
   };
 
   const buildQueryString = useCallback(
@@ -199,10 +191,11 @@ export function ChemistMovementTracker() {
       if (productId) qs.set("productId", productId);
       if (statusFilter && statusFilter !== "ALL") qs.set("status", statusFilter);
       if (search.trim()) qs.set("search", search.trim());
+      if (sortBy) qs.set("sortBy", sortBy);
       if (format) qs.set("format", format);
       return qs.toString();
     },
-    [territoryId, chemistId, productId, statusFilter, search]
+    [territoryId, chemistId, productId, statusFilter, search, sortBy]
   );
 
   const fetchData = useCallback(() => {
@@ -232,6 +225,14 @@ export function ChemistMovementTracker() {
 
   useEffect(() => {
     fetchData();
+  }, [fetchData]);
+
+  // Periodically refresh live MR call updates every 30s while Admin views the dashboard
+  useEffect(() => {
+    const timer = setInterval(() => {
+      fetchData();
+    }, 30000);
+    return () => clearInterval(timer);
   }, [fetchData]);
 
   useEffect(() => {
@@ -270,27 +271,31 @@ export function ChemistMovementTracker() {
     }
   };
 
-  const sortedItems = useMemo(() => {
-    const list = [...filteredItems];
-    switch (sortBy) {
-      case "SELL_THROUGH_DESC":
-        return list.sort((a, b) => (b.sellThroughPct ?? -1) - (a.sellThroughPct ?? -1));
-      case "MOVED_UNITS_DESC":
-        return list.sort((a, b) => b.cumulativeMovedUnits - a.cumulativeMovedUnits);
-      case "SHELF_VALUE_DESC":
-        return list.sort(
-          (a, b) =>
-            (b.estimatedLeftoverValue ?? b.netInvoicedValue) -
-            (a.estimatedLeftoverValue ?? a.netInvoicedValue)
+  const sortedItems = useMemo(
+    () => sortChemistMovementItems(filteredItems, sortBy),
+    [filteredItems, sortBy]
+  );
+
+  const filteredRecentAudits = useMemo(() => {
+    const feed = overview?.recentAudits ?? [];
+    const q = search.trim().toLowerCase();
+    return feed.filter((aud) => {
+      if (chemistId && aud.chemistId !== chemistId) return false;
+      if (productId && aud.productId !== productId) return false;
+      if (statusFilter && statusFilter !== "ALL" && aud.movementStatus !== statusFilter) return false;
+      if (q) {
+        return (
+          aud.chemistName.toLowerCase().includes(q) ||
+          aud.productName.toLowerCase().includes(q) ||
+          aud.sku.toLowerCase().includes(q) ||
+          aud.mrName.toLowerCase().includes(q) ||
+          aud.territoryName.toLowerCase().includes(q) ||
+          (aud.notes || "").toLowerCase().includes(q)
         );
-      case "DAYS_LEFT_ASC":
-        return list.sort((a, b) => (a.estimatedDaysLeft ?? 9999) - (b.estimatedDaysLeft ?? 9999));
-      case "REORDER_DESC":
-        return list.sort((a, b) => (b.suggestedReorderQty ?? 0) - (a.suggestedReorderQty ?? 0));
-      default:
-        return list;
-    }
-  }, [filteredItems, sortBy]);
+      }
+      return true;
+    });
+  }, [overview, chemistId, productId, statusFilter, search]);
 
   const filteredChemistsSummary = useMemo(() => {
     if (!overview) return [];
@@ -722,6 +727,15 @@ export function ChemistMovementTracker() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setTab("RECENT_UPDATES")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
+                    tab === "RECENT_UPDATES" ? "bg-white text-slate-900 shadow-xs" : "text-slate-500"
+                  }`}
+                >
+                  <Clock size={13} className="text-emerald-600" /> Latest MR Updates ({filteredRecentAudits.length})
+                </button>
+                <button
+                  type="button"
                   onClick={() => setTab("ACTIONS")}
                   className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer ${
                     tab === "ACTIONS" ? "bg-white text-slate-900 shadow-xs" : "text-slate-500"
@@ -825,12 +839,15 @@ export function ChemistMovementTracker() {
                       onChange={(e) => setSortBy(e.target.value as SortKey)}
                       className="bg-transparent text-xs font-semibold text-slate-700 focus:outline-none"
                     >
-                      <option value="PRIORITY">Sort: Urgency Priority</option>
+                      <option value="LATEST_UPDATE">Sort: Latest MR Update First</option>
+                      <option value="PRIORITY">Sort: Urgency &amp; Reorder Priority</option>
+                      <option value="LAST_INVOICED">Sort: Latest Invoice Date</option>
                       <option value="SELL_THROUGH_DESC">Sort: Highest Sell-Through %</option>
                       <option value="MOVED_UNITS_DESC">Sort: Most Units Moved</option>
                       <option value="SHELF_VALUE_DESC">Sort: Highest Shelf Value ₹</option>
                       <option value="DAYS_LEFT_ASC">Sort: Lowest Days Cover</option>
                       <option value="REORDER_DESC">Sort: Largest Reorder Qty</option>
+                      <option value="CHEMIST_ASC">Sort: Chemist Name (A–Z)</option>
                     </select>
                   </div>
                 )}
@@ -1005,12 +1022,18 @@ export function ChemistMovementTracker() {
                           )}
                         </td>
                         <td className="py-3.5 pr-5 pl-3 text-right text-xs">
-                          <div className="text-slate-600 font-medium">
+                          <div className="text-slate-700 font-semibold">
                             {row.latestAuditedByMr || "Unvisited"}
                           </div>
                           <div className="text-[10px] text-slate-400">
-                            {fmtDate(row.latestAuditedAt)}
+                            {row.latestAuditedAt ? fmtDateTime(row.latestAuditedAt) : "Awaiting call"}
                           </div>
+                          {row.latestAuditedAt &&
+                            Date.now() - new Date(row.latestAuditedAt).getTime() <= 86400000 && (
+                              <span className="inline-block mt-0.5 text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800">
+                                Recent Update
+                              </span>
+                            )}
                         </td>
                       </tr>
                     );
@@ -1019,6 +1042,84 @@ export function ChemistMovementTracker() {
                     <tr>
                       <td colSpan={9} className="py-14 text-center text-sm text-slate-400">
                         {loading ? "Loading chemist movement records…" : "No invoiced chemist records match your filter."}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Tab 1B: Latest MR Updates Chronological Log */}
+          {tab === "RECENT_UPDATES" && (
+            <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead>
+                  <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    <th className="py-3 pl-5 pr-3 text-left">Updated At &amp; MR</th>
+                    <th className="py-3 px-3 text-left">Chemist &amp; Territory</th>
+                    <th className="py-3 px-3 text-left">Medicine (SKU)</th>
+                    <th className="py-3 px-3 text-right">Prev → Leftover</th>
+                    <th className="py-3 px-3 text-right">Sold / Supplied</th>
+                    <th className="py-3 px-3 text-center">Status</th>
+                    <th className="py-3 pr-5 pl-3 text-left">MR Remark</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredRecentAudits.map((aud) => {
+                    const meta = STATUS_META[aud.movementStatus];
+                    return (
+                      <tr
+                        key={aud.auditId}
+                        onClick={() => {
+                          const targetRow = overview?.items.find(
+                            (r) => r.chemistId === aud.chemistId && r.productId === aud.productId
+                          );
+                          if (targetRow) setSelectedPair(targetRow);
+                        }}
+                        className="hover:bg-slate-50 cursor-pointer transition"
+                      >
+                        <td className="py-3.5 pl-5 pr-3 text-xs">
+                          <div className="font-bold text-slate-900">{fmtDateTime(aud.recordedAt)}</div>
+                          <div className="text-[11px] text-indigo-700 font-semibold">{aud.mrName}</div>
+                        </td>
+                        <td className="py-3.5 px-3">
+                          <div className="text-sm font-semibold text-slate-900">{aud.chemistName}</div>
+                          <div className="text-xs text-slate-400">{aud.territoryName}</div>
+                        </td>
+                        <td className="py-3.5 px-3">
+                          <div className="text-sm font-semibold text-slate-800">{aud.productName}</div>
+                          <div className="text-[11px] text-slate-400 font-mono">{aud.sku}</div>
+                        </td>
+                        <td className="py-3.5 px-3 text-right text-xs tabular-nums">
+                          {aud.previousLeftoverQty !== null ? (
+                            <span className="text-slate-500">{aud.previousLeftoverQty} → </span>
+                          ) : null}
+                          <strong className="text-sm text-slate-900">{aud.leftoverQty}</strong>
+                        </td>
+                        <td className="py-3.5 px-3 text-right text-xs tabular-nums">
+                          <strong className="text-emerald-700">{aud.movedUnits}</strong> / {aud.totalSuppliedUnits}
+                          {aud.sellThroughPct !== null && (
+                            <div className="text-[10px] text-slate-400">{aud.sellThroughPct}% moved</div>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-3 text-center">
+                          <span
+                            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${meta.badgeClass}`}
+                          >
+                            {meta.label}
+                          </span>
+                        </td>
+                        <td className="py-3.5 pr-5 pl-3 text-xs text-slate-600 max-w-[220px] truncate">
+                          {aud.notes || "—"}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {filteredRecentAudits.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="py-14 text-center text-sm text-slate-400">
+                        No recent MR leftover updates recorded yet.
                       </td>
                     </tr>
                   )}
@@ -1296,8 +1397,10 @@ export function ChemistMovementTracker() {
                         {c.stockOutSkusCount}
                       </td>
                       <td className="py-3.5 pr-5 pl-3 text-right text-xs text-slate-500">
-                        <div>{c.lastAuditedByMr || "Pending"}</div>
-                        <div className="text-[10px] text-slate-400">{fmtDate(c.lastAuditedAt)}</div>
+                        <div className="font-semibold text-slate-700">{c.lastAuditedByMr || "Pending"}</div>
+                        <div className="text-[10px] text-slate-400">
+                          {c.lastAuditedAt ? fmtDateTime(c.lastAuditedAt) : "Not audited"}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -1318,7 +1421,8 @@ export function ChemistMovementTracker() {
                     <th className="py-3 px-3 text-right">Leftover</th>
                     <th className="py-3 px-3 text-right">Sold Value</th>
                     <th className="py-3 px-3 text-right">Sell-Through</th>
-                    <th className="py-3 pr-5 pl-3 text-right">Reorder Chemists</th>
+                    <th className="py-3 px-3 text-right">Reorder Chemists</th>
+                    <th className="py-3 pr-5 pl-3 text-right">Latest Update</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -1352,13 +1456,19 @@ export function ChemistMovementTracker() {
                       <td className="py-3.5 px-3 text-right text-sm font-bold tabular-nums">
                         {p.overallSellThroughPct}%
                       </td>
-                      <td className="py-3.5 pr-5 pl-3 text-right text-xs font-bold text-red-600 tabular-nums">
+                      <td className="py-3.5 px-3 text-right text-xs font-bold text-red-600 tabular-nums">
                         {p.stockOutChemistsCount} out
                         {(p.suggestedReorderUnits ?? 0) > 0 && (
                           <span className="block text-[10px] text-rose-700">
                             ~+{p.suggestedReorderUnits} refill
                           </span>
                         )}
+                      </td>
+                      <td className="py-3.5 pr-5 pl-3 text-right text-xs text-slate-500">
+                        <div className="font-semibold text-slate-700">{p.lastAuditedByMr || "Pending"}</div>
+                        <div className="text-[10px] text-slate-400">
+                          {p.lastAuditedAt ? fmtDateTime(p.lastAuditedAt) : "Not audited"}
+                        </div>
                       </td>
                     </tr>
                   ))}

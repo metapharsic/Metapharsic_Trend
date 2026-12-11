@@ -24,6 +24,7 @@ async function handler(req: AuthedRequest) {
     const productId = searchParams.get("productId");
     const status = searchParams.get("status");
     const search = searchParams.get("search");
+    const sortBy = searchParams.get("sortBy");
     const format = (searchParams.get("format") || "JSON").toUpperCase();
 
     const data = await AdminChemistMovementService.getMovementReport({
@@ -32,6 +33,7 @@ async function handler(req: AuthedRequest) {
       productId,
       status,
       search,
+      sortBy,
     });
 
     const generatedBy = `Administrator (${req.user.sub.slice(0, 8)})`;
@@ -102,10 +104,12 @@ async function handler(req: AuthedRequest) {
       return ok({ html, filterLabel });
     }
 
-    return ok({
+    const res = ok({
       ...data,
       _watermark: buildAdminChemistMovementJsonMeta(generatedBy),
     });
+    res.headers.set("Cache-Control", "no-store");
+    return res;
   } catch (err) {
     console.error("[GET /api/admin/chemist-movement]", err);
     return apiError(

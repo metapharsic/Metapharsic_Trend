@@ -2,6 +2,8 @@ import { OrderStatus } from "@prisma/client";
 import { db } from "@/lib/db";
 import {
   buildAdminChemistMovementOverview,
+  normalizeMovementSortKey,
+  sortChemistMovementItems,
   type AdminChemistMovementOverview,
   type MovementStatus,
   type RawMovementAudit,
@@ -14,6 +16,7 @@ export interface AdminChemistMovementFilters {
   productId?: string | null;
   status?: string | null;
   search?: string | null;
+  sortBy?: string | null;
 }
 
 export interface AdminChemistMovementResponse {
@@ -141,29 +144,37 @@ export class AdminChemistMovementService {
       mrName: `${a.employee.firstName} ${a.employee.lastName}`.trim(),
     }));
 
-    const overview = buildAdminChemistMovementOverview({ lines, audits });
+    const normalizedSort = normalizeMovementSortKey(filters.sortBy);
+    const overview = buildAdminChemistMovementOverview({
+      lines,
+      audits,
+      sortBy: normalizedSort,
+    });
 
     const q = (filters.search || "").trim().toLowerCase();
     const statusFilter = (filters.status || "").trim().toUpperCase();
 
-    const filteredItems = overview.items.filter((row) => {
-      if (filters.territoryId && row.territoryId !== filters.territoryId) return false;
-      if (filters.chemistId && row.chemistId !== filters.chemistId) return false;
-      if (filters.productId && row.productId !== filters.productId) return false;
-      if (statusFilter && statusFilter !== "ALL") {
-        if (row.movementStatus !== (statusFilter as MovementStatus)) return false;
-      }
-      if (q) {
-        return (
-          row.chemistName.toLowerCase().includes(q) ||
-          row.productName.toLowerCase().includes(q) ||
-          row.sku.toLowerCase().includes(q) ||
-          row.territoryName.toLowerCase().includes(q) ||
-          (row.latestAuditedByMr || "").toLowerCase().includes(q)
-        );
-      }
-      return true;
-    });
+    const filteredItems = sortChemistMovementItems(
+      overview.items.filter((row) => {
+        if (filters.territoryId && row.territoryId !== filters.territoryId) return false;
+        if (filters.chemistId && row.chemistId !== filters.chemistId) return false;
+        if (filters.productId && row.productId !== filters.productId) return false;
+        if (statusFilter && statusFilter !== "ALL") {
+          if (row.movementStatus !== (statusFilter as MovementStatus)) return false;
+        }
+        if (q) {
+          return (
+            row.chemistName.toLowerCase().includes(q) ||
+            row.productName.toLowerCase().includes(q) ||
+            row.sku.toLowerCase().includes(q) ||
+            row.territoryName.toLowerCase().includes(q) ||
+            (row.latestAuditedByMr || "").toLowerCase().includes(q)
+          );
+        }
+        return true;
+      }),
+      normalizedSort
+    );
 
     const chemistOptsMap = new Map<string, { id: string; name: string; territoryName: string }>();
     const productOptsMap = new Map<string, { id: string; name: string; sku: string }>();

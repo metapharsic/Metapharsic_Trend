@@ -346,11 +346,20 @@ async function createVisit(req: AuthedRequest) {
         if (!Array.isArray(parsedLeftover)) {
           return badRequest("leftoverStock payload must be an array");
         }
-        rawLeftoverStock = parsedLeftover.map((entry: any) => ({
-          productId: String(entry?.productId ?? ""),
-          leftoverQty: Number(entry?.leftoverQty),
-          notes: typeof entry?.notes === "string" ? entry.notes : undefined,
-        }));
+        rawLeftoverStock = parsedLeftover.map((entry: any) => {
+          const rawQty = entry?.leftoverQty;
+          const normalizedQty =
+            typeof rawQty === "number"
+              ? rawQty
+              : typeof rawQty === "string" && rawQty.trim() !== ""
+              ? Number(rawQty.trim())
+              : NaN;
+          return {
+            productId: String(entry?.productId ?? ""),
+            leftoverQty: normalizedQty,
+            notes: typeof entry?.notes === "string" ? entry.notes : undefined,
+          };
+        });
       } catch {
         return badRequest("Invalid leftoverStock JSON payload");
       }

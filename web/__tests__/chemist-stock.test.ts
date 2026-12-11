@@ -1,6 +1,7 @@
 import {
   aggregateInvoicedMedicines,
   computeEstimatedSellThrough,
+  evaluateLeftoverQuantityCheck,
   validateCompulsoryLeftoverCounts,
 } from "../lib/chemist-stock";
 
@@ -221,5 +222,58 @@ describe("Compulsory Chemist Leftover Stock — Rules & Sell-Through Logic", () 
         submittedItems: [],
       })
     ).toEqual({ valid: true, entries: [] });
+  });
+
+  it("checks quantity against invoiced and previous shelf ceiling, blocking typos unless explanation note given", () => {
+    const ctx = aggregateInvoicedMedicines({
+      chemistId: "chem-1",
+      chemistName: "Sri Sai Pharmacy",
+      lines: [
+        {
+          invoiceId: "inv-1",
+          invoiceNo: "INV-1",
+          invoiceCreatedAt: jan1,
+          orderStatus: "DELIVERED",
+          productId: "prod-1",
+          productName: "CardioMax 10mg",
+          sku: "CM-10",
+          packSize: "1x10",
+          quantity: 20,
+          freeQty: 0,
+          batchNo: "B1",
+          expDate: null,
+        },
+      ],
+      priorAudits: [{ productId: "prod-1", leftoverQty: 8, recordedAt: dec5 }],
+    });
+
+    const item = ctx.items[0];
+    const okCheck = evaluateLeftoverQuantityCheck(item, 5);
+    expect(okCheck.exceedsExpectedStep).toBe(false);
+    expect(okCheck.movedSinceLastAudit).toBe(3);
+
+    const highCheck = evaluateLeftoverQuantityCheck(item, 15);
+    expect(highCheck.exceedsExpectedStep).toBe(true);
+    expect(highCheck.maxExpectedShelf).toBe(8);
+    expect(highCheck.warningMessage).toContain("exceeds expected shelf max 8");
+
+    // Without note -> rejected by quantity check
+    const rejected = validateCompulsoryLeftoverCounts({
+      isChemistVisit: true,
+      requiredItems: ctx.items,
+      submittedItems: [{ productId: "prod-1", leftoverQty: 15 }],
+    });
+    expect(rejected.valid).toBe(false);
+    if (!rejected.valid) {
+      expect(rejected.message).toMatch(/Quantity check failed/i);
+    }
+
+    // With explicit explanation note -> accepted so Admin sees COUNT_DISCREPANCY if applicable
+    const acceptedWithNote = validateCompulsoryLeftoverCounts({
+      isChemistVisit: true,
+      requiredItems: ctx.items,
+      submittedItems: [{ productId: "prod-1", leftoverQty: 15, notes: "Returned old stock found" }],
+    });
+    expect(acceptedWithNote.valid).toBe(true);
   });
 });

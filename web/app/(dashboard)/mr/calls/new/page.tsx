@@ -31,7 +31,10 @@ import { apiClient } from "@/lib/api-client";
 import { SearchableSelect } from "@/components/searchable-select";
 import { ScrollSearchBar } from "@/components/ui/scroll-search-bar";
 import { ChemistLeftoverStockCard } from "@/components/mr/chemist-leftover-stock-card";
-import type { InvoicedChemistStockContext } from "@/lib/chemist-stock";
+import {
+  validateCompulsoryLeftoverCounts,
+  type InvoicedChemistStockContext,
+} from "@/lib/chemist-stock";
 
 interface Entity {
   id: string;
@@ -810,29 +813,31 @@ function NewCallForm() {
         return setError(invoicedStockError);
       }
       if (invoicedStockContext?.requiresLeftoverCount && invoicedStockContext.items.length > 0) {
-        const missingItems: string[] = [];
-        const entries: Array<{ productId: string; leftoverQty: number; notes?: string }> = [];
+        const submittedItems: Array<{ productId: string; leftoverQty: number; notes?: string }> = [];
         for (const item of invoicedStockContext.items) {
           const rawStr = leftoverCountsByProduct[item.productId];
-          const num = rawStr !== undefined && rawStr.trim() !== "" ? Number(rawStr) : NaN;
-          if (!Number.isInteger(num) || num < 0 || num > 100000) {
-            missingItems.push(item.productName);
-          } else {
-            const note = leftoverNotesByProduct[item.productId]?.trim();
-            entries.push({
-              productId: item.productId,
-              leftoverQty: num,
-              ...(note ? { notes: note } : {}),
-            });
-          }
+          if (rawStr === undefined || rawStr.trim() === "") continue;
+          const note = leftoverNotesByProduct[item.productId]?.trim();
+          submittedItems.push({
+            productId: item.productId,
+            leftoverQty: Number(rawStr.trim()),
+            ...(note ? { notes: note } : {}),
+          });
         }
-        if (missingItems.length > 0) {
+        const validation = validateCompulsoryLeftoverCounts({
+          isChemistVisit: true,
+          requiredItems: invoicedStockContext.items,
+          submittedItems,
+        });
+        if (!validation.valid) {
           setShowMissingLeftoverHighlight(true);
-          return setError(
-            `Compulsory: enter exact leftover medicine counts (0 or more) for all ${invoicedStockContext.items.length} invoiced SKU(s). Missing: ${missingItems.slice(0, 3).join(", ")}${missingItems.length > 3 ? ` (+${missingItems.length - 3} more)` : ""}.`
-          );
+          return setError(validation.message);
         }
-        leftoverPayload = entries;
+        leftoverPayload = validation.entries.map((e) => ({
+          productId: e.productId,
+          leftoverQty: e.leftoverQty,
+          ...(e.notes ? { notes: e.notes } : {}),
+        }));
       }
     }
 

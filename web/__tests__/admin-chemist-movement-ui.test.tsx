@@ -47,6 +47,27 @@ describe("Admin ChemistMovementTracker UI", () => {
               discrepancyCount: 0,
               totalInvoicedValue: 2000,
             },
+            recentAudits: [
+              {
+                auditId: "a-9",
+                visitId: "v-9",
+                chemistId: "c-9",
+                chemistName: "MedPlus Pune",
+                territoryName: "Pune North",
+                productId: "p-9",
+                productName: "CardioMax 10",
+                sku: "CM-10",
+                leftoverQty: 0,
+                previousLeftoverQty: 5,
+                totalSuppliedUnits: 15,
+                movedUnits: 15,
+                sellThroughPct: 100,
+                movementStatus: "STOCK_OUT_REORDER",
+                mrName: "Rohit",
+                notes: "Just audited shelf empty",
+                recordedAt: "2026-12-10T08:00:00Z",
+              },
+            ],
             items: [
               {
                 key: "c-1::p-1",
@@ -265,6 +286,27 @@ describe("Admin ChemistMovementTracker UI", () => {
                 "2/2 invoiced pairs audited (100% coverage); ₹2.5K realized movement vs ₹500 sitting in chemist stock.",
               ],
             },
+            recentAudits: [
+              {
+                auditId: "a-9",
+                visitId: "v-9",
+                chemistId: "c-9",
+                chemistName: "MedPlus Pune",
+                territoryName: "Pune North",
+                productId: "p-9",
+                productName: "CardioMax 10",
+                sku: "CM-10",
+                leftoverQty: 0,
+                previousLeftoverQty: 5,
+                totalSuppliedUnits: 15,
+                movedUnits: 15,
+                sellThroughPct: 100,
+                movementStatus: "STOCK_OUT_REORDER",
+                mrName: "Rohit",
+                notes: "Just audited shelf empty",
+                recordedAt: "2026-12-10T08:00:00Z",
+              },
+            ],
             items: [
               {
                 key: "c-9::p-9",
@@ -345,6 +387,7 @@ describe("Admin ChemistMovementTracker UI", () => {
     render(<ChemistMovementTracker />);
     expect(await screen.findByText(/Admin Executive Analysis Brief/i)).toBeInTheDocument();
     expect(screen.getByText(/Top Velocity: Pune North/i)).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: /Sort movement rows/i })).toHaveValue("LATEST_UPDATE");
 
     fireEvent.click(screen.getByRole("button", { name: /Priority Actions/i }));
     expect(await screen.findByText(/Immediate Refill \/ Reorder Queue/i)).toBeInTheDocument();
@@ -352,5 +395,8 @@ describe("Admin ChemistMovementTracker UI", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /By Territory/i }));
     expect(await screen.findByText("Pune North")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Latest MR Updates/i }));
+    expect(await screen.findByText("Just audited shelf empty")).toBeInTheDocument();
   });
 });

@@ -102,6 +102,31 @@ describe("Chemist Leftover Stock Audit UI & Visit Detail Modal", () => {
     // Quick "0 Left" button records exact 0 count
     fireEvent.click(screen.getByRole("button", { name: "0 Left" }));
     expect(onChangeCount).toHaveBeenCalledWith("prod-2", "0");
+
+    // Live quantity check renders both Quantity OK (for prod-1 count=12 vs max 16) and warning when > max
+    fireEvent.change(searchInput, { target: { value: "" } });
+    expect(screen.getByText(/Quantity OK/i)).toBeInTheDocument();
+  });
+
+  it("flags leftover quantity exceeding expected shelf ceiling with verification prompt", () => {
+    render(
+      <ChemistLeftoverStockCard
+        context={buildContext(1)}
+        loading={false}
+        loadError={null}
+        countsByProduct={{ "prod-1": "40" }}
+        notesByProduct={{}}
+        showMissingHighlight={true}
+        onChangeCount={jest.fn()}
+        onChangeNotes={jest.fn()}
+        onRetryLoad={jest.fn()}
+      />
+    );
+
+    expect(screen.getByText(/exceeds expected shelf max 16/i)).toBeInTheDocument();
+    expect(
+      screen.getByPlaceholderText(/Verification reason required/i)
+    ).toBeInTheDocument();
   });
 
   it("renders audited leftover medicine table inside VisitDetailModal", async () => {

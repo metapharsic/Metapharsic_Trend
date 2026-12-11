@@ -222,5 +222,43 @@ describe("Chemist Leftover Stock API Routes — Compulsory Server Validation & P
         }),
       ],
     });
+
+    // 3. Reject empty-string leftoverQty instead of silently coercing Number("") -> 0,
+    // and reject leftoverQty > invoiced ceiling when no verification note is supplied
+    const blankQtyFd = new FormData();
+    blankQtyFd.append("chemistId", chemistId);
+    blankQtyFd.append("purpose", "Order collection");
+    blankQtyFd.append(
+      "leftoverStock",
+      JSON.stringify([{ productId: prodId, leftoverQty: "" }])
+    );
+    const blankRes = await createVisit(
+      new NextRequest("http://localhost/api/mr/visits", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${mrToken()}` },
+        body: blankQtyFd,
+      }),
+      { params: {} }
+    );
+    expect(blankRes.status).toBe(400);
+
+    const excessNoNoteFd = new FormData();
+    excessNoNoteFd.append("chemistId", chemistId);
+    excessNoNoteFd.append("purpose", "Order collection");
+    excessNoNoteFd.append(
+      "leftoverStock",
+      JSON.stringify([{ productId: prodId, leftoverQty: 99 }])
+    );
+    const excessRes = await createVisit(
+      new NextRequest("http://localhost/api/mr/visits", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${mrToken()}` },
+        body: excessNoNoteFd,
+      }),
+      { params: {} }
+    );
+    expect(excessRes.status).toBe(400);
+    const excessBody = await excessRes.json();
+    expect(excessBody.error.message).toMatch(/Quantity check failed/i);
   });
 });

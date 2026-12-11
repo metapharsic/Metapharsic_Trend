@@ -212,6 +212,70 @@ export function aggregateInvoicedMedicines(params: {
   };
 }
 
+export interface LeftoverQuantityCheck {
+  valid: boolean;
+  maxExpectedShelf: number;
+  estimatedMovedTotal: number;
+  movedSinceLastAudit: number | null;
+  exceedsExpectedStep: boolean;
+  exceedsTotalInvoiced: boolean;
+  warningMessage: string | null;
+}
+
+/**
+ * Evaluates a physical leftover count against cumulative invoiced quantity
+ * and prior audit shelf balance to flag potential typos or excess discrepancies.
+ */
+export function evaluateLeftoverQuantityCheck(
+  item: Pick<
+    InvoicedChemistMedicine,
+    "totalInvoicedUnits" | "previousLeftoverQty" | "invoicedSinceLastAudit"
+  >,
+  leftoverQty: number
+): LeftoverQuantityCheck {
+  if (!Number.isInteger(leftoverQty) || leftoverQty < 0 || leftoverQty > 100000) {
+    return {
+      valid: false,
+      maxExpectedShelf: item.totalInvoicedUnits,
+      estimatedMovedTotal: 0,
+      movedSinceLastAudit: null,
+      exceedsExpectedStep: false,
+      exceedsTotalInvoiced: false,
+      warningMessage: "Enter a non-negative whole number (0 or higher).",
+    };
+  }
+
+  const maxExpectedShelf =
+    item.previousLeftoverQty !== null
+      ? item.previousLeftoverQty + item.invoicedSinceLastAudit
+      : item.totalInvoicedUnits;
+  const exceedsTotalInvoiced = leftoverQty > item.totalInvoicedUnits;
+  const exceedsExpectedStep =
+    item.previousLeftoverQty !== null && leftoverQty > maxExpectedShelf;
+  const estimatedMovedTotal = Math.max(0, item.totalInvoicedUnits - leftoverQty);
+  const movedSinceLastAudit =
+    item.previousLeftoverQty !== null
+      ? item.previousLeftoverQty + item.invoicedSinceLastAudit - leftoverQty
+      : null;
+
+  let warningMessage: string | null = null;
+  if (exceedsExpectedStep) {
+    warningMessage = `Entered ${leftoverQty} exceeds expected shelf max ${maxExpectedShelf} (Prev ${item.previousLeftoverQty} + ${item.invoicedSinceLastAudit} new invoiced). Fix typo or add verification note.`;
+  } else if (exceedsTotalInvoiced) {
+    warningMessage = `Entered ${leftoverQty} exceeds total invoiced ${item.totalInvoicedUnits}. Fix typo or add verification note.`;
+  }
+
+  return {
+    valid: true,
+    maxExpectedShelf,
+    estimatedMovedTotal,
+    movedSinceLastAudit,
+    exceedsExpectedStep,
+    exceedsTotalInvoiced,
+    warningMessage,
+  };
+}
+
 export function validateCompulsoryLeftoverCounts(params: {
   isChemistVisit: boolean;
   requiredItems: InvoicedChemistMedicine[];
@@ -268,17 +332,31 @@ export function validateCompulsoryLeftoverCounts(params: {
     };
   }
 
-  const entries: ValidatedLeftoverAuditEntry[] = params.requiredItems.map((req) => {
+  const entries: ValidatedLeftoverAuditEntry[] = [];
+  for (const req of params.requiredItems) {
     const sub = submittedMap.get(req.productId)!;
     const cleanNote = sub.notes?.trim() ? sub.notes.trim().slice(0, 300) : null;
-    return {
+    const qtyCheck = evaluateLeftoverQuantityCheck(req, sub.leftoverQty);
+    if ((qtyCheck.exceedsTotalInvoiced || qtyCheck.exceedsExpectedStep) && !cleanNote) {
+      return {
+        valid: false,
+        message: `Quantity check failed for "${req.productName}": entered ${sub.leftoverQty} exceeds ${
+          req.previousLeftoverQty !== null
+            ? `expected shelf ceiling ${qtyCheck.maxExpectedShelf} (Prev ${req.previousLeftoverQty} + ${req.invoicedSinceLastAudit} new invoiced)`
+            : `total invoiced ${req.totalInvoicedUnits}`
+        }. Fix the count or enter a brief verification note.`,
+        missingProductIds: [req.productId],
+        missingProductNames: [req.productName],
+      };
+    }
+    entries.push({
       productId: req.productId,
       leftoverQty: sub.leftoverQty,
       invoicedQtyToDate: req.totalInvoicedUnits,
       previousLeftoverQty: req.previousLeftoverQty,
       notes: cleanNote,
-    };
-  });
+    });
+  }
 
   return { valid: true, entries };
 }
