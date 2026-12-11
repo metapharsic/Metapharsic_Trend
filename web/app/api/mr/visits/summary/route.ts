@@ -3,11 +3,13 @@ import { Role } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
 import { ok, unauthorized, forbidden, notFound, apiError, badRequest } from "@/lib/api-response";
 
+const MANAGER_ROLES: Role[] = [Role.ASM, Role.RM, Role.ZSM, Role.NSM, Role.MD, Role.ADMIN];
+
 async function handler(req: AuthedRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const requestedEmployeeId = searchParams.get("employeeId");
-    const isManager = req.user.role === Role.ASM || req.user.role === Role.ADMIN;
+    const isManager = MANAGER_ROLES.includes(req.user.role as Role);
     if (requestedEmployeeId && !isManager) return forbidden("You may only view your own summary");
 
     let scopeEmployeeId: string | undefined;
@@ -50,4 +52,4 @@ async function handler(req: AuthedRequest) {
   }
 }
 
-export const GET = withAuth(handler, [Role.MR, Role.ASM, Role.ADMIN]);
+export const GET = withAuth(handler, [Role.MR, Role.ASM, Role.RM, Role.ZSM, Role.NSM, Role.MD, Role.ADMIN]);

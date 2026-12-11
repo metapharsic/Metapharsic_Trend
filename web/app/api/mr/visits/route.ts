@@ -1,6 +1,7 @@
+import { NextResponse } from "next/server";
 import { CacheService } from "@/services/cache.service";
 import { db } from "@/lib/db";
-import { Role } from "@prisma/client";
+import { Prisma, Role } from "@prisma/client";
 import { randomUUID } from "crypto";
 import path from "path";
 import { unlink } from "fs/promises";
@@ -21,12 +22,163 @@ import {
   type LeftoverStockSubmissionItem,
   type ValidatedLeftoverAuditEntry,
 } from "@/lib/chemist-stock";
+import {
+  buildMrCallsCsv,
+  buildMrCallsHtml,
+  computeMrCallAnalytics,
+  filterAndSortMrCalls,
+  type MrCallEntityFilter,
+  type MrCallRecord,
+  type MrCallSampleFilter,
+  type MrCallSortKey,
+} from "@/lib/mr-calls";
+import { buildMrCallsXlsx } from "@/lib/mr-calls-export";
 
+const VISIT_INCLUDE = {
+  doctor: {
+    select: {
+      id: true,
+      fullName: true,
+      clinicAddress: true,
+      mobile: true,
+      whatsApp: true,
+      subArea: true,
+      beatName: true,
+      territory: { select: { id: true, name: true, region: true, zone: true } },
+    },
+  },
+  chemist: {
+    select: {
+      id: true,
+      name: true,
+      address: true,
+      mobile: true,
+      licenseNo: true,
+      dlCopyUrl: true,
+      dlStatus: true,
+      subArea: true,
+      beatName: true,
+      territory: { select: { id: true, name: true, region: true, zone: true } },
+    },
+  },
+  lead: true,
+  samples: {
+    include: {
+      product: {
+        select: {
+          id: true,
+          name: true,
+          sku: true,
+          therapySegment: true,
+          mrp: true,
+          ptr: true,
+          packSize: true,
+          currentBatchNo: true,
+          currentExpDate: true,
+        },
+      },
+    },
+  },
+  stockAudits: {
+    include: {
+      product: { select: { id: true, name: true, sku: true, packSize: true } },
+    },
+    orderBy: { recordedAt: "asc" as const },
+  },
+  employee: { select: { firstName: true, lastName: true } },
+};
+
+const VALID_ENTITY_FILTERS = new Set<MrCallEntityFilter>([
+  "ALL",
+  "DOCTOR",
+  "CHEMIST",
+  "STOCK_AUDIT",
+  "FOLLOW_UP",
+  "WITH_LEAD",
+]);
+const VALID_SAMPLE_FILTERS = new Set<MrCallSampleFilter>([
+  "ALL",
+  "WITH_SAMPLES",
+  "COUNTER_STOCK",
+  "NO_SAMPLES",
+]);
+const VALID_SORT_KEYS = new Set<MrCallSortKey>([
+  "LATEST",
+  "CQS_DESC",
+  "DURATION_DESC",
+  "SAMPLES_DESC",
+]);
+
+function mapAreaCounts(
+  rawEntityAreas: Array<{
+    doctor: { subArea: string | null; beatName: string | null; territory: { id: string; name: string } | null } | null;
+    chemist: { subArea: string | null; beatName: string | null; territory: { id: string; name: string } | null } | null;
+  }>
+) {
+  const subAreaCountMap: Record<string, { id: string; name: string; count: number; territoryName: string }> = {};
+  const territoryCountMap: Record<string, { id: string; name: string; count: number }> = {};
+
+  for (const v of rawEntityAreas) {
+    const subArea = v.doctor?.subArea ?? v.chemist?.subArea;
+    const territory = v.doctor?.territory ?? v.chemist?.territory;
+
+    if (subArea) {
+      if (!subAreaCountMap[subArea]) {
+        subAreaCountMap[subArea] = {
+          id: subArea,
+          name: subArea,
+          count: 0,
+          territoryName: territory?.name || "General Territory",
+        };
+      }
+      subAreaCountMap[subArea].count += 1;
+    }
+
+    if (territory) {
+      if (!territoryCountMap[territory.id]) {
+        territoryCountMap[territory.id] = { id: territory.id, name: territory.name, count: 0 };
+      }
+      territoryCountMap[territory.id].count += 1;
+    }
+  }
+
+  return {
+    areaCounts: Object.values(subAreaCountMap).sort((a, b) => b.count - a.count),
+    subAreaCounts: Object.values(subAreaCountMap).sort((a, b) => b.count - a.count),
+    territoryCounts: Object.values(territoryCountMap).sort((a, b) => b.count - a.count),
+  };
+}
+
+function formatVisitForResponse(v: any): MrCallRecord & Record<string, any> {
+  const subArea = v.doctor?.subArea ?? v.chemist?.subArea ?? null;
+  const beatName = v.doctor?.beatName ?? v.chemist?.beatName ?? null;
+  const territory = v.doctor?.territory ?? v.chemist?.territory ?? null;
+  const address = v.doctor?.clinicAddress ?? v.chemist?.address ?? null;
+
+  return {
+    ...v,
+    createdAt: v.createdAt instanceof Date ? v.createdAt.toISOString() : String(v.createdAt),
+    followUpDate: v.followUpDate
+      ? v.followUpDate instanceof Date
+        ? v.followUpDate.toISOString()
+        : String(v.followUpDate)
+      : null,
+    area: subArea || territory?.name || "General Area",
+    subArea,
+    beatName,
+    territory,
+    address,
+    photoUrl: v.photoPath ? photoUrl(v.photoPath) : null,
+    employeeName: v.employee ? `${v.employee.firstName} ${v.employee.lastName}` : null,
+    samples: v.samples || [],
+    stockAudits: v.stockAudits || [],
+  };
+}
 
 async function getVisits(req: AuthedRequest) {
   try {
     const url = new URL(req.url);
-    const requestedEmployeeId = url.searchParams.get("employeeId");
+    const requestedEmployeeId = url.searchParams.get("employeeId")?.trim() || undefined;
     const isManager = ([
       Role.ADMIN,
       Role.MD,
@@ -39,16 +191,18 @@ async function getVisits(req: AuthedRequest) {
 
     // Managers with no employeeId filter see every MR's calls, not just their own.
     let scopeEmployeeId: string | undefined;
+    let scopedEmployeeName = "";
     if (requestedEmployeeId) {
       const employee = await db.employee.findUnique({ where: { id: requestedEmployeeId } });
       if (!employee) return notFound("Employee not found");
       scopeEmployeeId = employee.id;
+      scopedEmployeeName = `${employee.firstName} ${employee.lastName}`.trim();
     } else if (!isManager) {
       const employee = await db.employee.findUnique({ where: { userId: req.user.sub } });
       if (!employee) return unauthorized("Employee record not found");
       scopeEmployeeId = employee.id;
+      scopedEmployeeName = `${employee.firstName} ${employee.lastName}`.trim();
     }
-    // else: isManager && no requestedEmployeeId → scopeEmployeeId stays undefined (all MRs)
 
     const rawParams = {
       page: url.searchParams.get("page") || "1",
@@ -62,166 +216,270 @@ async function getVisits(req: AuthedRequest) {
 
     const { page, limit } = parsed.data;
     const skip = (page - 1) * limit;
-    const territoryId = url.searchParams.get("territoryId") ?? undefined;
-    const subAreaFilter = url.searchParams.get("subArea") ?? undefined;
+    const territoryId = url.searchParams.get("territoryId")?.trim() || undefined;
+    const subAreaFilter = url.searchParams.get("subArea")?.trim() || undefined;
+    const dateParam = url.searchParams.get("date")?.trim() || undefined;
+    const search = url.searchParams.get("search")?.trim() || undefined;
 
-    const where = {
-      ...(scopeEmployeeId ? { employeeId: scopeEmployeeId } : {}),
-      ...(subAreaFilter
-        ? {
-            OR: [
-              { doctor: { subArea: subAreaFilter } },
-              { chemist: { subArea: subAreaFilter } },
-            ],
-          }
-        : territoryId
-        ? {
-            OR: [
-              { doctor: { territoryId } },
-              { chemist: { territoryId } },
-            ],
-          }
-        : {}),
-    };
+    const rawEntityType = (url.searchParams.get("entityType") || "ALL").trim().toUpperCase() as MrCallEntityFilter;
+    const entityType: MrCallEntityFilter = VALID_ENTITY_FILTERS.has(rawEntityType) ? rawEntityType : "ALL";
 
-    const [visits, total, rawEntityAreas] = await Promise.all([
+    const rawSampleFilter = (url.searchParams.get("sampleFilter") || "ALL").trim().toUpperCase() as MrCallSampleFilter;
+    const sampleFilter: MrCallSampleFilter = VALID_SAMPLE_FILTERS.has(rawSampleFilter) ? rawSampleFilter : "ALL";
+
+    const rawSortBy = (url.searchParams.get("sortBy") || "LATEST").trim().toUpperCase() as MrCallSortKey;
+    const sortBy: MrCallSortKey = VALID_SORT_KEYS.has(rawSortBy) ? rawSortBy : "LATEST";
+
+    const exportFormat = url.searchParams.get("format")?.trim().toUpperCase() || null;
+
+    if (dateParam && !/^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
+      return badRequest("date must be YYYY-MM-DD");
+    }
+
+    const andConditions: Prisma.VisitWhereInput[] = [];
+    if (scopeEmployeeId) andConditions.push({ employeeId: scopeEmployeeId });
+    if (subAreaFilter) {
+      andConditions.push({
+        OR: [{ doctor: { subArea: subAreaFilter } }, { chemist: { subArea: subAreaFilter } }],
+      });
+    } else if (territoryId) {
+      andConditions.push({
+        OR: [{ doctor: { territoryId } }, { chemist: { territoryId } }],
+      });
+    }
+
+    if (dateParam) {
+      const dayStart = startOfUtcDay(new Date(`${dateParam}T00:00:00.000Z`));
+      if (Number.isNaN(dayStart.getTime())) {
+        return badRequest("date must be YYYY-MM-DD");
+      }
+      andConditions.push({ createdAt: { gte: dayStart, lt: addUtcDays(dayStart, 1) } });
+    }
+
+    if (entityType === "DOCTOR") andConditions.push({ doctorId: { not: null } });
+    else if (entityType === "CHEMIST") andConditions.push({ chemistId: { not: null } });
+    else if (entityType === "STOCK_AUDIT") andConditions.push({ stockAudits: { some: {} } });
+    else if (entityType === "FOLLOW_UP") andConditions.push({ followUpDate: { not: null } });
+    else if (entityType === "WITH_LEAD") andConditions.push({ lead: { isNot: null } });
+
+    if (sampleFilter === "WITH_SAMPLES") andConditions.push({ samples: { some: {} } });
+    else if (sampleFilter === "COUNTER_STOCK") andConditions.push({ boxesPlaced: { gt: 0 }, samples: { none: {} } });
+    else if (sampleFilter === "NO_SAMPLES") andConditions.push({ samples: { none: {} }, OR: [{ boxesPlaced: null }, { boxesPlaced: 0 }] });
+
+    if (search) {
+      andConditions.push({
+        OR: [
+          { purpose: { contains: search, mode: "insensitive" } },
+          { feedback: { contains: search, mode: "insensitive" } },
+          { doctor: { fullName: { contains: search, mode: "insensitive" } } },
+          { doctor: { subArea: { contains: search, mode: "insensitive" } } },
+          { doctor: { beatName: { contains: search, mode: "insensitive" } } },
+          { chemist: { name: { contains: search, mode: "insensitive" } } },
+          { chemist: { subArea: { contains: search, mode: "insensitive" } } },
+          { chemist: { beatName: { contains: search, mode: "insensitive" } } },
+          { chemist: { licenseNo: { contains: search, mode: "insensitive" } } },
+          { employee: { firstName: { contains: search, mode: "insensitive" } } },
+          { employee: { lastName: { contains: search, mode: "insensitive" } } },
+          { samples: { some: { product: { name: { contains: search, mode: "insensitive" } } } } },
+          { stockAudits: { some: { product: { name: { contains: search, mode: "insensitive" } } } } },
+        ],
+      });
+    }
+
+    const where: Prisma.VisitWhereInput = andConditions.length > 0 ? { AND: andConditions } : {};
+
+    const rawAreaSelectPromise = db.visit.findMany({
+      where: scopeEmployeeId ? { employeeId: scopeEmployeeId } : {},
+      select: {
+        doctor: {
+          select: {
+            subArea: true,
+            beatName: true,
+            territory: { select: { id: true, name: true } },
+          },
+        },
+        chemist: {
+          select: {
+            subArea: true,
+            beatName: true,
+            territory: { select: { id: true, name: true } },
+          },
+        },
+      },
+    });
+
+    // Export mode or custom cross-relation sample sort loads full filtered set (capped safely at 2000 rows).
+    if (exportFormat === "CSV" || exportFormat === "HTML" || exportFormat === "XLSX" || sortBy === "SAMPLES_DESC") {
+      const [allRows, rawEntityAreas] = await Promise.all([
+        db.visit.findMany({
+          where,
+          take: 2000,
+          orderBy: { createdAt: "desc" },
+          include: VISIT_INCLUDE,
+        }),
+        rawAreaSelectPromise,
+      ]);
+
+      const purifiedAll = VisitDeduplicationAgentsService.purifyVisitList(allRows);
+      const mappedAll = purifiedAll.map(formatVisitForResponse);
+      const sortedAll = filterAndSortMrCalls(mappedAll, { sortBy });
+      const kpis = computeMrCallAnalytics(sortedAll);
+
+      if (exportFormat) {
+        const scopeParts = [
+          scopedEmployeeName || (isManager ? "All MRs" : "My Calls"),
+          dateParam ? `Date ${dateParam}` : "All Dates",
+          subAreaFilter || (territoryId ? "Territory Filtered" : "All Areas"),
+          entityType !== "ALL" ? entityType : null,
+          sampleFilter !== "ALL" ? sampleFilter : null,
+          search ? `Search "${search}"` : null,
+        ].filter(Boolean);
+        const filterSummary = scopeParts.join(" · ");
+        const exporterName = scopedEmployeeName || req.user.role;
+        const dateTag = dateParam || new Date().toISOString().slice(0, 10);
+
+        if (exportFormat === "CSV") {
+          const csv = buildMrCallsCsv(sortedAll, `Field Calls (${filterSummary})`);
+          return new NextResponse(csv, {
+            status: 200,
+            headers: {
+              "Content-Type": "text/csv; charset=utf-8",
+              "Content-Disposition": `attachment; filename="trend-mr-calls-${dateTag}.csv"`,
+              "Cache-Control": "no-store",
+            },
+          });
+        }
+        if (exportFormat === "HTML") {
+          const html = buildMrCallsHtml(sortedAll, kpis, filterSummary, exporterName);
+          return new NextResponse(html, {
+            status: 200,
+            headers: {
+              "Content-Type": "text/html; charset=utf-8",
+              "Content-Disposition": `attachment; filename="trend-mr-calls-${dateTag}.html"`,
+              "Cache-Control": "no-store",
+            },
+          });
+        }
+        if (exportFormat === "XLSX") {
+          const bytes = await buildMrCallsXlsx(sortedAll, kpis, filterSummary, exporterName);
+          return new NextResponse(Buffer.from(bytes), {
+            status: 200,
+            headers: {
+              "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+              "Content-Disposition": `attachment; filename="trend-mr-calls-${dateTag}.xlsx"`,
+              "Cache-Control": "no-store",
+            },
+          });
+        }
+      }
+
+      const { areaCounts, subAreaCounts, territoryCounts } = mapAreaCounts(rawEntityAreas);
+      const paged = sortedAll.slice(skip, skip + limit);
+      return ok({
+        visits: paged,
+        total: sortedAll.length,
+        page,
+        limit,
+        kpis,
+        areaCounts,
+        subAreaCounts,
+        territoryCounts,
+        appliedFilters: { date: dateParam ?? null, entityType, sampleFilter, search: search ?? null, sortBy },
+      });
+    }
+
+    const orderBy: Prisma.VisitOrderByWithRelationInput[] =
+      sortBy === "CQS_DESC"
+        ? [{ cqsScore: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }]
+        : sortBy === "DURATION_DESC"
+        ? [{ durationMinutes: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }]
+        : [{ createdAt: "desc" }];
+
+    const [visits, total, rawEntityAreas, kpiRows] = await Promise.all([
       db.visit.findMany({
         where,
         skip,
         take: limit,
+        orderBy,
+        include: VISIT_INCLUDE,
+      }),
+      db.visit.count({ where }),
+      rawAreaSelectPromise,
+      db.visit.findMany({
+        where,
+        take: 2000,
         orderBy: { createdAt: "desc" },
-        include: {
-          doctor: {
-            select: {
-              id: true,
-              fullName: true,
-              clinicAddress: true,
-              mobile: true,
-              whatsApp: true,
-              subArea: true,
-              beatName: true,
-              territory: { select: { id: true, name: true, region: true, zone: true } },
-            },
-          },
-          chemist: {
-            select: {
-              id: true,
-              name: true,
-              address: true,
-              mobile: true,
-              licenseNo: true,
-              dlCopyUrl: true,
-              dlStatus: true,
-              subArea: true,
-              beatName: true,
-              territory: { select: { id: true, name: true, region: true, zone: true } },
-            },
-          },
-          lead: true,
+        select: {
+          id: true,
+          employeeId: true,
+          createdAt: true,
+          purpose: true,
+          feedback: true,
+          durationMinutes: true,
+          boxesPlaced: true,
+          cqsScore: true,
+          followUpDate: true,
+          locationUnavailable: true,
+          latitude: true,
+          longitude: true,
+          photoPath: true,
+          doctor: { select: { id: true, fullName: true, clinicAddress: true } },
+          chemist: { select: { id: true, name: true, address: true } },
+          lead: { select: { id: true, status: true, details: true } },
           samples: {
-            include: {
+            select: {
+              id: true,
+              quantity: true,
               product: {
-                select: {
-                  id: true,
-                  name: true,
-                  sku: true,
-                  therapySegment: true,
-                  mrp: true,
-                  ptr: true,
-                  packSize: true,
-                  currentBatchNo: true,
-                  currentExpDate: true,
-                },
+                select: { id: true, name: true, therapySegment: true, mrp: true, ptr: true },
               },
             },
           },
           stockAudits: {
-            include: {
-              product: { select: { id: true, name: true, sku: true, packSize: true } },
-            },
-            orderBy: { recordedAt: "asc" },
-          },
-          employee: { select: { firstName: true, lastName: true } },
-        },
-      }),
-      db.visit.count({ where }),
-      db.visit.findMany({
-        where: scopeEmployeeId ? { employeeId: scopeEmployeeId } : {},
-        select: {
-          doctor: {
             select: {
-              subArea: true,
-              beatName: true,
-              territory: { select: { id: true, name: true } },
-            },
-          },
-          chemist: {
-            select: {
-              subArea: true,
-              beatName: true,
-              territory: { select: { id: true, name: true } },
+              id: true,
+              leftoverQty: true,
+              invoicedQtyToDate: true,
+              previousLeftoverQty: true,
+              notes: true,
+              product: { select: { id: true, name: true } },
             },
           },
         },
       }),
     ]);
 
-    // SubArea counts map
-    const subAreaCountMap: Record<string, { id: string; name: string; count: number; territoryName: string }> = {};
-    // Territory counts map
-    const territoryCountMap: Record<string, { id: string; name: string; count: number }> = {};
-
-    for (const v of rawEntityAreas) {
-      const subArea = v.doctor?.subArea ?? v.chemist?.subArea;
-      const territory = v.doctor?.territory ?? v.chemist?.territory;
-
-      if (subArea) {
-        if (!subAreaCountMap[subArea]) {
-          subAreaCountMap[subArea] = {
-            id: subArea,
-            name: subArea,
-            count: 0,
-            territoryName: territory?.name || "General Territory",
-          };
-        }
-        subAreaCountMap[subArea].count += 1;
-      }
-
-      if (territory) {
-        if (!territoryCountMap[territory.id]) {
-          territoryCountMap[territory.id] = { id: territory.id, name: territory.name, count: 0 };
-        }
-        territoryCountMap[territory.id].count += 1;
-      }
-    }
-
+    const { areaCounts, subAreaCounts, territoryCounts } = mapAreaCounts(rawEntityAreas);
     const purifiedVisits = VisitDeduplicationAgentsService.purifyVisitList(visits);
+    const purifiedKpiRows = VisitDeduplicationAgentsService.purifyVisitList(kpiRows);
+    const kpis = computeMrCallAnalytics(
+      purifiedKpiRows.map((row) => ({
+        ...row,
+        createdAt: row.createdAt.toISOString(),
+        followUpDate: row.followUpDate ? row.followUpDate.toISOString() : null,
+        lead: row.lead ?? null,
+        samples: (row.samples || []).map((s) => ({
+          ...s,
+          product: {
+            ...s.product,
+            mrp: s.product.mrp !== null && s.product.mrp !== undefined ? Number(s.product.mrp) : null,
+            ptr: s.product.ptr !== null && s.product.ptr !== undefined ? Number(s.product.ptr) : null,
+          },
+        })),
+        stockAudits: row.stockAudits || [],
+      }))
+    );
 
     return ok({
-      visits: purifiedVisits.map((v) => {
-        const entity = v.doctor ?? v.chemist;
-        const subArea = v.doctor?.subArea ?? v.chemist?.subArea ?? null;
-        const beatName = v.doctor?.beatName ?? v.chemist?.beatName ?? null;
-        const territory = v.doctor?.territory ?? v.chemist?.territory ?? null;
-        const address = v.doctor?.clinicAddress ?? v.chemist?.address ?? null;
-
-        return {
-          ...v,
-          area: subArea || territory?.name || "General Area",
-          subArea,
-          beatName,
-          territory,
-          address,
-          photoUrl: v.photoPath ? photoUrl(v.photoPath) : null,
-          employeeName: v.employee ? `${v.employee.firstName} ${v.employee.lastName}` : null,
-        };
-      }),
+      visits: purifiedVisits.map(formatVisitForResponse),
       total: purifiedVisits.length === visits.length ? total : total - (visits.length - purifiedVisits.length),
       page,
       limit,
-      areaCounts: Object.values(subAreaCountMap).sort((a, b) => b.count - a.count),
-      subAreaCounts: Object.values(subAreaCountMap).sort((a, b) => b.count - a.count),
-      territoryCounts: Object.values(territoryCountMap).sort((a, b) => b.count - a.count),
+      kpis,
+      areaCounts,
+      subAreaCounts,
+      territoryCounts,
+      appliedFilters: { date: dateParam ?? null, entityType, sampleFilter, search: search ?? null, sortBy },
     });
   } catch (err) {
     console.error("[GET /api/mr/visits]", err);

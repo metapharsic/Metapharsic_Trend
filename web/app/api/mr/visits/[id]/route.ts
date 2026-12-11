@@ -153,6 +153,6 @@ async function deleteHandler(
   }
 }
 
-export const GET = withAuth(handler, [Role.MR, Role.ASM, Role.MD, Role.ADMIN]);
-export const PUT = withAuth(updateHandler, [Role.MR, Role.ASM, Role.MD, Role.ADMIN]);
-export const DELETE = withAuth(deleteHandler, [Role.MR, Role.ASM, Role.MD, Role.ADMIN]);
+export const GET = withAuth(handler, [Role.MR, Role.ASM, Role.RM, Role.ZSM, Role.NSM, Role.MD, Role.ADMIN]);
+export const PUT = withAuth(updateHandler, [Role.MR, Role.ASM, Role.RM, Role.ZSM, Role.NSM, Role.MD, Role.ADMIN]);
+export const DELETE = withAuth(deleteHandler, [Role.MR, Role.ASM, Role.RM, Role.ZSM, Role.NSM, Role.MD, Role.ADMIN]);
