@@ -378,6 +378,8 @@ describe("Orders & Invoicing Central UI", () => {
     expect(screen.getByTestId("invoice-search-paid")).toBeInTheDocument();
     expect(screen.getByTestId("invoice-total-profit")).toHaveTextContent("₹14,000");
     expect(screen.getByText(/30\+d Overdue \(2\)/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Batch Generator/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Generate All .* Invoices/i)).not.toBeInTheDocument();
 
     // Toggle Charts
     fireEvent.click(screen.getByRole("button", { name: /Visual Analytics/i }));

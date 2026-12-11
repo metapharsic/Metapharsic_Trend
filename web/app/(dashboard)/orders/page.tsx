@@ -535,8 +535,17 @@ export default function OrdersDashboard() {
   );
 
   const triggerBatchInvoicing = async (
-    customParams: { territoryId?: string; subArea?: string; employeeId?: string; orderIds?: string[] } = {}
+    customParams: { territoryId?: string; subArea?: string; employeeId?: string; orderIds?: string[] }
   ) => {
+    const hasScopedTarget = Boolean(
+      (customParams.orderIds && customParams.orderIds.length > 0) ||
+        customParams.territoryId ||
+        customParams.subArea ||
+        customParams.employeeId
+    );
+    if (!hasScopedTarget) {
+      return;
+    }
     setBatchGenerating(true);
     setBatchSuccessMsg(null);
     setActionError(null);
@@ -1888,9 +1897,9 @@ export default function OrdersDashboard() {
             />
           )}
 
-          {/* Financial Analytics & Batch Generator Row */}
+          {/* Financial Analytics Row */}
           {invoicingSummary && (
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-3.5">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
               <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-sm space-y-1">
                 <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
                   <span>Total Invoiced ({summaryData?.cadence || "ALL"})</span>
@@ -1964,45 +1973,6 @@ export default function OrdersDashboard() {
                   </div>
                 ) : (
                   <p className="text-xs text-slate-400">No unpaid aging data</p>
-                )}
-              </div>
-
-              <div className="bg-gradient-to-br from-emerald-600 to-teal-700 text-white rounded-2xl p-4 shadow-md flex flex-col justify-between space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-100 flex items-center gap-1">
-                    <Sparkles size={13} /> Batch Generator
-                  </span>
-                  <span className="text-[10px] bg-white/20 px-1.5 py-0.5 rounded font-mono">GST Ready</span>
-                </div>
-                {pendingUnbilledCount > 0 ? (
-                  <div>
-                    <button
-                      type="button"
-                      disabled={batchGenerating}
-                      onClick={() => triggerBatchInvoicing()}
-                      className="w-full bg-white text-emerald-900 hover:bg-emerald-50 font-bold text-xs py-2 px-3 rounded-xl shadow-sm transition flex items-center justify-center gap-1.5 disabled:opacity-60"
-                    >
-                      {batchGenerating ? (
-                        <>
-                          <RefreshCw size={13} className="animate-spin text-emerald-700" />
-                          Generating {pendingUnbilledCount} Invoices…
-                        </>
-                      ) : (
-                        <>
-                          <FileCheck size={14} className="text-emerald-700" />
-                          Generate All {pendingUnbilledCount} Invoices
-                        </>
-                      )}
-                    </button>
-                    <p className="text-[10px] text-emerald-100/90 text-center mt-1">
-                      Auto-posts to Accounts Receivable &amp; GST Ledger
-                    </p>
-                  </div>
-                ) : (
-                  <div className="bg-white/15 rounded-xl p-2 text-center">
-                    <p className="text-xs font-bold text-white">All Orders Invoiced</p>
-                    <p className="text-[10px] text-emerald-100">Zero pending unbilled orders</p>
-                  </div>
                 )}
               </div>
             </div>
