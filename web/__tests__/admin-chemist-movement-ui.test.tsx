@@ -237,10 +237,13 @@ describe("Admin ChemistMovementTracker UI", () => {
     render(<ChemistMovementTracker />);
     expect(await screen.findByText("Sri Sai Pharmacy")).toBeInTheDocument();
     expect(screen.getByText("90% moved")).toBeInTheDocument();
+    const inspectBtn = screen.getByRole("button", { name: /Inspect Sri Sai Pharmacy/i });
+    expect(inspectBtn).toBeInTheDocument();
 
-    // Open chronological timeline drawer
-    fireEvent.click(screen.getByText("Sri Sai Pharmacy"));
+    // Open Entity Inspection Drawer via Inspect button
+    fireEvent.click(inspectBtn);
     const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(/Invoiced Medicines at Sri Sai Pharmacy/i)).toBeInTheDocument();
     expect(within(dialog).getByText("Counted: 2 left")).toBeInTheDocument();
     expect(within(dialog).getByText("INV-001")).toBeInTheDocument();
 
@@ -398,5 +401,134 @@ describe("Admin ChemistMovementTracker UI", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Latest MR Updates/i }));
     expect(await screen.findByText("Just audited shelf empty")).toBeInTheDocument();
+  });
+
+  it("merges multiple medicines under one Chemist row and inspects all SKUs cleanly inside Entity Inspector", async () => {
+    const sku1 = {
+      key: "c-multi::p-1",
+      chemistId: "c-multi",
+      chemistName: "Kaveri Wellness Chemist",
+      chemistArea: "Banjara Hills",
+      territoryId: "t-1",
+      territoryName: "Central Zone",
+      region: "South",
+      productId: "p-1",
+      productName: "CardioMax 10",
+      sku: "CM-10",
+      packSize: "10s",
+      invoiceCount: 1,
+      totalInvoicedBilled: 20,
+      totalInvoicedFree: 0,
+      totalSuppliedUnits: 20,
+      invoicedToLatestAuditUnits: 20,
+      invoicedAfterLatestAuditUnits: 0,
+      netInvoicedValue: 2000,
+      estimatedMovedValue: 1800,
+      estimatedLeftoverValue: 200,
+      firstInvoiceDate: "2026-12-01T10:00:00Z",
+      lastInvoiceDate: "2026-12-01T10:00:00Z",
+      lastInvoiceNo: "INV-101",
+      auditsCount: 1,
+      latestAuditId: "a-1",
+      latestVisitId: "v-1",
+      latestAuditedAt: "2026-12-11T07:30:00Z",
+      latestAuditedByMr: "Aarav Reddy",
+      latestNotes: "2 left",
+      previousLeftoverQty: null,
+      latestLeftoverQty: 2,
+      estimatedShelfUnits: 2,
+      cumulativeMovedUnits: 18,
+      recentMovedUnits: 18,
+      dailyMoveRate: 2.0,
+      estimatedDaysLeft: 1,
+      suggestedReorderQty: 58,
+      sellThroughPct: 90,
+      movementStatus: "LOW_STOCK",
+      priorityReason: "Low cover",
+      timeline: [
+        {
+          type: "AUDIT",
+          timestamp: "2026-12-11T07:30:00Z",
+          refLabel: "Counted: 2 left",
+          actorName: "Aarav Reddy",
+          leftoverQty: 2,
+          movedSincePrev: 18,
+        },
+      ],
+    };
+    const sku2 = {
+      ...sku1,
+      key: "c-multi::p-2",
+      productId: "p-2",
+      productName: "GlucoSafe 500",
+      sku: "GS-500",
+      lastInvoiceNo: "INV-102",
+      latestAuditId: "a-2",
+      latestAuditedAt: "2026-12-10T07:30:00Z",
+      latestLeftoverQty: 0,
+      estimatedShelfUnits: 0,
+      cumulativeMovedUnits: 20,
+      sellThroughPct: 100,
+      movementStatus: "STOCK_OUT_REORDER",
+      timeline: [
+        {
+          type: "AUDIT",
+          timestamp: "2026-12-10T07:30:00Z",
+          refLabel: "Counted: 0 left",
+          actorName: "Aarav Reddy",
+          leftoverQty: 0,
+          movedSincePrev: 20,
+        },
+      ],
+    };
+
+    mockedGet.mockResolvedValue({
+      data: {
+        data: {
+          overview: {
+            generatedAt: "2026-12-11T08:00:00Z",
+            kpis: {
+              totalInvoicedPairs: 2,
+              auditedPairs: 2,
+              unauditedPairs: 0,
+              auditCoveragePct: 100,
+              totalChemistsInvoiced: 1,
+              totalSuppliedUnits: 40,
+              totalMovedUnits: 38,
+              totalLatestLeftoverUnits: 2,
+              overallSellThroughPct: 95,
+              stockOutReorderCount: 1,
+              lowStockCount: 1,
+              discrepancyCount: 0,
+              totalInvoicedValue: 4000,
+              estimatedMovedValueTotal: 3800,
+              estimatedLeftoverValueTotal: 200,
+              suggestedTotalReorderUnits: 110,
+            },
+            items: [sku1, sku2],
+            byChemist: [],
+            byProduct: [],
+            byTerritory: [],
+          },
+          filteredItems: [sku1, sku2],
+          filterOptions: { territories: [], chemists: [], products: [] },
+        },
+      },
+    });
+
+    render(<ChemistMovementTracker />);
+    // Merged: 1 single Inspect button & 1 Chemist row for Kaveri Wellness Chemist (covering 2/2 SKUs)
+    const inspectBtns = await screen.findAllByRole("button", { name: /Inspect Kaveri Wellness Chemist/i });
+    expect(inspectBtns).toHaveLength(1);
+    expect(screen.getAllByText("2/2").length).toBeGreaterThanOrEqual(2);
+
+    // Clicking Inspect opens Drawer listing BOTH medicines and switches live timeline ledger cleanly
+    fireEvent.click(inspectBtns[0]);
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(/Invoiced Medicines at Kaveri Wellness Chemist \(2\/2\)/i)).toBeInTheDocument();
+    expect(within(dialog).getByText("Counted: 2 left")).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /GlucoSafe 500/i }));
+    expect(within(dialog).getByText("Counted: 0 left")).toBeInTheDocument();
   });
 });

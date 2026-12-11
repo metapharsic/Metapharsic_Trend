@@ -13,7 +13,9 @@ jest.mock("../lib/db", () => ({
 import * as dbMod from "../lib/db";
 import {
   buildAdminChemistMovementOverview,
+  groupItemsIntoChemistSummaries,
   sortChemistMovementItems,
+  sortChemistSummaryRows,
 } from "../lib/admin-chemist-movement";
 import {
   buildAdminChemistMovementCsv,
@@ -377,7 +379,12 @@ describe("Admin-Only Chemist Leftover Stock & Item Movement Progress", () => {
     const byPriority = sortChemistMovementItems(overview.items, "PRIORITY");
     expect(byPriority[0].chemistName).toBe("Alpha Meds");
 
-    // By Chemist also brings most recently updated chemist first
+    // By Chemist also brings most recently updated chemist first, while PRIORITY brings stock-outs first
     expect(overview.byChemist[0].chemistName).toBe("Zulu Pharmacy");
+    const grouped = groupItemsIntoChemistSummaries(overview.items, "PRIORITY");
+    expect(grouped[0].chemistName).toBe("Alpha Meds");
+    expect(grouped[0].stockOutSkusCount).toBe(1);
+    expect(grouped[0].skusPreview).toContain("CardioMax 10");
+    expect(sortChemistSummaryRows(grouped, "LATEST_UPDATE")[0].chemistName).toBe("Zulu Pharmacy");
   });
 });

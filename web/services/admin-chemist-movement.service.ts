@@ -2,9 +2,11 @@ import { OrderStatus } from "@prisma/client";
 import { db } from "@/lib/db";
 import {
   buildAdminChemistMovementOverview,
+  groupItemsIntoChemistSummaries,
   normalizeMovementSortKey,
   sortChemistMovementItems,
   type AdminChemistMovementOverview,
+  type ChemistMovementSummaryRow,
   type MovementStatus,
   type RawMovementAudit,
   type RawMovementInvoiceLine,
@@ -22,6 +24,7 @@ export interface AdminChemistMovementFilters {
 export interface AdminChemistMovementResponse {
   overview: AdminChemistMovementOverview;
   filteredItems: AdminChemistMovementOverview["items"];
+  filteredChemists?: ChemistMovementSummaryRow[];
   filterOptions: {
     territories: Array<{ id: string; name: string; region: string }>;
     chemists: Array<{ id: string; name: string; territoryName: string }>;
@@ -195,9 +198,15 @@ export class AdminChemistMovementService {
       }
     }
 
+    const filteredChemists = groupItemsIntoChemistSummaries(
+      filteredItems,
+      normalizedSort
+    );
+
     return {
       overview,
       filteredItems,
+      filteredChemists,
       filterOptions: {
         territories,
         chemists: [...chemistOptsMap.values()].sort((a, b) => a.name.localeCompare(b.name)),
