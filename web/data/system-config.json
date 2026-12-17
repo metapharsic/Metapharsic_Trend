@@ -7,8 +7,8 @@
   "autoPullSchedule": "TWICE_WEEKLY",
   "autoSyncOnPull": false,
   "lastCheckedAt": "2026-10-13T17:07:13.056Z",
-  "lastPulledAt": "2026-11-22T21:30:01.111Z",
-  "lastPullStatus": "FAILED",
+  "lastPulledAt": "2026-12-10T03:22:26.806Z",
+  "lastPullStatus": "SUCCESS",
   "lastPulledFiles": [
     {
       "filename": ".gitignore",
@@ -20,37 +20,297 @@
   ],
   "lastFetchedCommits": [
     {
-      "hash": "129a085",
+      "hash": "40cdeee",
       "author": "Metapharsic Admin",
-      "date": "2026-11-02",
-      "message": "chore(scripts): robust multi-threaded worker fallback loader for cross-platform linux/windows execution"
+      "date": "2026-12-10",
+      "message": "feat(ai): add live data analysis and prioritized suggestions like Gemini AI"
     },
     {
-      "hash": "8d013a9",
+      "hash": "a075a0c",
       "author": "Metapharsic Admin",
-      "date": "2026-11-02",
-      "message": "feat(invoice): calibrate print layout to fit 100% left-right width and enhance font visibility"
+      "date": "2026-12-10",
+      "message": "feat: upgrade Gemini-style internal AI with phone gray-out and enhance admin chemist movement analytics"
     },
     {
-      "hash": "b272a1d",
+      "hash": "ba99ebd",
       "author": "Metapharsic Admin",
-      "date": "2026-11-02",
-      "message": "feat(invoices): wire Admin-only invoice editing with RBAC security, live GST recalculation, double-entry ledger sync, and multithreaded parity engine"
+      "date": "2026-12-10",
+      "message": "feat: add internal AI search with voice-over, tour collection updates, and admin chemist movement tracker"
     },
     {
-      "hash": "3b30c22",
+      "hash": "4a47d80",
       "author": "Metapharsic Admin",
-      "date": "2026-11-01",
-      "message": "fix(credit-collections): run isolated eval worker in multithreaded engine to eliminate duplicate task runs and ensure cross-platform linux worker parity"
+      "date": "2026-12-10",
+      "message": "chore(deploy): mirror non-web paths cleanly to VPS root"
     },
     {
-      "hash": "722713b",
+      "hash": "1e3f9ce",
       "author": "Metapharsic Admin",
-      "date": "2026-11-01",
-      "message": "fix(credit-collections): use direct --import tsx in worker threads for universal cross-platform node compatibility"
+      "date": "2026-12-10",
+      "message": "feat(mr): enforce compulsory leftover stock count for invoiced chemists"
     }
   ],
   "pullHistory": [
+    {
+      "timestamp": "2026-12-10T03:20:41.347Z",
+      "type": "MANUAL",
+      "branch": "main",
+      "beforeHash": "40cdeee",
+      "afterHash": "40cdeee",
+      "status": "NO_CHANGES",
+      "filesCount": 0,
+      "files": [
+        {
+          "filename": ".gitignore",
+          "status": "modified",
+          "additions": 8,
+          "deletions": 0,
+          "impactedComponent": "Core Application Platform"
+        }
+      ],
+      "commits": [
+        {
+          "hash": "40cdeee",
+          "author": "Metapharsic Admin",
+          "date": "2026-12-10",
+          "message": "feat(ai): add live data analysis and prioritized suggestions like Gemini AI"
+        },
+        {
+          "hash": "a075a0c",
+          "author": "Metapharsic Admin",
+          "date": "2026-12-10",
+          "message": "feat: upgrade Gemini-style internal AI with phone gray-out and enhance admin chemist movement analytics"
+        },
+        {
+          "hash": "ba99ebd",
+          "author": "Metapharsic Admin",
+          "date": "2026-12-10",
+          "message": "feat: add internal AI search with voice-over, tour collection updates, and admin chemist movement tracker"
+        },
+        {
+          "hash": "4a47d80",
+          "author": "Metapharsic Admin",
+          "date": "2026-12-10",
+          "message": "chore(deploy): mirror non-web paths cleanly to VPS root"
+        },
+        {
+          "hash": "1e3f9ce",
+          "author": "Metapharsic Admin",
+          "date": "2026-12-10",
+          "message": "feat(mr): enforce compulsory leftover stock count for invoiced chemists"
+        }
+      ],
+      "logMessage": "Already up to date.\n",
+      "id": "pull-1796872841351-l4nzs"
+    },
+    {
+      "timestamp": "2026-12-09T18:51:13.148Z",
+      "type": "MANUAL",
+      "branch": "main",
+      "beforeHash": "4372017",
+      "afterHash": "4372017",
+      "status": "NO_CHANGES",
+      "filesCount": 0,
+      "files": [
+        {
+          "filename": ".gitignore",
+          "status": "modified",
+          "additions": 8,
+          "deletions": 0,
+          "impactedComponent": "Core Application Platform"
+        }
+      ],
+      "commits": [
+        {
+          "hash": "4372017",
+          "author": "Metapharsic Admin",
+          "date": "2026-12-05",
+          "message": "feat(mr): upgrade Team Field Command and selective reports"
+        },
+        {
+          "hash": "d74fe8e",
+          "author": "Metapharsic Admin",
+          "date": "2026-12-04",
+          "message": "feat(security): harden auth, RBAC & invoice WA"
+        },
+        {
+          "hash": "53c6616",
+          "author": "Metapharsic Admin",
+          "date": "2026-11-26",
+          "message": "feat(watermark): add watermarks to exports"
+        },
+        {
+          "hash": "d68c66d",
+          "author": "Metapharsic Admin",
+          "date": "2026-11-26",
+          "message": "feat(ui): add search to scrollable lists"
+        },
+        {
+          "hash": "b71e0c6",
+          "author": "Metapharsic Admin",
+          "date": "2026-11-26",
+          "message": "feat(inventory): add medicine hub & downloads"
+        }
+      ],
+      "logMessage": "Already up to date.\n",
+      "id": "pull-1796842273160-kgk5t"
+    },
+    {
+      "timestamp": "2026-12-05T17:55:05.177Z",
+      "type": "MANUAL",
+      "branch": "main",
+      "beforeHash": "d74fe8e",
+      "afterHash": "d74fe8e",
+      "status": "NO_CHANGES",
+      "filesCount": 0,
+      "files": [
+        {
+          "filename": ".gitignore",
+          "status": "modified",
+          "additions": 8,
+          "deletions": 0,
+          "impactedComponent": "Core Application Platform"
+        }
+      ],
+      "commits": [
+        {
+          "hash": "d74fe8e",
+          "author": "Metapharsic Admin",
+          "date": "2026-12-04",
+          "message": "feat(security): harden auth, RBAC & invoice WA"
+        },
+        {
+          "hash": "53c6616",
+          "author": "Metapharsic Admin",
+          "date": "2026-11-26",
+          "message": "feat(watermark): add watermarks to exports"
+        },
+        {
+          "hash": "d68c66d",
+          "author": "Metapharsic Admin",
+          "date": "2026-11-26",
+          "message": "feat(ui): add search to scrollable lists"
+        },
+        {
+          "hash": "b71e0c6",
+          "author": "Metapharsic Admin",
+          "date": "2026-11-26",
+          "message": "feat(inventory): add medicine hub & downloads"
+        },
+        {
+          "hash": "6ed84b9",
+          "author": "Metapharsic Admin",
+          "date": "2026-11-25",
+          "message": "feat(profit-testing): add live Excel formulas and CFO Earnings Summary"
+        }
+      ],
+      "logMessage": "Already up to date.\n",
+      "id": "pull-1796493305187-g3ay0"
+    },
+    {
+      "timestamp": "2026-11-25T17:25:05.164Z",
+      "type": "MANUAL",
+      "branch": "main",
+      "beforeHash": "6ed84b9",
+      "afterHash": "6ed84b9",
+      "status": "NO_CHANGES",
+      "filesCount": 0,
+      "files": [
+        {
+          "filename": ".gitignore",
+          "status": "modified",
+          "additions": 8,
+          "deletions": 0,
+          "impactedComponent": "Core Application Platform"
+        }
+      ],
+      "commits": [
+        {
+          "hash": "6ed84b9",
+          "author": "Metapharsic Admin",
+          "date": "2026-11-25",
+          "message": "feat(profit-testing): add live Excel formulas and CFO Earnings Summary"
+        },
+        {
+          "hash": "d98cfbe",
+          "author": "Metapharsic Admin",
+          "date": "2026-11-25",
+          "message": "fix(profit-testing): remove trailing blank rows and enable row removal"
+        },
+        {
+          "hash": "cb4ebfe",
+          "author": "Metapharsic Admin",
+          "date": "2026-11-25",
+          "message": "feat: upgrade orders, MR dashboard, and profit testing sheet"
+        },
+        {
+          "hash": "0c10323",
+          "author": "Metapharsic Admin",
+          "date": "2026-11-25",
+          "message": "feat(tour-plans): N+1 progressive scheduling, multi-chemist + doctor selection, print-ready Excel export"
+        },
+        {
+          "hash": "091e926",
+          "author": "Metapharsic Admin",
+          "date": "2026-11-25",
+          "message": "fix: unwrap invoicing/doctor API payloads and repair local dev runtime"
+        }
+      ],
+      "logMessage": "Already up to date.\n",
+      "id": "pull-1795627505166-d14qe"
+    },
+    {
+      "timestamp": "2026-11-25T16:00:01.220Z",
+      "type": "AUTO",
+      "branch": "main",
+      "beforeHash": "d98cfbe",
+      "afterHash": "d98cfbe",
+      "status": "NO_CHANGES",
+      "filesCount": 0,
+      "files": [
+        {
+          "filename": ".gitignore",
+          "status": "modified",
+          "additions": 8,
+          "deletions": 0,
+          "impactedComponent": "Core Application Platform"
+        }
+      ],
+      "commits": [
+        {
+          "hash": "d98cfbe",
+          "author": "Metapharsic Admin",
+          "date": "2026-11-25",
+          "message": "fix(profit-testing): remove trailing blank rows and enable row removal"
+        },
+        {
+          "hash": "cb4ebfe",
+          "author": "Metapharsic Admin",
+          "date": "2026-11-25",
+          "message": "feat: upgrade orders, MR dashboard, and profit testing sheet"
+        },
+        {
+          "hash": "0c10323",
+          "author": "Metapharsic Admin",
+          "date": "2026-11-25",
+          "message": "feat(tour-plans): N+1 progressive scheduling, multi-chemist + doctor selection, print-ready Excel export"
+        },
+        {
+          "hash": "091e926",
+          "author": "Metapharsic Admin",
+          "date": "2026-11-25",
+          "message": "fix: unwrap invoicing/doctor API payloads and repair local dev runtime"
+        },
+        {
+          "hash": "91b69d0",
+          "author": "Metapharsic Admin",
+          "date": "2026-11-25",
+          "message": "feat: Add Cadence & Area/Person Invoicing and Chemist-Doctor Auto-Population"
+        }
+      ],
+      "logMessage": "Already up to date.\n",
+      "id": "pull-1795622401223-eyak9"
+    },
     {
       "timestamp": "2026-11-22T21:30:01.111Z",
       "type": "AUTO",
@@ -3370,225 +3630,6 @@
       ],
       "logMessage": "Already up to date.\n",
       "id": "pull-1789504593000-5yufh"
-    },
-    {
-      "timestamp": "2026-09-15T20:35:02.469Z",
-      "type": "MANUAL",
-      "branch": "main",
-      "beforeHash": "85a4623b",
-      "afterHash": "85a4623b",
-      "status": "NO_CHANGES",
-      "filesCount": 0,
-      "files": [
-        {
-          "filename": "web/services/credit-agents.service.ts",
-          "status": "modified",
-          "additions": 115,
-          "deletions": 14,
-          "impactedComponent": "Chemist Receivables & Collections"
-        },
-        {
-          "filename": "web/app/(dashboard)/collections/page.tsx",
-          "status": "modified",
-          "additions": 165,
-          "deletions": 18,
-          "impactedComponent": "User Interface & Navigation Shell"
-        },
-        {
-          "filename": "web/services/tour-plan-agents.service.ts",
-          "status": "modified",
-          "additions": 142,
-          "deletions": 12,
-          "impactedComponent": "Tour Planning & MTP Engine"
-        },
-        {
-          "filename": "web/services/product-pricing-agents.service.ts",
-          "status": "modified",
-          "additions": 42,
-          "deletions": 15,
-          "impactedComponent": "PTR & Commercial Pricing Engine"
-        }
-      ],
-      "commits": [
-        {
-          "hash": "85a4623b",
-          "author": "Metapharsic Admin",
-          "date": "2026-09-11",
-          "message": "sync: trend mr pharma os updates 2026-09-11_00:07"
-        },
-        {
-          "hash": "876a083d",
-          "author": "Metapharsic Admin",
-          "date": "2026-09-08",
-          "message": "sync: trend mr pharma os updates 2026-09-08_08:26"
-        },
-        {
-          "hash": "ef278fa6",
-          "author": "Metapharsic Admin",
-          "date": "2026-09-08",
-          "message": "security(dms): restrict Document Management System (DMS) UI and API endpoints exclusively to ADMIN role"
-        },
-        {
-          "hash": "52e02165",
-          "author": "Metapharsic Admin",
-          "date": "2026-09-08",
-          "message": "feat(security): enforce ADMIN-only privilege for OTA system update, full-screen freeze lock & self-troubleshooting deployment"
-        },
-        {
-          "hash": "ac65b802",
-          "author": "Metapharsic Admin",
-          "date": "2026-09-08",
-          "message": "982026-728"
-        }
-      ],
-      "logMessage": "Already up to date.\n",
-      "id": "pull-1789504502469-41tn1"
-    },
-    {
-      "timestamp": "2026-09-15T20:34:57.077Z",
-      "type": "MANUAL",
-      "branch": "main",
-      "beforeHash": "85a4623b",
-      "afterHash": "85a4623b",
-      "status": "NO_CHANGES",
-      "filesCount": 0,
-      "files": [
-        {
-          "filename": "web/services/credit-agents.service.ts",
-          "status": "modified",
-          "additions": 115,
-          "deletions": 14,
-          "impactedComponent": "Chemist Receivables & Collections"
-        },
-        {
-          "filename": "web/app/(dashboard)/collections/page.tsx",
-          "status": "modified",
-          "additions": 165,
-          "deletions": 18,
-          "impactedComponent": "User Interface & Navigation Shell"
-        },
-        {
-          "filename": "web/services/tour-plan-agents.service.ts",
-          "status": "modified",
-          "additions": 142,
-          "deletions": 12,
-          "impactedComponent": "Tour Planning & MTP Engine"
-        },
-        {
-          "filename": "web/services/product-pricing-agents.service.ts",
-          "status": "modified",
-          "additions": 42,
-          "deletions": 15,
-          "impactedComponent": "PTR & Commercial Pricing Engine"
-        }
-      ],
-      "commits": [
-        {
-          "hash": "85a4623b",
-          "author": "Metapharsic Admin",
-          "date": "2026-09-11",
-          "message": "sync: trend mr pharma os updates 2026-09-11_00:07"
-        },
-        {
-          "hash": "876a083d",
-          "author": "Metapharsic Admin",
-          "date": "2026-09-08",
-          "message": "sync: trend mr pharma os updates 2026-09-08_08:26"
-        },
-        {
-          "hash": "ef278fa6",
-          "author": "Metapharsic Admin",
-          "date": "2026-09-08",
-          "message": "security(dms): restrict Document Management System (DMS) UI and API endpoints exclusively to ADMIN role"
-        },
-        {
-          "hash": "52e02165",
-          "author": "Metapharsic Admin",
-          "date": "2026-09-08",
-          "message": "feat(security): enforce ADMIN-only privilege for OTA system update, full-screen freeze lock & self-troubleshooting deployment"
-        },
-        {
-          "hash": "ac65b802",
-          "author": "Metapharsic Admin",
-          "date": "2026-09-08",
-          "message": "982026-728"
-        }
-      ],
-      "logMessage": "Already up to date.\n",
-      "id": "pull-1789504497078-sa03l"
-    },
-    {
-      "timestamp": "2026-09-11T00:24:00.598Z",
-      "type": "MANUAL",
-      "branch": "main",
-      "beforeHash": "85a4623",
-      "afterHash": "85a4623",
-      "status": "NO_CHANGES",
-      "filesCount": 0,
-      "files": [
-        {
-          "filename": "web/services/credit-agents.service.ts",
-          "status": "modified",
-          "additions": 115,
-          "deletions": 14,
-          "impactedComponent": "Chemist Receivables & Collections"
-        },
-        {
-          "filename": "web/app/(dashboard)/collections/page.tsx",
-          "status": "modified",
-          "additions": 165,
-          "deletions": 18,
-          "impactedComponent": "User Interface & Navigation Shell"
-        },
-        {
-          "filename": "web/services/tour-plan-agents.service.ts",
-          "status": "modified",
-          "additions": 142,
-          "deletions": 12,
-          "impactedComponent": "Tour Planning & MTP Engine"
-        },
-        {
-          "filename": "web/services/product-pricing-agents.service.ts",
-          "status": "modified",
-          "additions": 42,
-          "deletions": 15,
-          "impactedComponent": "PTR & Commercial Pricing Engine"
-        }
-      ],
-      "commits": [
-        {
-          "hash": "85a4623",
-          "author": "Metapharsic Admin",
-          "date": "2026-09-11",
-          "message": "sync: trend mr pharma os updates 2026-09-11_00:07"
-        },
-        {
-          "hash": "876a083",
-          "author": "Metapharsic Admin",
-          "date": "2026-09-08",
-          "message": "sync: trend mr pharma os updates 2026-09-08_08:26"
-        },
-        {
-          "hash": "ef278fa",
-          "author": "Metapharsic Admin",
-          "date": "2026-09-08",
-          "message": "security(dms): restrict Document Management System (DMS) UI and API endpoints exclusively to ADMIN role"
-        },
-        {
-          "hash": "52e0216",
-          "author": "Metapharsic Admin",
-          "date": "2026-09-08",
-          "message": "feat(security): enforce ADMIN-only privilege for OTA system update, full-screen freeze lock & self-troubleshooting deployment"
-        },
-        {
-          "hash": "ac65b80",
-          "author": "Metapharsic Admin",
-          "date": "2026-09-08",
-          "message": "982026-728"
-        }
-      ],
-      "logMessage": "Already up to date.\n",
-      "id": "pull-1789086240599-q19qi"
     }
   ],
   "lastPushedAt": "2026-11-10T13:33:43.695Z",

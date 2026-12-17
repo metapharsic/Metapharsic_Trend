@@ -15,14 +15,33 @@ async function getMovements(
     const product = await db.product.findUnique({ where: { id }, select: { id: true, name: true, stockQty: true } });
     if (!product) return notFound("Product not found");
 
-    const movements = await db.inventoryMovement.findMany({
-      where: { productId: id },
-      orderBy: { createdAt: "desc" },
-      take: 100,
-      include: { employee: { select: { firstName: true, lastName: true } } },
-    });
+    const [movements, batches] = await Promise.all([
+      db.inventoryMovement.findMany({
+        where: { productId: id },
+        orderBy: { createdAt: "desc" },
+        take: 100,
+        include: {
+          employee: { select: { firstName: true, lastName: true } },
+          batch: { select: { batchNo: true, manufacturerName: true, expLabelRaw: true } },
+        },
+      }),
+      db.productBatch.findMany({
+        where: { productId: id },
+        orderBy: [{ expDate: "asc" }, { createdAt: "desc" }],
+        include: {
+          purchaseInvoice: {
+            select: {
+              id: true,
+              invoiceNo: true,
+              invoiceDate: true,
+              supplier: { select: { name: true } },
+            },
+          },
+        },
+      }),
+    ]);
 
-    return ok({ product, movements });
+    return ok({ product, movements, batches });
   } catch (err) {
     console.error("[GET /api/products/[id]/movements]", err);
     return apiError("INTERNAL_SERVER_ERROR", "Failed to fetch movement history", 500);

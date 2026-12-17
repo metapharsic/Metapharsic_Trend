@@ -143,7 +143,13 @@ export default function FinanceDashboard() {
           <h1 className="text-2xl font-display font-bold text-slate-900">Finance & Operations</h1>
           <p className="text-sm text-slate-500 mt-1">Manage expense claims, payroll, and fraud anomalies</p>
         </div>
-        <div className="flex gap-3">
+        <div className="flex flex-wrap gap-3">
+          <a
+            href="/purchases"
+            className="bg-indigo-50 border border-indigo-200 text-indigo-800 px-4 py-2 rounded-xl text-sm font-semibold hover:bg-indigo-100 transition-colors"
+          >
+            Supplier Bills &amp; AP
+          </a>
           <button
             onClick={generateReport}
             className="bg-white border border-slate-200 text-slate-700 px-4 py-2 rounded-xl text-sm font-semibold hover:bg-slate-50 transition-colors"

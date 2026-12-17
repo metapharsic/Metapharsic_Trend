@@ -1,7 +1,7 @@
 import { db } from "@/lib/db";
 import { Prisma, Role } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
-import { ok, apiError, unauthorized } from "@/lib/api-response";
+import { ok, apiError, unauthorized, forbidden } from "@/lib/api-response";
 import { PaginationSchema } from "@/lib/validators";
 import { CacheService } from "@/services/cache.service";
 import {
@@ -24,7 +24,7 @@ const PROFIT_ITEM_SELECT = {
   freeQty: true,
   discountPct: true,
   gstPct: true,
-  product: { select: { ...COST_BASIS_SELECT, name: true, sku: true } },
+  product: { select: { ...COST_BASIS_SELECT, name: true, sku: true, inventoryScope: true } },
 } as const;
 
 type ProfitItem = {
@@ -38,6 +38,7 @@ type ProfitItem = {
     id: string;
     name?: string;
     sku?: string;
+    inventoryScope?: "COMPANY" | "PCD";
     purchaseRate: Prisma.Decimal | null;
     pts: Prisma.Decimal | null;
     ptr: Prisma.Decimal | null;
@@ -50,6 +51,7 @@ export interface LineItemProfitBreakdown {
   productId: string;
   productName: string;
   sku?: string;
+  inventoryScope: "COMPANY" | "PCD";
   quantity: number;
   freeQty: number;
   billedPrice: number;
@@ -71,6 +73,13 @@ function computeProfit(items: ProfitItem[]) {
   const totals = profitFor(items);
   const purchaseTotals = purchaseProfitFor(items);
 
+  const companyItems = items.filter((it) => it.product.inventoryScope !== "PCD");
+  const pcdItems = items.filter((it) => it.product.inventoryScope === "PCD");
+  const companyTotals = profitFor(companyItems);
+  const pcdTotals = profitFor(pcdItems);
+  const companyPurchase = purchaseProfitFor(companyItems);
+  const pcdPurchase = purchaseProfitFor(pcdItems);
+
   const lineItems: LineItemProfitBreakdown[] = items.map((item) => {
     const line = profitFor([item]);
     const basis = costBasis(item.product);
@@ -79,6 +88,7 @@ function computeProfit(items: ProfitItem[]) {
       productId: item.product.id,
       productName: item.product.name ?? "Pharmaceutical Product",
       sku: item.product.sku,
+      inventoryScope: item.product.inventoryScope === "PCD" ? "PCD" : "COMPANY",
       quantity: item.quantity,
       freeQty: item.freeQty ?? 0,
       billedPrice: Number(item.price),
@@ -104,6 +114,20 @@ function computeProfit(items: ProfitItem[]) {
     purchaseProfitPct: purchaseTotals.profitPct,
     purchaseCostComplete: purchaseTotals.complete,
     purchaseUnpricedUnits: purchaseTotals.unpricedUnits,
+    companyRevenue: companyTotals.revenue,
+    companyCost: companyTotals.cost,
+    companyProfitAmount: companyTotals.profitAmount,
+    companyProfitPct: companyTotals.profitPct,
+    companyPurchaseCost: companyPurchase.purchaseCost,
+    companyPurchaseProfitAmount: companyPurchase.profitAmount,
+    companyItemsCount: companyItems.length,
+    pcdRevenue: pcdTotals.revenue,
+    pcdCost: pcdTotals.cost,
+    pcdProfitAmount: pcdTotals.profitAmount,
+    pcdProfitPct: pcdTotals.profitPct,
+    pcdPurchaseCost: pcdPurchase.purchaseCost,
+    pcdPurchaseProfitAmount: pcdPurchase.profitAmount,
+    pcdItemsCount: pcdItems.length,
   };
 }
 
@@ -128,6 +152,18 @@ async function getInvoices(req: AuthedRequest) {
     const dateParam = searchParams.get("date") || undefined;
     const monthParam = searchParams.get("month") || undefined;
     const quarterParam = searchParams.get("quarter") || undefined;
+    const rawScope = searchParams.get("scope")?.toUpperCase();
+    if (rawScope === "PCD" && req.user.role !== Role.ADMIN) {
+      return forbidden("Only Admin can access exclusive PCD invoices");
+    }
+    const scopeFilter: "COMPANY" | "PCD" | "ALL" =
+      req.user.role !== Role.ADMIN
+        ? "COMPANY"
+        : rawScope === "PCD"
+        ? "PCD"
+        : rawScope === "COMPANY"
+        ? "COMPANY"
+        : "ALL";
 
     const isManager =
       req.user.role === Role.ASM ||
@@ -214,6 +250,11 @@ async function getInvoices(req: AuthedRequest) {
     }
     if (employeeId && isManager) {
       filters.push({ order: { employeeId } });
+    }
+    if (scopeFilter === "PCD") {
+      filters.push({ order: { items: { some: { product: { inventoryScope: "PCD" } } } } });
+    } else if (scopeFilter === "COMPANY") {
+      filters.push({ order: { items: { none: { product: { inventoryScope: "PCD" } } } } });
     }
 
     if (!from && !to && cadence) {
@@ -312,8 +353,12 @@ async function getInvoices(req: AuthedRequest) {
 
     const invoices = rows.map((inv) => {
       const profit = computeProfit(inv.order?.items ?? []);
+      const hasPcd = (inv.order?.items ?? []).some((it: any) => it.product?.inventoryScope === "PCD");
+      const hasCompany = (inv.order?.items ?? []).some((it: any) => it.product?.inventoryScope !== "PCD");
+      const billingScope = hasPcd && hasCompany ? "MIXED" : hasPcd ? "PCD" : "COMPANY";
       return {
         ...inv,
+        billingScope,
         revenue: profit.revenue,
         cost: profit.cost,
         profitAmount: profit.profitAmount,
@@ -326,11 +371,21 @@ async function getInvoices(req: AuthedRequest) {
         purchaseProfitPct: profit.purchaseProfitPct,
         purchaseCostComplete: profit.purchaseCostComplete,
         purchaseUnpricedUnits: profit.purchaseUnpricedUnits,
+        companyRevenue: profit.companyRevenue,
+        companyCost: profit.companyCost,
+        companyProfitAmount: profit.companyProfitAmount,
+        companyProfitPct: profit.companyProfitPct,
+        companyItemsCount: profit.companyItemsCount,
+        pcdRevenue: profit.pcdRevenue,
+        pcdCost: profit.pcdCost,
+        pcdProfitAmount: profit.pcdProfitAmount,
+        pcdProfitPct: profit.pcdProfitPct,
+        pcdItemsCount: profit.pcdItemsCount,
       };
     });
 
     // High-performance caching for totals across all matching invoices
-    const cacheKey = `invoices_totals_${req.user.role}_${req.user.sub}_${q || ""}_${customer || ""}_${paidParam || ""}_${overdueOnly ? "1" : "0"}_${from || ""}_${to || ""}_${cadence || ""}_${dateParam || ""}_${monthParam || ""}_${quarterParam || ""}_${territoryId || ""}_${subArea || ""}_${employeeId || ""}`;
+    const cacheKey = `invoices_totals_${req.user.role}_${req.user.sub}_${scopeFilter}_${q || ""}_${customer || ""}_${paidParam || ""}_${overdueOnly ? "1" : "0"}_${from || ""}_${to || ""}_${cadence || ""}_${dateParam || ""}_${monthParam || ""}_${quarterParam || ""}_${territoryId || ""}_${subArea || ""}_${employeeId || ""}`;
     const totals = await CacheService.getOrCompute(
       cacheKey,
       async () => {
@@ -346,6 +401,17 @@ async function getInvoices(req: AuthedRequest) {
         let totalPurchaseProfitAmount = 0;
         let purchaseCostComplete = true;
         let totalUnpricedUnits = 0;
+        let totalCompanyRevenue = 0;
+        let totalCompanyCost = 0;
+        let totalCompanyProfitAmount = 0;
+        let totalCompanyPurchaseCost = 0;
+        let totalCompanyPurchaseProfitAmount = 0;
+        let totalPcdRevenue = 0;
+        let totalPcdCost = 0;
+        let totalPcdProfitAmount = 0;
+        let totalPcdPurchaseCost = 0;
+        let totalPcdPurchaseProfitAmount = 0;
+
         for (const inv of allForTotals) {
           const p = computeProfit(inv.order?.items ?? []);
           totalProfitAmount += p.profitAmount;
@@ -355,7 +421,24 @@ async function getInvoices(req: AuthedRequest) {
           totalPurchaseProfitAmount += p.purchaseProfitAmount;
           if (!p.purchaseCostComplete) purchaseCostComplete = false;
           totalUnpricedUnits += p.purchaseUnpricedUnits;
+
+          totalCompanyRevenue += p.companyRevenue;
+          totalCompanyCost += p.companyCost;
+          totalCompanyProfitAmount += p.companyProfitAmount;
+          totalCompanyPurchaseCost += p.companyPurchaseCost;
+          totalCompanyPurchaseProfitAmount += p.companyPurchaseProfitAmount;
+
+          totalPcdRevenue += p.pcdRevenue;
+          totalPcdCost += p.pcdCost;
+          totalPcdProfitAmount += p.pcdProfitAmount;
+          totalPcdPurchaseCost += p.pcdPurchaseCost;
+          totalPcdPurchaseProfitAmount += p.pcdPurchaseProfitAmount;
         }
+
+        const companyRevenueRounded = round2(totalCompanyRevenue);
+        const companyProfitRounded = round2(totalCompanyProfitAmount);
+        const pcdRevenueRounded = round2(totalPcdRevenue);
+        const pcdProfitRounded = round2(totalPcdProfitAmount);
 
         return {
           cost: round2(totalCost),
@@ -368,6 +451,20 @@ async function getInvoices(req: AuthedRequest) {
             totalRevenue === 0 ? null : round2((totalPurchaseProfitAmount / totalRevenue) * 100),
           purchaseCostComplete,
           purchaseUnpricedUnits: totalUnpricedUnits,
+          companyRevenue: companyRevenueRounded,
+          companyCost: round2(totalCompanyCost),
+          companyProfitAmount: companyProfitRounded,
+          companyProfitPct:
+            companyRevenueRounded === 0 ? null : round2((companyProfitRounded / companyRevenueRounded) * 100),
+          companyPurchaseCost: round2(totalCompanyPurchaseCost),
+          companyPurchaseProfitAmount: round2(totalCompanyPurchaseProfitAmount),
+          pcdRevenue: pcdRevenueRounded,
+          pcdCost: round2(totalPcdCost),
+          pcdProfitAmount: pcdProfitRounded,
+          pcdProfitPct:
+            pcdRevenueRounded === 0 ? null : round2((pcdProfitRounded / pcdRevenueRounded) * 100),
+          pcdPurchaseCost: round2(totalPcdPurchaseCost),
+          pcdPurchaseProfitAmount: round2(totalPcdPurchaseProfitAmount),
         };
       },
       20 // 20s TTL

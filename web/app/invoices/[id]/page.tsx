@@ -9,7 +9,7 @@ import { apiClient } from "@/lib/api-client";
 import { SearchableSelect } from "@/components/searchable-select";
 import { EditInvoiceModal } from "@/components/edit-invoice-modal";
 import { DocumentWatermark } from "@/components/ui/document-watermark";
-import { computeLineTotals, computeLineTotalsWithSplit, determineTaxSplit, taxClassSummaryWithSplit, computeFreeStripsValue } from "@/lib/gst";
+import { computeLineTotals, computeLineTotalsWithSplit, determineTaxSplit, taxClassSummaryWithSplit, computeFreeStripsValue, numberToWords } from "@/lib/gst";
 
 // ============================================================================
 // SENIOR ACCOUNTANT GRADE PHARMACEUTICAL TAX INVOICE SYSTEM
@@ -131,49 +131,6 @@ function getStateFromGstin(gstin: string | null): { code: string; name: string }
     "33": "Tamil Nadu", "36": "Telangana", "37": "Andhra Pradesh"
   };
   return { code: prefix, name: STATE_CODES[prefix] || "State Code " + prefix };
-}
-
-function numberToWords(num: number): string {
-  if (!num || isNaN(num) || num <= 0) return "Zero Rupees Only";
-  const a = [
-    "", "One ", "Two ", "Three ", "Four ", "Five ", "Six ", "Seven ", "Eight ", "Nine ", "Ten ",
-    "Eleven ", "Twelve ", "Thirteen ", "Fourteen ", "Fifteen ", "Sixteen ", "Seventeen ", "Eighteen ", "Nineteen "
-  ];
-  const b = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
-
-  const formatChunk = (n: number): string => {
-    let str = "";
-    if (n >= 100) {
-      str += a[Math.floor(n / 100)] + "Hundred ";
-      n %= 100;
-    }
-    if (n >= 20) {
-      str += b[Math.floor(n / 10)] + " " + a[n % 10];
-    } else if (n > 0) {
-      str += a[n];
-    }
-    return str;
-  };
-
-  const rupees = Math.floor(num);
-  const paise = Math.round((num - rupees) * 100);
-
-  let result = "";
-  const crore = Math.floor(rupees / 10000000);
-  const lakh = Math.floor((rupees % 10000000) / 100000);
-  const thousand = Math.floor((rupees % 100000) / 1000);
-  const remaining = rupees % 1000;
-
-  if (crore > 0) result += formatChunk(crore) + "Crore ";
-  if (lakh > 0) result += formatChunk(lakh) + "Lakh ";
-  if (thousand > 0) result += formatChunk(thousand) + "Thousand ";
-  if (remaining > 0) result += formatChunk(remaining);
-
-  result = result.trim() ? "INR " + result.trim() + " Rupees" : "Zero Rupees";
-  if (paise > 0) {
-    result += " and " + formatChunk(paise).trim() + "Paise";
-  }
-  return result + " Only";
 }
 
 interface SingleInvoiceProps {

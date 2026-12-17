@@ -1,7 +1,7 @@
 import { Role } from "@prisma/client";
 import { db } from "@/lib/db";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
-import { ok, unauthorized, apiError } from "@/lib/api-response";
+import { ok, unauthorized, forbidden, apiError } from "@/lib/api-response";
 import { InvoicingService, InvoicingCadence } from "@/services/invoicing.service";
 
 async function getInvoicingSummary(req: AuthedRequest) {
@@ -19,6 +19,18 @@ async function getInvoicingSummary(req: AuthedRequest) {
     let employeeId = searchParams.get("employeeId") || undefined;
     const paid = searchParams.get("paid") === "true" ? true : searchParams.get("paid") === "false" ? false : undefined;
     const search = searchParams.get("search") || undefined;
+    const rawScope = searchParams.get("scope")?.toUpperCase();
+    if (rawScope === "PCD" && req.user.role !== Role.ADMIN) {
+      return forbidden("Only Admin can access exclusive PCD invoicing summary");
+    }
+    const inventoryScope: "COMPANY" | "PCD" | "ALL" =
+      req.user.role !== Role.ADMIN
+        ? "COMPANY"
+        : rawScope === "PCD"
+        ? "PCD"
+        : rawScope === "COMPANY"
+        ? "COMPANY"
+        : "ALL";
 
     // Enforce MR personal scope per API contract invariants
     if (req.user.role === Role.MR) {
@@ -40,6 +52,7 @@ async function getInvoicingSummary(req: AuthedRequest) {
       employeeId,
       paid,
       search,
+      inventoryScope,
     });
 
     return ok(result);

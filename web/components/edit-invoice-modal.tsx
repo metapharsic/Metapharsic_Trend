@@ -9,6 +9,8 @@ interface Product {
   id: string;
   name: string;
   sku: string;
+  inventoryScope?: "COMPANY" | "PCD";
+  pcdRate?: string | number | null;
   ptr: string | number | null;
   price: string | number;
   mrp: string | number | null;
@@ -82,14 +84,33 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
     if (!invoiceId) return;
 
     setLoading(true);
+    let isStrictAdmin = false;
+    try {
+      const token = typeof window !== "undefined" ? localStorage.getItem("accessToken") : null;
+      if (token) isStrictAdmin = JSON.parse(atob(token.split(".")[1])).role === "ADMIN";
+    } catch {
+      isStrictAdmin = false;
+    }
+
     Promise.all([
       apiClient.get(`/api/invoices/${invoiceId}`),
       apiClient.get("/api/products", { params: { limit: 200 } }),
+      isStrictAdmin
+        ? apiClient.get("/api/products", { params: { scope: "PCD", limit: 500 } }).catch(() => null)
+        : Promise.resolve(null),
     ])
-      .then(([invRes, prodRes]) => {
+      .then(([invRes, compRes, pcdRes]) => {
         const inv = invRes.data.data.invoice;
-        const availableProducts = (prodRes.data.data.products || []) as Product[];
-        setProducts(availableProducts);
+        const orderItems = inv.order?.items || [];
+        const compProds = ((compRes?.data?.data?.products || []) as Product[]).map((p) => ({
+          ...p,
+          inventoryScope: "COMPANY" as const,
+        }));
+        const pcdProds = ((pcdRes?.data?.data?.products || []) as Product[]).map((p) => ({
+          ...p,
+          inventoryScope: "PCD" as const,
+        }));
+        setProducts([...compProds, ...pcdProds]);
 
         setInvoiceNo(inv.invoiceNo || "");
         setInvoiceDate(inv.createdAt ? new Date(inv.createdAt).toISOString().slice(0, 10) : "");
@@ -108,7 +129,6 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
         setVehicleNo(inv.vehicleNo || "");
         setCases(inv.cases || 1);
 
-        const orderItems = inv.order?.items || [];
         if (orderItems.length > 0) {
           setItems(
             orderItems.map((it: any) => ({
@@ -162,7 +182,11 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
     setItems((prev) =>
       prev.map((item, i) => {
         if (i !== index) return item;
-        const rate = selectedProd ? Number(selectedProd.ptr ?? selectedProd.price ?? 0) : item.price;
+        const rate = selectedProd
+          ? selectedProd.inventoryScope === "PCD" && selectedProd.pcdRate != null
+            ? Number(selectedProd.pcdRate)
+            : Number(selectedProd.ptr ?? selectedProd.price ?? 0)
+          : item.price;
         const gst = selectedProd?.gstPct != null ? Number(selectedProd.gstPct) : item.gstPct;
         const mrp = selectedProd?.mrp != null ? Number(selectedProd.mrp) : item.mrp;
         const hsn = selectedProd?.hsnCode ?? item.hsnCode;
@@ -552,11 +576,34 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
                               className="w-full px-2 py-1 bg-white border border-slate-200 rounded font-sans text-xs focus:ring-1 focus:ring-indigo-500 font-semibold"
                             >
                               <option value="">-- Select Product --</option>
-                              {products.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  {p.name} {p.sku ? `(${p.sku})` : ""}
-                                </option>
-                              ))}
+                              {products.some((p) => p.inventoryScope === "PCD") ? (
+                                <>
+                                  <optgroup label="Our Products (Company PTR)">
+                                    {products
+                                      .filter((p) => p.inventoryScope !== "PCD")
+                                      .map((p) => (
+                                        <option key={p.id} value={p.id}>
+                                          [OUR] {p.name} {p.sku ? `(${p.sku})` : ""}
+                                        </option>
+                                      ))}
+                                  </optgroup>
+                                  <optgroup label="PCD Exclusive Products">
+                                    {products
+                                      .filter((p) => p.inventoryScope === "PCD")
+                                      .map((p) => (
+                                        <option key={p.id} value={p.id}>
+                                          [PCD] {p.name} {p.sku ? `(${p.sku})` : ""}
+                                        </option>
+                                      ))}
+                                  </optgroup>
+                                </>
+                              ) : (
+                                products.map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.name} {p.sku ? `(${p.sku})` : ""}
+                                  </option>
+                                ))
+                              )}
                             </select>
                           </td>
                           <td className="px-2 py-2">

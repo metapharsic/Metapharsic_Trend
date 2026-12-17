@@ -28,6 +28,14 @@ export interface OrdersWorkbookInput {
     cost?: number;
     profitAmount: number;
     profitPct?: number | null;
+    companyRevenue?: number;
+    companyCost?: number;
+    companyProfitAmount?: number;
+    companyProfitPct?: number | null;
+    pcdRevenue?: number;
+    pcdCost?: number;
+    pcdProfitAmount?: number;
+    pcdProfitPct?: number | null;
   } | null;
   orders: any[];
   invoices: any[];
@@ -116,16 +124,31 @@ export async function downloadOrdersInvoicingExcel(input: OrdersWorkbookInput): 
   }
 
   if (input.isAdmin && input.invoiceTotals) {
+    const it = input.invoiceTotals;
+    const compRev = it.companyRevenue ?? 0;
+    const compProfit = it.companyProfitAmount ?? 0;
+    const pcdRev = it.pcdRevenue ?? 0;
+    const pcdProfit = it.pcdProfitAmount ?? 0;
     kpiRows.push(
-      ["Admin Read-Only Revenue", "-", input.invoiceTotals.revenue, "All matching invoices"],
-      ["Admin Est. Cost Basis", "-", input.invoiceTotals.cost ?? 0, "Resolved via lib/pricing.ts"],
+      ["Admin Read-Only Revenue (Combined)", "-", it.revenue, "All matching invoices"],
+      ["Admin Est. Cost Basis (Combined)", "-", it.cost ?? 0, "Resolved via lib/pricing.ts"],
       [
-        "Admin Net Profit & Margin",
-        input.invoiceTotals.revenue > 0
-          ? `${((input.invoiceTotals.profitAmount / input.invoiceTotals.revenue) * 100).toFixed(1)}%`
-          : "0.0%",
-        input.invoiceTotals.profitAmount,
+        "Admin Net Profit & Margin (Combined)",
+        it.revenue > 0 ? `${((it.profitAmount / it.revenue) * 100).toFixed(1)}%` : "0.0%",
+        it.profitAmount,
         "Computed without mutating invoices",
+      ],
+      [
+        "Our Products (Company PTR) Profit",
+        compRev > 0 ? `${((compProfit / compRev) * 100).toFixed(1)}% margin` : "0.0% margin",
+        compProfit,
+        `Revenue ₹${Math.round(compRev).toLocaleString("en-IN")} · Cost ₹${Math.round(it.companyCost ?? 0).toLocaleString("en-IN")}`,
+      ],
+      [
+        "PCD Exclusive Products Profit",
+        pcdRev > 0 ? `${((pcdProfit / pcdRev) * 100).toFixed(1)}% margin` : "0.0% margin",
+        pcdProfit,
+        `Revenue ₹${Math.round(pcdRev).toLocaleString("en-IN")} · Cost ₹${Math.round(it.pcdCost ?? 0).toLocaleString("en-IN")}`,
       ]
     );
   }
@@ -146,6 +169,7 @@ export async function downloadOrdersInvoicingExcel(input: OrdersWorkbookInput): 
   const invHeaders = [
     "Invoice No",
     "Date",
+    "Pool",
     "Chemist",
     "Territory",
     "SubArea / Beat",
@@ -154,7 +178,17 @@ export async function downloadOrdersInvoicingExcel(input: OrdersWorkbookInput): 
     "Distributor",
     "Status",
     "Invoice Amount (₹)",
-    ...(input.isAdmin ? ["Cost Basis (₹)", "Profit (₹)", "Margin %"] : []),
+    ...(input.isAdmin
+      ? [
+          "Our Revenue (₹)",
+          "Our Profit (₹)",
+          "PCD Revenue (₹)",
+          "PCD Profit (₹)",
+          "Total Cost Basis (₹)",
+          "Total Profit (₹)",
+          "Margin %",
+        ]
+      : []),
   ];
   const invHeadRow = wsInvoices.addRow(invHeaders);
   styleHeaderRow(invHeadRow, ExcelDesignSystem.palette.deepEmerald);
@@ -166,9 +200,12 @@ export async function downloadOrdersInvoicingExcel(input: OrdersWorkbookInput): 
       ? `${inv.order.employee.firstName} ${inv.order.employee.lastName}`
       : "Central";
     const areaLabel = [inv.order?.chemist?.subArea, inv.order?.chemist?.beatName].filter(Boolean).join(" / ") || "—";
+    const poolLabel =
+      inv.billingScope === "MIXED" ? "OUR + PCD" : inv.billingScope === "PCD" ? "PCD ONLY" : "OUR PRODUCT";
     const baseCols: (string | number)[] = [
       inv.invoiceNo,
       new Date(inv.createdAt).toLocaleDateString("en-IN"),
+      poolLabel,
       inv.order?.chemist?.name || "Unknown Chemist",
       inv.order?.chemist?.territory?.name || "General",
       areaLabel,
@@ -180,6 +217,10 @@ export async function downloadOrdersInvoicingExcel(input: OrdersWorkbookInput): 
     ];
     if (input.isAdmin) {
       baseCols.push(
+        Math.round(Number(inv.companyRevenue ?? 0)),
+        Math.round(Number(inv.companyProfitAmount ?? 0)),
+        Math.round(Number(inv.pcdRevenue ?? 0)),
+        Math.round(Number(inv.pcdProfitAmount ?? 0)),
         Math.round(Number(inv.cost || 0)),
         Math.round(Number(inv.profitAmount || 0)),
         inv.profitPct != null ? `${inv.profitPct.toFixed(1)}%` : "—"
@@ -191,7 +232,7 @@ export async function downloadOrdersInvoicingExcel(input: OrdersWorkbookInput): 
       cell.font = ExcelDesignSystem.fonts.cellRegular;
     });
   }
-  formatRupeeColumns(wsInvoices, 2, input.isAdmin ? [10, 11, 12] : [10]);
+  formatRupeeColumns(wsInvoices, 2, input.isAdmin ? [11, 12, 13, 14, 15, 16, 17] : [11]);
   autoSizeSheet(wsInvoices);
 
   // ── Sheet 3: Secondary Orders Register ─────────────────────────────────────
@@ -310,6 +351,116 @@ export async function downloadOrdersInvoicingExcel(input: OrdersWorkbookInput): 
   }
   formatRupeeColumns(wsDim, 3, [4, 5, 6, 8]);
   autoSizeSheet(wsDim);
+
+  // ── Sheet 5: Admin Profit Split — Our Products vs PCD Products ─────────────
+  if (input.isAdmin) {
+    const wsProfitSplit = wb.addWorksheet("Our vs PCD Profit Split", { views: [{ state: "frozen", ySplit: 4 }] });
+    const pBanner = wsProfitSplit.addRow(["OUR COMPANY PRODUCTS VS EXCLUSIVE PCD — PROFITABILITY SPLIT REPORT"]);
+    pBanner.font = ExcelDesignSystem.fonts.title;
+    pBanner.height = 28;
+    pBanner.getCell(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: ExcelDesignSystem.palette.midnightNavy } };
+    wsProfitSplit.mergeCells("A1:F1");
+    wsProfitSplit.addRow([]);
+
+    const splitHdr = wsProfitSplit.addRow([
+      "Product Pool",
+      "Revenue (₹)",
+      "Est. Cost Basis (₹)",
+      "Net Profit (₹)",
+      "Margin %",
+      "Share of Total Profit %",
+    ]);
+    styleHeaderRow(splitHdr, ExcelDesignSystem.palette.royalBlue);
+
+    const t = input.invoiceTotals;
+    const compRev = t?.companyRevenue ?? input.invoices.reduce((s, i) => s + Number(i.companyRevenue || 0), 0);
+    const compCost = t?.companyCost ?? input.invoices.reduce((s, i) => s + Number(i.companyCost || 0), 0);
+    const compProfit =
+      t?.companyProfitAmount ?? input.invoices.reduce((s, i) => s + Number(i.companyProfitAmount || 0), 0);
+    const pcdRev = t?.pcdRevenue ?? input.invoices.reduce((s, i) => s + Number(i.pcdRevenue || 0), 0);
+    const pcdCost = t?.pcdCost ?? input.invoices.reduce((s, i) => s + Number(i.pcdCost || 0), 0);
+    const pcdProfit = t?.pcdProfitAmount ?? input.invoices.reduce((s, i) => s + Number(i.pcdProfitAmount || 0), 0);
+    const totalProfit = compProfit + pcdProfit;
+    const totalRev = compRev + pcdRev;
+    const totalCost = compCost + pcdCost;
+
+    const splitRows: Array<[string, number, number, number, string, string]> = [
+      [
+        "Our Products (Company PTR Stock)",
+        Math.round(compRev),
+        Math.round(compCost),
+        Math.round(compProfit),
+        compRev > 0 ? `${((compProfit / compRev) * 100).toFixed(1)}%` : "0.0%",
+        totalProfit !== 0 ? `${((compProfit / totalProfit) * 100).toFixed(1)}%` : "0.0%",
+      ],
+      [
+        "PCD Exclusive Products",
+        Math.round(pcdRev),
+        Math.round(pcdCost),
+        Math.round(pcdProfit),
+        pcdRev > 0 ? `${((pcdProfit / pcdRev) * 100).toFixed(1)}%` : "0.0%",
+        totalProfit !== 0 ? `${((pcdProfit / totalProfit) * 100).toFixed(1)}%` : "0.0%",
+      ],
+      [
+        "Combined Total (Our + PCD)",
+        Math.round(totalRev),
+        Math.round(totalCost),
+        Math.round(totalProfit),
+        totalRev > 0 ? `${((totalProfit / totalRev) * 100).toFixed(1)}%` : "0.0%",
+        "100.0%",
+      ],
+    ];
+    for (const sr of splitRows) {
+      const r = wsProfitSplit.addRow(sr);
+      r.eachCell((cell) => {
+        cell.border = ExcelDesignSystem.borders.thin;
+        cell.font = sr[0].startsWith("Combined") ? ExcelDesignSystem.fonts.cellBold : ExcelDesignSystem.fonts.cellRegular;
+      });
+    }
+    formatRupeeColumns(wsProfitSplit, 4, [2, 3, 4]);
+
+    wsProfitSplit.addRow([]);
+    const lineTitle = wsProfitSplit.addRow(["LINE-BY-LINE SKU PROFIT LEDGER (OUR PRODUCT vs PCD)"]);
+    lineTitle.font = ExcelDesignSystem.fonts.sectionHeader;
+    const lineHdr = wsProfitSplit.addRow([
+      "Invoice No",
+      "Chemist",
+      "Pool",
+      "Medicine / Product",
+      "Qty (+Free)",
+      "Revenue (₹)",
+      "Cost Basis (₹)",
+      "Profit (₹)",
+      "Margin %",
+    ]);
+    styleHeaderRow(lineHdr, ExcelDesignSystem.palette.deepEmerald);
+    const lineDataStartRow = lineHdr.number + 1;
+
+    for (const inv of input.invoices) {
+      for (const li of inv.profitItems || []) {
+        const poolName = li.inventoryScope === "PCD" ? "PCD Exclusive" : "Our Product";
+        const r = wsProfitSplit.addRow([
+          inv.invoiceNo,
+          inv.order?.chemist?.name || "Unknown Chemist",
+          poolName,
+          li.sku ? `${li.productName} (${li.sku})` : li.productName,
+          li.freeQty > 0 ? `${li.quantity} (+${li.freeQty})` : String(li.quantity),
+          Math.round(Number(li.lineRevenue || 0)),
+          Math.round(Number(li.lineCost || 0)),
+          Math.round(Number(li.lineProfit || 0)),
+          li.lineProfitPct != null ? `${Number(li.lineProfitPct).toFixed(1)}%` : "—",
+        ]);
+        r.eachCell((cell) => {
+          cell.border = ExcelDesignSystem.borders.thin;
+          cell.font = ExcelDesignSystem.fonts.cellRegular;
+        });
+      }
+    }
+    if (wsProfitSplit.rowCount >= lineDataStartRow) {
+      formatRupeeColumns(wsProfitSplit, lineDataStartRow, [6, 7, 8]);
+    }
+    autoSizeSheet(wsProfitSplit);
+  }
 
   applyWorkbookWatermark(wb, { documentTitle: `Orders & Invoicing (${input.cadence})` });
 

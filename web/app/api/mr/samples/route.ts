@@ -29,6 +29,7 @@ async function handler(req: AuthedRequest) {
     // For managers/admins testing or logging calls without dedicated MR stock, serve canonical catalog
     if (isManager && (!employee || req.user.role === Role.ADMIN)) {
       const allProducts = await db.product.findMany({
+        where: { inventoryScope: "COMPANY" },
         select: { id: true, name: true, ptr: true, mrp: true, price: true },
         orderBy: { name: "asc" },
       });
@@ -55,7 +56,7 @@ async function handler(req: AuthedRequest) {
     if (!employee) return unauthorized("Employee record not found");
 
     let samples = await db.sampleInventory.findMany({
-      where: { employeeId: employee.id, quantity: { gt: 0 } },
+      where: { employeeId: employee.id, quantity: { gt: 0 }, product: { inventoryScope: "COMPANY" } },
       include: { product: { select: { id: true, name: true, ptr: true, mrp: true, price: true } } },
       orderBy: { product: { name: "asc" } },
     });
@@ -63,6 +64,7 @@ async function handler(req: AuthedRequest) {
     // If MR has no sample inventory, auto-provision canonical stock to match Abdul Malik
     if (samples.length === 0) {
       const allProducts = await db.product.findMany({
+        where: { inventoryScope: "COMPANY" },
         select: { id: true, name: true, ptr: true, mrp: true, price: true },
       });
 
@@ -86,7 +88,7 @@ async function handler(req: AuthedRequest) {
       }
 
       samples = await db.sampleInventory.findMany({
-        where: { employeeId: employee.id, quantity: { gt: 0 } },
+        where: { employeeId: employee.id, quantity: { gt: 0 }, product: { inventoryScope: "COMPANY" } },
         include: { product: { select: { id: true, name: true, ptr: true, mrp: true, price: true } } },
         orderBy: { product: { name: "asc" } },
       });

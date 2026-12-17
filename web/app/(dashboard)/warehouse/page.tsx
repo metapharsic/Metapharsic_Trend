@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import {
   Package,
   Truck,
@@ -9,6 +10,7 @@ import {
   Box,
   MapPin,
   Clock,
+  Scale,
   Search,
   Filter,
   type LucideIcon,
@@ -49,6 +51,18 @@ export default function WarehouseDashboard() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [role, setRole] = useState<string | null>(null);
+
+  useEffect(() => {
+    const token = localStorage.getItem("accessToken");
+    if (token) {
+      try {
+        setRole(JSON.parse(atob(token.split(".")[1])).role);
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
 
   const load = () => {
     apiClient
@@ -103,10 +117,27 @@ export default function WarehouseDashboard() {
           <h1 className="text-2xl font-display font-bold text-slate-900">Warehouse Operations</h1>
           <p className="text-sm text-slate-500 mt-1">Manage inventory, dispatches, and fulfillment</p>
         </div>
-        <div className="flex gap-3">
-          <button className="bg-white border border-slate-300 text-slate-700 px-4 py-2 rounded-xl text-sm font-semibold hover:bg-slate-50 transition-colors">
-            Inventory Report
-          </button>
+        <div className="flex flex-wrap items-center gap-3">
+          {role === "ADMIN" && (
+            <Link
+              href="/pcd?sub=DISPATCH"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold transition-colors"
+            >
+              <Scale size={14} /> PCD Exclusive Stock &amp; Dispatches
+            </Link>
+          )}
+          <Link
+            href="/purchases"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 text-xs font-bold transition-colors"
+          >
+            Load Purchase Bill / GRN
+          </Link>
+          <Link
+            href="/inventory"
+            className="bg-white border border-slate-300 text-slate-700 px-4 py-2 rounded-xl text-sm font-semibold hover:bg-slate-50 transition-colors"
+          >
+            Company Inventory
+          </Link>
           <button className="bg-slate-800 text-white px-4 py-2 rounded-xl text-sm font-semibold hover:bg-slate-900 shadow-sm transition-colors">
             Scan Barcode
           </button>

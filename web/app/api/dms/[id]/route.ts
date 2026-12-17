@@ -1,5 +1,5 @@
 import { db } from "@/lib/db";
-import { Role, DmsCategory, DmsStatus } from "@prisma/client";
+import { Role, DmsCategory, DmsStatus, DmsAuditAction, PcdLegalDocType } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
 import { ok, notFound, badRequest, apiError } from "@/lib/api-response";
 
@@ -13,6 +13,8 @@ async function getDocumentDetails(req: AuthedRequest, context: Context) {
     const document = await db.dmsDocument.findUnique({
       where: { id },
       include: {
+        distributor: { select: { id: true, name: true } },
+        pcdAgreement: { select: { id: true, agreementNo: true, status: true } },
         versions: { orderBy: { createdAt: "desc" } },
         workflows: { orderBy: { createdAt: "desc" }, take: 1 },
         auditTrails: { orderBy: { createdAt: "desc" }, take: 10 },
@@ -48,7 +50,24 @@ async function updateDocument(req: AuthedRequest, context: Context) {
     if (!id) return badRequest("Document ID is required");
 
     const body = await req.json();
-    const { title, category, type, version, status, expiryDate, notes } = body;
+    const {
+      title,
+      category,
+      type,
+      version,
+      status,
+      expiryDate,
+      notes,
+      legalDocType,
+      referenceNumber,
+      executionDate,
+      jurisdictionCity,
+      stampDutyPaid,
+      verifiedByLegal,
+      lockLegalDelete,
+      distributorId,
+      pcdAgreementId,
+    } = body;
 
     const existing = await db.dmsDocument.findUnique({ where: { id } });
     if (!existing || existing.status === DmsStatus.Deleted) {
@@ -62,6 +81,13 @@ async function updateDocument(req: AuthedRequest, context: Context) {
     const validStatus = status && Object.values(DmsStatus).includes(status as DmsStatus)
       ? (status as DmsStatus)
       : undefined;
+
+    const validLegalDocType =
+      legalDocType === null
+        ? null
+        : legalDocType && Object.values(PcdLegalDocType).includes(legalDocType as PcdLegalDocType)
+        ? (legalDocType as PcdLegalDocType)
+        : undefined;
 
     const authorName = req.user.sub ? `User #${req.user.sub.slice(0, 8)}` : "System";
     const authorId = req.user.sub || null;
@@ -77,16 +103,37 @@ async function updateDocument(req: AuthedRequest, context: Context) {
           ...(validStatus ? { status: validStatus } : {}),
           ...(expiryDate !== undefined ? { expiryDate: expiryDate ? new Date(expiryDate) : null } : {}),
           ...(notes !== undefined ? { notes } : {}),
+          ...(validLegalDocType !== undefined ? { legalDocType: validLegalDocType } : {}),
+          ...(referenceNumber !== undefined ? { referenceNumber } : {}),
+          ...(executionDate !== undefined ? { executionDate: executionDate ? new Date(executionDate) : null } : {}),
+          ...(jurisdictionCity !== undefined ? { jurisdictionCity } : {}),
+          ...(typeof stampDutyPaid === "boolean" ? { stampDutyPaid } : {}),
+          ...(typeof verifiedByLegal === "boolean" ? { verifiedByLegal } : {}),
+          ...(typeof lockLegalDelete === "boolean" ? { lockLegalDelete } : {}),
+          ...(distributorId !== undefined ? { distributorId } : {}),
+          ...(pcdAgreementId !== undefined ? { pcdAgreementId } : {}),
         },
       });
+
+      const auditAction =
+        typeof verifiedByLegal === "boolean" && verifiedByLegal !== existing.verifiedByLegal
+          ? verifiedByLegal
+            ? DmsAuditAction.Compliance_Verified
+            : DmsAuditAction.Legal_Hold
+          : DmsAuditAction.Modified;
 
       await tx.dmsAuditTrail.create({
         data: {
           documentId: id,
-          action: "Modified",
+          action: auditAction,
           userId: authorId,
           userName: authorName,
-          details: `Document "${doc.title}" updated`,
+          details:
+            auditAction === DmsAuditAction.Compliance_Verified
+              ? `Legal compliance verified for "${doc.title}"`
+              : auditAction === DmsAuditAction.Legal_Hold
+              ? `Legal verification revoked / compliance hold placed on "${doc.title}"`
+              : `Document "${doc.title}" updated`,
         },
       });
 
@@ -108,9 +155,27 @@ async function deleteDocument(req: AuthedRequest, context: Context) {
     const id = context.params.id as string;
     if (!id) return badRequest("Document ID is required");
 
-    const existing = await db.dmsDocument.findUnique({ where: { id } });
+    const { searchParams } = new URL(req.url);
+    const overrideReason = searchParams.get("overrideReason")?.trim() || "";
+
+    const existing = await db.dmsDocument.findUnique({
+      where: { id },
+      include: { pcdAgreement: { select: { agreementNo: true, status: true } } },
+    });
     if (!existing || existing.status === DmsStatus.Deleted) {
       return notFound("Document not found");
+    }
+
+    const hasActiveAgreementLock =
+      existing.lockLegalDelete ||
+      Boolean(existing.pcdAgreement && existing.pcdAgreement.status !== "TERMINATED");
+
+    if (hasActiveAgreementLock && overrideReason.length < 10) {
+      return apiError(
+        "LEGAL_LOCK_PROTECTED",
+        `Cannot delete legally locked document "${existing.title}"${existing.pcdAgreement ? ` (linked to ${existing.pcdAgreement.agreementNo})` : ""}. Unlock legal protection or provide a 10+ char ?overrideReason=.`,
+        409
+      );
     }
 
     const authorName = req.user.sub ? `User #${req.user.sub.slice(0, 8)}` : "System";
@@ -128,7 +193,9 @@ async function deleteDocument(req: AuthedRequest, context: Context) {
           action: "Deleted",
           userId: authorId,
           userName: authorName,
-          details: `Document "${existing.title}" soft-deleted`,
+          details: overrideReason
+            ? `Document "${existing.title}" soft-deleted (Override reason: ${overrideReason})`
+            : `Document "${existing.title}" soft-deleted`,
         },
       });
     });

@@ -130,6 +130,7 @@ const sampleInvoicesResponse = {
           id: "oi-1",
           productId: "prod-1",
           productName: "CardioCare 10mg",
+          inventoryScope: "COMPANY",
           quantity: 10,
           freeQty: 2,
           billedPrice: 120,
@@ -151,6 +152,14 @@ const sampleInvoicesResponse = {
     profitPct: 33.3,
     purchaseProfitAmount: 14000,
     purchaseCostComplete: true,
+    companyRevenue: 30000,
+    companyCost: 20000,
+    companyProfitAmount: 10000,
+    companyProfitPct: 33.3,
+    pcdRevenue: 12000,
+    pcdCost: 8000,
+    pcdProfitAmount: 4000,
+    pcdProfitPct: 33.3,
   },
 };
 
@@ -304,6 +313,27 @@ describe("Orders & Invoicing Central UI", () => {
         return Promise.resolve({ data: { data: { territories: [] } } });
       }
       if (url === "/api/products") {
+        if (config?.params?.scope === "PCD") {
+          return Promise.resolve({
+            data: {
+              data: {
+                products: [
+                  {
+                    id: "pcd-prod-1",
+                    name: "UBICO-Q10",
+                    sku: "UBICO-Q10",
+                    inventoryScope: "PCD",
+                    pcdRate: 162,
+                    price: "162",
+                    ptr: "190",
+                    mrp: "1320",
+                    stockQty: 12,
+                  },
+                ],
+              },
+            },
+          });
+        }
         return Promise.resolve({
           data: {
             data: {
@@ -325,6 +355,7 @@ describe("Orders & Invoicing Central UI", () => {
 
     expect(await screen.findByText("Orders & Invoicing Central")).toBeInTheDocument();
     expect((await screen.findAllByText("Apollo Pharmacy")).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: /Unbilled Only/i })).not.toBeInTheDocument();
 
     // Expand inline SKUs
     fireEvent.click(screen.getAllByRole("button", { name: /Expand SKUs/i })[0]);
@@ -461,5 +492,45 @@ describe("Orders & Invoicing Central UI", () => {
       })
     );
     expect(await screen.findByText("INV-202611-1111")).toBeInTheDocument();
+  });
+
+  it("lets Admin select both Our Product & PCD medicines in one bill and view separate profit breakdowns", async () => {
+    render(<OrdersDashboard />);
+    expect(await screen.findByText("Orders & Invoicing Central")).toBeInTheDocument();
+
+    // Admin sees 3 pool filters + separate Our Product & PCD Profit cards on Generated Invoices
+    expect(screen.getByRole("button", { name: /All Bills \(Our \+ PCD\)/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Our Product Bills/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /PCD Bills/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Generated Invoices/i }));
+    const compCard = await screen.findByTestId("company-profit-breakdown");
+    const pcdCard = await screen.findByTestId("pcd-profit-breakdown");
+    expect(compCard).toHaveTextContent("₹10,000");
+    expect(pcdCard).toHaveTextContent("₹4,000");
+
+    // Open Book Secondary Order -> loads both COMPANY & PCD products for per-item selection in one bill
+    fireEvent.click(screen.getByRole("button", { name: /New Sale/i }));
+    expect(await screen.findByText("Book Secondary Order")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(mockedGet).toHaveBeenCalledWith("/api/products", {
+        params: { scope: "PCD", limit: 500 },
+      })
+    );
+    expect(await screen.findByText(/\[OUR\] CardioCare 10mg/i)).toBeInTheDocument();
+    expect(await screen.findByText(/\[PCD\] UBICO-Q10/i)).toBeInTheDocument();
+
+    // Per-row Our Product / PCD toggles work on the item row
+    expect(screen.getByRole("button", { name: /Our Product \(1\)/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /PCD \(1\)/i }));
+    expect(await screen.findByText(/\[PCD\] UBICO-Q10/i)).toBeInTheDocument();
+
+    // Switch top filter to PCD Bills
+    fireEvent.click(screen.getByRole("button", { name: /PCD Bills/i }));
+    await waitFor(() =>
+      expect(mockedGet).toHaveBeenCalledWith("/api/orders/secondary", {
+        params: expect.objectContaining({ page: 1, limit: 20, scope: "PCD" }),
+      })
+    );
   });
 });

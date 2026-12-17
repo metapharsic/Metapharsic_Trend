@@ -230,7 +230,7 @@ describe("Admin-Only Chemist Leftover Stock & Item Movement Progress", () => {
     expect(overview.kpis.suggestedTotalReorderUnits).toBeGreaterThan(0);
   });
 
-  it("generates watermarked XLSX, CSV, and HTML exports cleanly for Admin", async () => {
+  it("generates watermarked XLSX, CSV, and HTML exports cleanly with Chemist Phone for Admin", async () => {
     mockDb.invoice.findMany.mockResolvedValue([]);
     const overview = buildAdminChemistMovementOverview({
       now: new Date("2026-12-10T00:00:00Z"),
@@ -242,6 +242,7 @@ describe("Admin-Only Chemist Leftover Stock & Item Movement Progress", () => {
           orderStatus: "DELIVERED",
           chemistId: "c-1",
           chemistName: "Sri Sai Pharmacy",
+          chemistPhone: "9876543210",
           chemistArea: "Madhapur",
           territoryId: "t-1",
           territoryName: "Hyderabad West",
@@ -256,6 +257,29 @@ describe("Admin-Only Chemist Leftover Stock & Item Movement Progress", () => {
           discountPct: 0,
           gstPct: 12,
           batchNo: "B1",
+        },
+        {
+          invoiceId: "inv-dummy",
+          invoiceNo: "INV-002",
+          invoiceCreatedAt: new Date("2026-12-02T10:00:00Z"),
+          orderStatus: "DELIVERED",
+          chemistId: "c-dummy",
+          chemistName: "Dummy Phone Meds",
+          chemistPhone: "9848011223",
+          chemistArea: "Kukatpally",
+          territoryId: "t-1",
+          territoryName: "Hyderabad West",
+          region: "South",
+          productId: "p-1",
+          productName: "CardioMax 10",
+          sku: "CM-10",
+          packSize: "10s",
+          quantity: 5,
+          freeQty: 0,
+          price: 100,
+          discountPct: 0,
+          gstPct: 12,
+          batchNo: "B2",
         },
       ],
       audits: [
@@ -277,12 +301,33 @@ describe("Admin-Only Chemist Leftover Stock & Item Movement Progress", () => {
     const xlsx = await buildAdminChemistMovementXlsx(overview, overview.items, "All", "Admin");
     expect(xlsx.byteLength).toBeGreaterThan(2000);
 
+    const ExcelJS = (await import("exceljs")).default;
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(Buffer.from(xlsx) as any);
+
+    const ws1 = wb.getWorksheet("Item x Chemist Progress")!;
+    expect(ws1.getRow(4).getCell(3).value).toBe("Chemist Phone");
+    expect(ws1.getRow(5).getCell(2).value).toBe("Sri Sai Pharmacy");
+    expect(ws1.getRow(5).getCell(3).value).toBe("9876543210");
+    // Formula indices remain shifted cleanly to H5 / I5 -> col 10 (J5)
+    expect((ws1.getRow(5).getCell(10).value as any)?.formula).toBe("MAX(0,H5-I5)");
+    // Placeholder dummy number 9848011223 is normalized away to "—"
+    expect(ws1.getRow(6).getCell(3).value).toBe("—");
+
+    const ws2 = wb.getWorksheet("Chemist Summary")!;
+    expect(ws2.getRow(4).getCell(2).value).toBe("Chemist Phone");
+    expect(ws2.getRow(5).getCell(2).value).toBe("9876543210");
+
     const csv = buildAdminChemistMovementCsv(overview.items, "All", "Admin");
     expect(csv).toContain("Sri Sai Pharmacy");
+    expect(csv).toContain("Chemist,Chemist Phone,Territory");
+    expect(csv).toContain("9876543210");
+    expect(csv).not.toContain("9848011223");
     expect(csv).toContain('"WATERMARK"');
 
     const html = buildAdminChemistMovementHtml(overview, overview.items, "All", "Admin");
     expect(html).toContain("Sri Sai Pharmacy");
+    expect(html).toContain("Ph: 9876543210");
     expect(html).toContain("tmr-watermark-layer");
   });
 

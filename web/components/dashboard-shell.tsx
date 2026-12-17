@@ -41,6 +41,7 @@ import {
   ShieldAlert,
   Activity,
   Folder,
+  Scale,
 } from "lucide-react";
 import { DocumentWatermark } from "@/components/ui/document-watermark";
 
@@ -89,7 +90,27 @@ const ICON_MAP: Record<string, LucideIcon> = {
   ShieldAlert,
   Activity,
   Folder,
+  Scale,
 };
+
+function isNavItemActive(itemHref: string, pathname: string, currentSearch: string): boolean {
+  const [itemPath, itemQuery] = itemHref.split("?");
+  if (pathname !== itemPath) return false;
+  if (!itemQuery) {
+    // Do not highlight base route when a specific PCD/Legal sub-query is active
+    const sp = new URLSearchParams(currentSearch);
+    if (itemPath === "/pcd" && sp.get("sub")) return false;
+    if (itemPath === "/dms" && sp.get("legalOnly") === "true") return false;
+    if (itemPath === "/reports" && sp.get("category") === "PCD Franchise") return false;
+    return true;
+  }
+  const targetParams = new URLSearchParams(itemQuery);
+  const activeParams = new URLSearchParams(currentSearch);
+  for (const [k, v] of targetParams.entries()) {
+    if (activeParams.get(k) !== v) return false;
+  }
+  return true;
+}
 
 function getNavIcon(iconName: any): LucideIcon {
   if (typeof iconName === "function") return iconName as LucideIcon;
@@ -162,9 +183,16 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
   // Track expanded accordion sections
   const [expandedCategories, setExpandedCategories] = useState<Record<string, boolean>>({});
+  const [currentSearch, setCurrentSearch] = useState("");
 
   useEffect(() => {
     setSidebarOpen(false);
+    const syncSearch = () => {
+      if (typeof window !== "undefined") setCurrentSearch(window.location.search);
+    };
+    syncSearch();
+    window.addEventListener("popstate", syncSearch);
+    return () => window.removeEventListener("popstate", syncSearch);
   }, [pathname]);
 
   useEffect(() => {
@@ -322,7 +350,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         <nav className="flex-1 px-4 py-4 space-y-2 overflow-y-auto">
           {groupedNavItems.map((group) => {
             const isExpanded = expandedCategories[group.category] ?? true;
-            const hasActiveChild = group.items.some((i) => pathname === i.href);
+            const hasActiveChild = group.items.some((i) => isNavItemActive(i.href, pathname, currentSearch));
             return (
               <div key={group.category} className="rounded-xl overflow-hidden bg-gray-50/60 border border-gray-100/80">
                 <button
@@ -341,7 +369,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                     {group.items.map((item) => {
                       const { href, label, isArtifact } = item;
                       const Icon = getNavIcon(item.icon);
-                      const active = pathname === href;
+                      const active = isNavItemActive(href, pathname, currentSearch);
                       const isPhoneDisabledAi = href === "/ai-assistant";
                       if (isPhoneDisabledAi) {
                         return (
@@ -363,7 +391,10 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                         <Link
                           key={href + label}
                           href={href}
-                          onClick={() => setSidebarOpen(false)}
+                          onClick={() => {
+                            setSidebarOpen(false);
+                            setCurrentSearch(href.includes("?") ? `?${href.split("?")[1]}` : "");
+                          }}
                           className={`flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-medium transition-all ${
                             active
                               ? "bg-primary-600 text-white font-semibold shadow-sm"
@@ -422,7 +453,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         <nav className="flex-1 px-2 xl:px-3 py-3 space-y-2 overflow-y-auto scrollbar-thin scrollbar-thumb-gray-200">
           {groupedNavItems.map((group) => {
             const isExpanded = expandedCategories[group.category] ?? true;
-            const hasActiveChild = group.items.some((i) => pathname === i.href);
+            const hasActiveChild = group.items.some((i) => isNavItemActive(i.href, pathname, currentSearch));
 
             return (
               <div key={group.category} className="xl:bg-gray-50/50 xl:rounded-xl xl:border xl:border-gray-100 overflow-hidden">
@@ -448,11 +479,12 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                   {group.items.map((item) => {
                     const { href, label, isArtifact } = item;
                     const Icon = getNavIcon(item.icon);
-                    const active = pathname === href;
+                    const active = isNavItemActive(href, pathname, currentSearch);
                     return (
                       <Link
                         key={href + label}
                         href={href}
+                        onClick={() => setCurrentSearch(href.includes("?") ? `?${href.split("?")[1]}` : "")}
                         title={label}
                         className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-all justify-center xl:justify-start ${
                           active
@@ -548,7 +580,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                     const Icon = getNavIcon(iconName);
                     return (
                       <button
-                        key={href}
+                        key={href + label}
                         onMouseDown={() => goToSearchResult(href)}
                         className="w-full flex items-center justify-between px-3.5 py-2.5 text-xs text-gray-700 hover:bg-primary-50 hover:text-primary-700 text-left transition-colors"
                       >

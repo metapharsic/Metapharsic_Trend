@@ -21,6 +21,7 @@ export interface InvoicingFilterParams {
   employeeId?: string;
   paid?: boolean;
   search?: string;
+  inventoryScope?: "COMPANY" | "PCD" | "ALL";
   page?: number;
   limit?: number;
 }
@@ -168,32 +169,24 @@ export class InvoicingService {
   public static async getInvoicingDashboard(params: InvoicingFilterParams): Promise<InvoicingDashboardResult> {
     const cadence = params.cadence || "ALL";
     const dateRange = this.getCadenceDateRange(params);
+    const scopeOrderFilter: Prisma.OrderWhereInput | undefined =
+      params.inventoryScope === "PCD"
+        ? { items: { some: { product: { inventoryScope: "PCD" } } } }
+        : params.inventoryScope === "COMPANY"
+        ? { items: { none: { product: { inventoryScope: "PCD" } } } }
+        : undefined;
+
+    const orderFilters: Prisma.OrderWhereInput[] = [];
+    if (scopeOrderFilter) orderFilters.push(scopeOrderFilter);
+    if (params.territoryId) orderFilters.push({ chemist: { territoryId: params.territoryId } });
+    if (params.subArea) orderFilters.push({ chemist: { subArea: { equals: params.subArea, mode: "insensitive" } } });
+    if (params.employeeId) orderFilters.push({ employeeId: params.employeeId });
 
     // ── 1. Fetch Invoices with full relational dimensions ──
     const invoiceWhere: Prisma.InvoiceWhereInput = {
       ...(dateRange.gte || dateRange.lte ? { createdAt: dateRange } : {}),
       ...(params.paid !== undefined ? { paid: params.paid } : {}),
-      ...(params.territoryId
-        ? {
-            order: {
-              chemist: { territoryId: params.territoryId },
-            },
-          }
-        : {}),
-      ...(params.subArea
-        ? {
-            order: {
-              chemist: { subArea: { equals: params.subArea, mode: "insensitive" } },
-            },
-          }
-        : {}),
-      ...(params.employeeId
-        ? {
-            order: {
-              employeeId: params.employeeId,
-            },
-          }
-        : {}),
+      ...(orderFilters.length > 0 ? { order: { AND: orderFilters } } : {}),
       ...(params.search
         ? {
             OR: [
@@ -267,6 +260,7 @@ export class InvoicingService {
     const uninvoicedOrderWhere: Prisma.OrderWhereInput = {
       invoice: null,
       status: { not: OrderStatus.CANCELLED },
+      ...(scopeOrderFilter ?? {}),
       ...(dateRange.gte || dateRange.lte ? { createdAt: dateRange } : {}),
       ...(params.territoryId ? { chemist: { territoryId: params.territoryId } } : {}),
       ...(params.subArea ? { chemist: { subArea: { equals: params.subArea, mode: "insensitive" } } } : {}),
@@ -623,6 +617,7 @@ export class InvoicingService {
     subArea?: string;
     employeeId?: string;
     orderIds?: string[];
+    inventoryScope?: "COMPANY" | "PCD" | "ALL";
   }): Promise<{
     success: boolean;
     generatedCount: number;
@@ -631,10 +626,17 @@ export class InvoicingService {
     message: string;
   }> {
     const dateRange = this.getCadenceDateRange(params);
+    const scopeOrderFilter: Prisma.OrderWhereInput | undefined =
+      params.inventoryScope === "PCD"
+        ? { items: { some: { product: { inventoryScope: "PCD" } } } }
+        : params.inventoryScope === "COMPANY"
+        ? { items: { none: { product: { inventoryScope: "PCD" } } } }
+        : undefined;
 
     const where: Prisma.OrderWhereInput = {
       invoice: null,
       status: { not: OrderStatus.CANCELLED },
+      ...(scopeOrderFilter ?? {}),
       ...(params.orderIds && params.orderIds.length > 0 ? { id: { in: params.orderIds } } : {}),
       ...(dateRange.gte || dateRange.lte ? { createdAt: dateRange } : {}),
       ...(params.territoryId ? { chemist: { territoryId: params.territoryId } } : {}),

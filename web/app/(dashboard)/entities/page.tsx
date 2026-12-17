@@ -36,6 +36,7 @@ import {
   Upload,
   Download,
   ExternalLink,
+  Scale,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
 import { LicenseAutoFill } from "@/components/entities/license-autofill";
@@ -201,6 +202,12 @@ export default function MasterProfiles() {
 
   useEffect(() => {
     setRole(decodeRole());
+    if (typeof window !== "undefined") {
+      const tab = new URLSearchParams(window.location.search).get("tab")?.toUpperCase();
+      if (tab === "DOCTOR" || tab === "CHEMIST" || tab === "DISTRIBUTOR" || tab === "HOSPITAL" || tab === "EMPLOYEE") {
+        setActiveTab(tab);
+      }
+    }
   }, []);
 
   // Fetch territories list for filtering & dropdowns
@@ -315,6 +322,22 @@ export default function MasterProfiles() {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          {role === "ADMIN" && (
+            <>
+              <Link
+                href="/pcd?sub=AGREEMENTS"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold transition-colors"
+              >
+                <Scale size={14} /> PCD Monopoly Partners
+              </Link>
+              <Link
+                href="/dms?legalOnly=true"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-colors"
+              >
+                <ShieldCheck size={14} /> PCD Legal Vault
+              </Link>
+            </>
+          )}
           <button
             onClick={() => loadEntities()}
             title="Refresh Directory"

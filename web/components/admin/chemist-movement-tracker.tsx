@@ -312,6 +312,7 @@ export function ChemistMovementTracker() {
       if (q) {
         return (
           c.chemistName.toLowerCase().includes(q) ||
+          (c.chemistPhone || "").toLowerCase().includes(q) ||
           c.territoryName.toLowerCase().includes(q) ||
           (c.lastAuditedByMr || "").toLowerCase().includes(q)
         );
@@ -1009,6 +1010,7 @@ export function ChemistMovementTracker() {
                           <div className="text-xs text-slate-400 mt-0.5">
                             {c.territoryName}
                             {c.chemistArea && c.chemistArea !== "—" ? ` · ${c.chemistArea}` : ""}
+                            {c.chemistPhone ? ` · Ph: ${c.chemistPhone}` : ""}
                           </div>
                           {c.skusPreview && c.skusPreview.length > 0 && (
                             <div className="mt-1 flex flex-wrap gap-1">
@@ -1535,7 +1537,8 @@ export function ChemistMovementTracker() {
                   {inspectedEntity.territoryName}
                   {inspectedEntity.chemistArea && inspectedEntity.chemistArea !== "—"
                     ? ` · ${inspectedEntity.chemistArea}`
-                    : ""}{" "}
+                    : ""}
+                  {inspectedEntity.chemistPhone ? ` · Ph: ${inspectedEntity.chemistPhone}` : ""}{" "}
                   · Last MR: {inspectedEntity.lastAuditedByMr || "Unvisited"} (
                   {inspectedEntity.lastAuditedAt
                     ? fmtDateTime(inspectedEntity.lastAuditedAt)

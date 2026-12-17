@@ -1,7 +1,7 @@
 import { db } from "@/lib/db";
 import { Role } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
-import { ok, apiError, unauthorized } from "@/lib/api-response";
+import { ok, apiError, unauthorized, forbidden } from "@/lib/api-response";
 import { PaginationSchema } from "@/lib/validators";
 
 async function getLedgerHistory(req: AuthedRequest) {
@@ -21,6 +21,18 @@ async function getLedgerHistory(req: AuthedRequest) {
     const q = searchParams.get("q")?.trim().toLowerCase() || "";
     const from = searchParams.get("from")?.trim() || undefined;
     const to = searchParams.get("to")?.trim() || undefined;
+    const rawScope = searchParams.get("scope")?.toUpperCase();
+    if (rawScope === "PCD" && req.user.role !== Role.ADMIN) {
+      return forbidden("Only Admin can access exclusive PCD ledger history");
+    }
+    const scopeFilter: "COMPANY" | "PCD" | "ALL" =
+      req.user.role !== Role.ADMIN
+        ? "COMPANY"
+        : rawScope === "PCD"
+        ? "PCD"
+        : rawScope === "COMPANY"
+        ? "COMPANY"
+        : "ALL";
 
     const isManager =
       req.user.role === Role.ADMIN ||
@@ -54,13 +66,20 @@ async function getLedgerHistory(req: AuthedRequest) {
 
     const fetchOrders = typeFilter === "ALL" || typeFilter === "ORDER";
     const fetchInvoices = typeFilter === "ALL" || typeFilter === "INVOICE";
-    const fetchCollections = typeFilter === "ALL" || typeFilter === "COLLECTION";
+    const fetchCollections = (typeFilter === "ALL" || typeFilter === "COLLECTION") && scopeFilter !== "PCD";
+    const orderScopeWhere =
+      scopeFilter === "PCD"
+        ? { items: { some: { product: { inventoryScope: "PCD" as const } } } }
+        : scopeFilter === "COMPANY"
+        ? { items: { none: { product: { inventoryScope: "PCD" as const } } } }
+        : {};
 
     const [orders, invoices, collections] = await Promise.all([
       fetchOrders
         ? db.order.findMany({
             where: {
               ...(employeeId ? { employeeId } : {}),
+              ...orderScopeWhere,
               ...dateWhere,
             },
             include: {
@@ -73,7 +92,9 @@ async function getLedgerHistory(req: AuthedRequest) {
       fetchInvoices
         ? db.invoice.findMany({
             where: {
-              ...(employeeId ? { order: { employeeId } } : {}),
+              ...(employeeId || Object.keys(orderScopeWhere).length > 0
+                ? { order: { ...(employeeId ? { employeeId } : {}), ...orderScopeWhere } }
+                : {}),
               ...dateWhere,
             },
             include: { order: { include: { chemist: { select: { name: true } } } } },

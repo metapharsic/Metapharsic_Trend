@@ -33,11 +33,15 @@ async function getOrder(
         doctor: { select: { id: true, fullName: true, clinicAddress: true, mobile: true, territoryId: true, subArea: true, beatName: true, territory: { select: { id: true, name: true } } } },
         distributor: { select: { name: true, address: true, gstNo: true } },
         employee: { select: { id: true, firstName: true, lastName: true } },
-        items: { include: { product: { select: { id: true, name: true, sku: true, pts: true, ptr: true, price: true } } } },
+        items: { include: { product: { select: { id: true, name: true, sku: true, inventoryScope: true, pts: true, ptr: true, price: true } } } },
         invoice: true,
       },
     });
     if (!order) return notFound("Order not found");
+    const isPcdOrder = order.items.some((it) => it.product?.inventoryScope === "PCD");
+    if (isPcdOrder && req.user.role !== Role.ADMIN) {
+      return forbidden("Only Admin can access exclusive PCD orders");
+    }
 
     if (req.user.role === Role.MR) {
       const employee = await db.employee.findUnique({
@@ -89,8 +93,14 @@ async function updateOrder(
     const parsed = UpdateOrderStatusSchema.safeParse(body);
     if (!parsed.success) return badRequest("Validation error", parsed.error.flatten());
 
-    const existing = await db.order.findUnique({ where: { id } });
+    const existing = await db.order.findUnique({
+      where: { id },
+      include: { items: { include: { product: { select: { inventoryScope: true } } } } },
+    });
     if (!existing) return notFound("Order not found");
+    if (existing.items.some((it) => it.product?.inventoryScope === "PCD") && req.user.role !== Role.ADMIN) {
+      return forbidden("Only Admin can update exclusive PCD orders");
+    }
 
     // Admins and MDs have full privileges to transition or override any status.
     // Other roles follow the forward-only state machine.
@@ -129,8 +139,15 @@ async function updateOrderItemsInner(req: AuthedRequest, id: string, body: unkno
   const parsed = UpdateOrderItemsSchema.safeParse(body);
   if (!parsed.success) return badRequest("Validation error", parsed.error.flatten());
 
-  const existing = await db.order.findUnique({ where: { id }, include: { invoice: true, items: true } });
+  const existing = await db.order.findUnique({
+    where: { id },
+    include: { invoice: true, items: { include: { product: { select: { inventoryScope: true } } } } },
+  });
   if (!existing) return notFound("Order not found");
+  const existingIsPcd = existing.items.some((it) => it.product?.inventoryScope === "PCD");
+  if (existingIsPcd && req.user.role !== Role.ADMIN) {
+    return forbidden("Only Admin can edit exclusive PCD orders");
+  }
   const isAdminOrMd = req.user.role === Role.ADMIN || req.user.role === Role.MD;
   if (!isAdminOrMd && LOCKED_STATUSES.includes(existing.status)) {
     return badRequest(`Order is ${existing.status.toLowerCase()} and can no longer be edited.`);
@@ -144,11 +161,24 @@ async function updateOrderItemsInner(req: AuthedRequest, id: string, body: unkno
   }
 
   const productIds = parsed.data.items.map((i) => i.productId);
-  const products = await db.product.findMany({ where: { id: { in: productIds } } });
-  if (products.length !== productIds.length) {
+  const uniqueProductIds = Array.from(new Set(productIds));
+  const products = await db.product.findMany({
+    where: { id: { in: uniqueProductIds } },
+    include: { pcdTerm: true },
+  });
+  if (products.length !== uniqueProductIds.length) {
     return badRequest("One or more products could not be found");
   }
-  const priceMap = new Map(products.map((p) => [p.id, Number(p.ptr ?? p.price)]));
+  const hasPcd = products.some((p) => p.inventoryScope === "PCD");
+  if ((hasPcd || existingIsPcd) && req.user.role !== Role.ADMIN) {
+    return forbidden("Only Admin can bill PCD-exclusive medicines.");
+  }
+  const priceMap = new Map(
+    products.map((p) => [
+      p.id,
+      p.inventoryScope === "PCD" && p.pcdTerm ? Number(p.pcdTerm.pcdRate) : Number(p.ptr ?? p.price),
+    ])
+  );
   const productMap = new Map(products.map((p) => [p.id, p]));
 
   const now = new Date();
@@ -189,6 +219,7 @@ async function updateOrderItemsInner(req: AuthedRequest, id: string, body: unkno
       discountPct,
       gstPct,
       listPrice,
+      inventoryScope: product.inventoryScope,
     };
   });
 
@@ -196,7 +227,7 @@ async function updateOrderItemsInner(req: AuthedRequest, id: string, body: unkno
   const gstTotals = computeInvoiceTotals(
     lineItems.map((li) => ({ quantity: li.quantity, price: li.listPrice, discountPct: li.discountPct, gstPct: li.gstPct }))
   );
-  const orderItemsData = lineItems.map(({ listPrice, ...rest }) => rest);
+  const orderItemsData = lineItems.map(({ listPrice, inventoryScope: _scope, ...rest }) => rest);
 
   const updated = await db.$transaction(async (tx) => {
     // Restore stock for the old line quantities before applying the new
@@ -216,13 +247,14 @@ async function updateOrderItemsInner(req: AuthedRequest, id: string, body: unkno
         throw new Error(`Insufficient stock for product ${li.productId}`);
       }
       const updatedProduct = await tx.product.findUniqueOrThrow({ where: { id: li.productId } });
+      const isPcdLine = li.inventoryScope === "PCD";
       await tx.inventoryMovement.create({
         data: {
           productId: li.productId,
-          type: "ORDER_DEDUCTION",
+          type: isPcdLine ? "PCD_DISPATCH" : "ORDER_DEDUCTION",
           delta: -li.quantity,
           quantityAfter: updatedProduct.stockQty,
-          note: `Order ${id.slice(0, 8).toUpperCase()} edited`,
+          note: `${isPcdLine ? "PCD " : ""}Order ${id.slice(0, 8).toUpperCase()} edited`,
         },
       });
     }
@@ -340,8 +372,14 @@ async function deleteOrder(
 ) {
   try {
     const id = String(params.id ?? "");
-    const existing = await db.order.findUnique({ where: { id }, include: { items: true, invoice: true } });
+    const existing = await db.order.findUnique({
+      where: { id },
+      include: { items: { include: { product: { select: { inventoryScope: true } } } }, invoice: true },
+    });
     if (!existing) return notFound("Order not found");
+    if (existing.items.some((it) => it.product?.inventoryScope === "PCD") && req.user.role !== Role.ADMIN) {
+      return forbidden("Only Admin can delete exclusive PCD orders");
+    }
     const isAdminOrMd = req.user.role === Role.ADMIN || req.user.role === Role.MD;
     if (!isAdminOrMd && LOCKED_STATUSES.includes(existing.status)) {
       return badRequest(`Order is ${existing.status.toLowerCase()} and can no longer be deleted.`);

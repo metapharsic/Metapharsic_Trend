@@ -24,6 +24,7 @@ interface OrderInvoiceDrawerProps {
   profitItems?: Array<{
     id?: string;
     productName: string;
+    inventoryScope?: "COMPANY" | "PCD";
     quantity: number;
     freeQty: number;
     billedPrice: number;
@@ -380,16 +381,48 @@ export function OrderInvoiceDrawer({
               </div>
 
               {/* Admin Profit Breakdown if available */}
-              {isAdmin && profitItems && profitItems.length > 0 && (
-                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/30 p-4 space-y-2 text-xs">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-900">
-                    Admin Margin Breakdown (Read-Only)
-                  </p>
+              {isAdmin && profitItems && profitItems.length > 0 && (() => {
+                const companyProfit = profitItems
+                  .filter((p) => p.inventoryScope !== "PCD")
+                  .reduce((s, p) => s + Number(p.lineProfit || 0), 0);
+                const pcdProfit = profitItems
+                  .filter((p) => p.inventoryScope === "PCD")
+                  .reduce((s, p) => s + Number(p.lineProfit || 0), 0);
+                const hasOur = profitItems.some((p) => p.inventoryScope !== "PCD");
+                const hasPcd = profitItems.some((p) => p.inventoryScope === "PCD");
+                return (
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/30 p-4 space-y-2.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-900">
+                      Admin Margin Breakdown (Read-Only)
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                      {hasOur && (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                          Our Profit: {currency(companyProfit)}
+                        </span>
+                      )}
+                      {hasPcd && (
+                        <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800">
+                          PCD Profit: {currency(pcdProfit)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
                   <div className="divide-y divide-emerald-100">
                     {profitItems.map((pi, idx) => (
                       <div key={pi.id || idx} className="py-1.5 flex items-center justify-between gap-2">
                         <span className="font-semibold text-slate-800">
                           {pi.productName}{" "}
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase ${
+                              pi.inventoryScope === "PCD"
+                                ? "bg-indigo-100 text-indigo-800"
+                                : "bg-emerald-100 text-emerald-800"
+                            }`}
+                          >
+                            {pi.inventoryScope === "PCD" ? "PCD" : "OUR"}
+                          </span>{" "}
                           <span className="text-[10px] font-mono text-slate-500">({pi.costBasisSource})</span>
                         </span>
                         <span className={`font-bold tabular-nums ${pi.lineProfit < 0 ? "text-red-600" : "text-emerald-700"}`}>
@@ -399,7 +432,8 @@ export function OrderInvoiceDrawer({
                     ))}
                   </div>
                 </div>
-              )}
+                );
+              })()}
             </>
           )}
           </div>

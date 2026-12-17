@@ -1,7 +1,7 @@
 export interface DocRecord {
   id: string;
   title: string;
-  category: 'SOP' | 'License' | 'Report' | 'Compliance' | 'Policy' | 'Other';
+  category: 'SOP' | 'License' | 'Report' | 'Compliance' | 'Policy' | 'Legal' | 'Agreement' | 'Tax_KYC' | 'Regulatory_NOC' | 'Other';
   type: 'PDF' | 'DOCX' | 'JPG' | 'XLSX' | 'PPTX' | 'TXT' | string;
   size: string;
   version: string;
@@ -12,6 +12,17 @@ export interface DocRecord {
   fileUrl?: string;
   fileName?: string;
   notes?: string;
+  legalDocType?: string | null;
+  distributorId?: string | null;
+  distributorName?: string | null;
+  pcdAgreementId?: string | null;
+  agreementNo?: string | null;
+  referenceNumber?: string | null;
+  executionDate?: string | null;
+  jurisdictionCity?: string | null;
+  stampDutyPaid?: boolean;
+  verifiedByLegal?: boolean;
+  lockLegalDelete?: boolean;
 }
 
 export interface DocumentRecord extends DocRecord {
@@ -77,7 +88,7 @@ export interface DocumentWorkflow {
 export interface DocumentAuditTrail {
   id: string;
   documentId: string;
-  action: 'Created' | 'Modified' | 'Viewed' | 'Downloaded' | 'Deleted' | 'Approved' | 'Rejected';
+  action: 'Created' | 'Modified' | 'Viewed' | 'Downloaded' | 'Deleted' | 'Approved' | 'Rejected' | 'Legal_Hold' | 'Compliance_Verified';
   userId: string;
   userName: string;
   timestamp: string;

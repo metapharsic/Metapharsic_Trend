@@ -8,6 +8,7 @@ import {
   IndianRupee,
   Receipt,
   ShieldAlert,
+  Scale,
   type LucideIcon,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
@@ -107,6 +108,18 @@ export default function DistributorPortalPage() {
   const [loading, setLoading] = useState(true);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+
+  useEffect(() => {
+    const token = localStorage.getItem("accessToken");
+    if (token) {
+      try {
+        setIsAdmin(JSON.parse(atob(token.split(".")[1])).role === "ADMIN");
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
 
   const fetchAll = async () => {
     try {
@@ -167,20 +180,30 @@ export default function DistributorPortalPage() {
 
   return (
     <div className="space-y-6">
-      <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100">
-        <h1 className="text-2xl font-display font-bold text-gray-900">Distributor Portal</h1>
-        {dashboard.distributor.territory ? (
-          <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-gray-500">
-            <span className="font-semibold text-primary-700">
-              {dashboard.distributor.territory.name}
-            </span>
-            <span className="text-gray-300">·</span>
-            <span>{dashboard.distributor.territory.zone} Zone</span>
-            <span className="text-gray-300">·</span>
-            <span>{dashboard.distributor.territory.region} Region</span>
-          </div>
-        ) : (
-          <p className="text-sm text-gray-500 mt-1">{dashboard.distributor.name}</p>
+      <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-display font-bold text-gray-900">Distributor Portal</h1>
+          {dashboard.distributor.territory ? (
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-gray-500">
+              <span className="font-semibold text-primary-700">
+                {dashboard.distributor.territory.name}
+              </span>
+              <span className="text-gray-300">·</span>
+              <span>{dashboard.distributor.territory.zone} Zone</span>
+              <span className="text-gray-300">·</span>
+              <span>{dashboard.distributor.territory.region} Region</span>
+            </div>
+          ) : (
+            <p className="text-sm text-gray-500 mt-1">{dashboard.distributor.name}</p>
+          )}
+        </div>
+        {isAdmin && (
+          <Link
+            href="/pcd?sub=AGREEMENTS"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold transition-colors"
+          >
+            <Scale size={14} /> Open PCD Franchise &amp; Agreements
+          </Link>
         )}
       </div>
 

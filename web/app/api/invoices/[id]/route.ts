@@ -103,6 +103,7 @@ async function getInvoice(
                     id: true,
                     name: true,
                     sku: true,
+                    inventoryScope: true,
                     pts: true,
                     ptr: true,
                     price: true,
@@ -119,6 +120,12 @@ async function getInvoice(
     });
 
     if (!invoice) return notFound("Invoice not found");
+    if (
+      invoice.order?.items?.some((it) => it.product?.inventoryScope === "PCD") &&
+      req.user.role !== Role.ADMIN
+    ) {
+      return forbidden("Only Admin can access exclusive PCD invoices");
+    }
 
     return ok({ invoice });
   } catch (err) {
@@ -147,7 +154,7 @@ async function updateInvoice(
       include: {
         order: {
           include: {
-            items: true,
+            items: { include: { product: { select: { inventoryScope: true } } } },
             chemist: true,
             distributor: true,
           },
@@ -155,6 +162,7 @@ async function updateInvoice(
       },
     });
     if (!existing) return notFound("Invoice not found");
+    const existingIsPcd = existing.order?.items?.some((it) => it.product?.inventoryScope === "PCD") ?? false;
 
     const isEditAction =
       parsed.data.items !== undefined ||
@@ -178,11 +186,25 @@ async function updateInvoice(
     if (isEditAction && !isAdmin) {
       return forbidden("Only administrators are privileged to edit invoices.");
     }
+    if (existingIsPcd && req.user.role !== Role.ADMIN) {
+      return forbidden("Only Admin can modify exclusive PCD invoices.");
+    }
 
     // ─────────────────────────────────────────────────────────────
     // CASE 1: Full Admin Edit of Invoice Line Items and Metadata
     // ─────────────────────────────────────────────────────────────
     if (isEditAction) {
+      if (parsed.data.items && parsed.data.items.length > 0) {
+        const invProductIds = Array.from(new Set(parsed.data.items.map((i) => i.productId)));
+        const invProducts = await db.product.findMany({
+          where: { id: { in: invProductIds } },
+          select: { id: true, inventoryScope: true },
+        });
+        const hasPcd = invProducts.some((p) => p.inventoryScope === "PCD");
+        if (hasPcd && req.user.role !== Role.ADMIN) {
+          return forbidden("Only Admin can add PCD-exclusive products to an invoice.");
+        }
+      }
       if (parsed.data.invoiceNo && parsed.data.invoiceNo !== existing.invoiceNo) {
         const duplicate = await db.invoice.findFirst({
           where: { invoiceNo: parsed.data.invoiceNo, NOT: { id: existing.id } },
@@ -371,9 +393,19 @@ async function deleteInvoice(
     const id = String(params.id ?? "");
     const existing = await db.invoice.findFirst({
       where: { OR: [{ id }, { orderId: id }] },
-      include: { order: true },
+      include: {
+        order: {
+          include: { items: { include: { product: { select: { inventoryScope: true } } } } },
+        },
+      },
     });
     if (!existing) return notFound("Invoice not found");
+    if (
+      existing.order?.items?.some((it) => it.product?.inventoryScope === "PCD") &&
+      req.user.role !== Role.ADMIN
+    ) {
+      return forbidden("Only Admin can delete exclusive PCD invoices.");
+    }
 
     if (req.user.role === Role.MR) {
       return forbidden("Representatives (MR) are not authorized to delete invoices. Statutory tax records require administrator authorization.");

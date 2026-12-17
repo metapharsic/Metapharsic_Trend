@@ -2,10 +2,12 @@ import { Role } from "@prisma/client";
 import { testDb, resetFixture, tokenFor, jsonRequest, readJson, noParams, TestFixture } from "./helpers/api";
 import { GET as getBookingContext } from "../app/api/orders/booking-context/route";
 import { POST as bulkUpdateStatus } from "../app/api/orders/bulk-status/route";
-import { GET as getOrders } from "../app/api/orders/secondary/route";
-import { POST as createOrder } from "../app/api/orders/secondary/route";
+import { GET as getOrders, POST as createOrder } from "../app/api/orders/secondary/route";
+import { GET as getOrderById, PUT as updateOrderById } from "../app/api/orders/[id]/route";
+import { GET as getProducts } from "../app/api/products/route";
 import { GET as getHistory } from "../app/api/orders/history/route";
 import { GET as getInvoices } from "../app/api/invoices/route";
+import { GET as getInvoicesSummary } from "../app/api/invoices/summary/route";
 import { InvoicingService } from "../services/invoicing.service";
 
 describe("Orders & Invoicing Central API Enhancements", () => {
@@ -150,5 +152,179 @@ describe("Orders & Invoicing Central API Enhancements", () => {
     expect(histRes.data.transactions.length).toBe(1);
     expect(histRes.data.pagination.total).toBeGreaterThanOrEqual(1);
     expect(histRes.data.totals.invoicesCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it("supports combined Our Product + PCD medicines in one Admin bill and returns separate profit reports while blocking non-admins", async () => {
+    await testDb.product.update({
+      where: { id: fx.productId },
+      data: { ptr: 200, price: 200, purchaseRate: 80, gstPct: 5 },
+    });
+
+    const pcdProd = await testDb.product.create({
+      data: {
+        name: "UBICO-Q10 PCD",
+        sku: `UBICO-PCD-${Date.now()}`,
+        inventoryScope: "PCD",
+        price: 162,
+        ptr: 195,
+        purchaseRate: 95,
+        mrp: 1320,
+        gstPct: 5,
+        stockQty: 50,
+        pcdTerm: {
+          create: {
+            pcdRate: 162,
+            moqUnits: 10,
+            isMonopolyEligible: true,
+            isActiveForPcd: true,
+          },
+        },
+      },
+    });
+
+    // Non-admin blocked from fetching PCD products
+    const mrProdRes = await getProducts(
+      jsonRequest("/api/products?scope=PCD", { token: tokenFor(fx.mrUserId, Role.MR) }),
+      noParams
+    );
+    expect(mrProdRes.status).toBe(403);
+
+    // Admin sees PCD product with pcdRate and zero Company leakage
+    const adminPcdProds = await readJson(
+      await getProducts(
+        jsonRequest("/api/products?scope=PCD", { token: tokenFor(fx.adminUserId, Role.ADMIN) }),
+        noParams
+      )
+    );
+    expect(adminPcdProds.data.products.some((p: any) => p.id === pcdProd.id && p.pcdRate === 162)).toBe(true);
+    expect(adminPcdProds.data.products.some((p: any) => p.id === fx.productId)).toBe(false);
+
+    // Non-admin cannot book PCD or combined Company + PCD bill
+    const mrMixedRes = await createOrder(
+      jsonRequest("/api/orders/secondary", {
+        method: "POST",
+        token: tokenFor(fx.mrUserId, Role.MR),
+        body: {
+          chemistId: fx.chemistId,
+          distributorId: fx.distributorId,
+          items: [
+            { productId: fx.productId, quantity: 1 },
+            { productId: pcdProd.id, quantity: 2 },
+          ],
+        },
+      }),
+      noParams
+    );
+    expect(mrMixedRes.status).toBe(403);
+
+    // Admin successfully books BOTH Our Company product (PTR 200) and PCD product (pcdRate 162) in ONE BILL
+    const combinedRes = await createOrder(
+      jsonRequest("/api/orders/secondary", {
+        method: "POST",
+        token: tokenFor(fx.adminUserId, Role.ADMIN),
+        body: {
+          chemistId: fx.chemistId,
+          distributorId: fx.distributorId,
+          items: [
+            { productId: fx.productId, quantity: 3 },
+            { productId: pcdProd.id, quantity: 4 },
+          ],
+        },
+      }),
+      noParams
+    );
+    expect(combinedRes.status).toBe(201);
+    const combinedData = (await readJson(combinedRes)).data;
+    const compLine = combinedData.order.items.find((it: any) => it.productId === fx.productId);
+    const pcdLine = combinedData.order.items.find((it: any) => it.productId === pcdProd.id);
+    expect(Number(compLine.price)).toBe(200);
+    expect(Number(pcdLine.price)).toBe(162);
+
+    const updatedPcdProd = await testDb.product.findUniqueOrThrow({ where: { id: pcdProd.id } });
+    expect(updatedPcdProd.stockQty).toBe(46);
+
+    const pcdMov = await testDb.inventoryMovement.findFirst({
+      where: { productId: pcdProd.id, type: "PCD_DISPATCH" },
+    });
+    expect(pcdMov?.delta).toBe(-4);
+    const compMov = await testDb.inventoryMovement.findFirst({
+      where: { productId: fx.productId, type: "ORDER_DEDUCTION" },
+    });
+    expect(compMov?.delta).toBe(-3);
+
+    // Admin sees combined bill (`billingScope: MIXED`) in default ALL view; non-admin sees 0 PCD/mixed orders
+    const adminOrders = await readJson(
+      await getOrders(
+        jsonRequest("/api/orders/secondary", { token: tokenFor(fx.adminUserId, Role.ADMIN) }),
+        noParams
+      )
+    );
+    expect(adminOrders.data.orders.some((o: any) => o.id === combinedData.order.id && o.billingScope === "MIXED")).toBe(true);
+
+    const mrOrders = await readJson(
+      await getOrders(
+        jsonRequest("/api/orders/secondary", { token: tokenFor(fx.mrUserId, Role.MR) }),
+        noParams
+      )
+    );
+    expect(mrOrders.data.orders.some((o: any) => o.id === combinedData.order.id)).toBe(false);
+
+    // Invoices API reports SEPARATE profit metrics for Our Products vs PCD Products
+    const invRes = await readJson(
+      await getInvoices(
+        jsonRequest("/api/invoices", { token: tokenFor(fx.adminUserId, Role.ADMIN) }),
+        noParams
+      )
+    );
+    const invRow = invRes.data.invoices.find((i: any) => i.orderId === combinedData.order.id);
+    expect(invRow.billingScope).toBe("MIXED");
+    // Our: rev 3*200=600, cost 3*80=240, profit 360 (60%)
+    expect(invRow.companyRevenue).toBe(600);
+    expect(invRow.companyCost).toBe(240);
+    expect(invRow.companyProfitAmount).toBe(360);
+    // PCD: rev 4*162=648, cost 4*95=380, profit 268
+    expect(invRow.pcdRevenue).toBe(648);
+    expect(invRow.pcdCost).toBe(380);
+    expect(invRow.pcdProfitAmount).toBe(268);
+    // Combined sums reconcile cleanly
+    expect(invRow.revenue).toBe(1248);
+    expect(invRow.profitAmount).toBe(628);
+
+    expect(invRes.data.totals.companyRevenue).toBe(600);
+    expect(invRes.data.totals.companyProfitAmount).toBe(360);
+    expect(invRes.data.totals.pcdRevenue).toBe(648);
+    expect(invRes.data.totals.pcdProfitAmount).toBe(268);
+
+    // Summary filter for PCD finds the combined order cleanly
+    const pcdSumRes = await readJson(
+      await getInvoicesSummary(
+        jsonRequest("/api/invoices/summary?scope=PCD", { token: tokenFor(fx.adminUserId, Role.ADMIN) }),
+        noParams
+      )
+    );
+    expect(pcdSumRes.data.summary.totalInvoicesCount).toBe(1);
+
+    // Non-admin still blocked from inspecting or editing combined bill by ID
+    const mrGetOrderRes = await getOrderById(
+      jsonRequest(`/api/orders/${combinedData.order.id}`, { token: tokenFor(fx.mrUserId, Role.MR) }),
+      { params: { id: combinedData.order.id } }
+    );
+    expect(mrGetOrderRes.status).toBe(403);
+
+    // Admin can update combined bill items cleanly while keeping separate pool rates
+    const editCombinedRes = await updateOrderById(
+      jsonRequest(`/api/orders/${combinedData.order.id}`, {
+        method: "PUT",
+        token: tokenFor(fx.adminUserId, Role.ADMIN),
+        body: {
+          items: [
+            { productId: fx.productId, quantity: 2 },
+            { productId: pcdProd.id, quantity: 5 },
+          ],
+        },
+      }),
+      { params: { id: combinedData.order.id } }
+    );
+    expect(editCombinedRes.status).toBe(200);
   });
 });

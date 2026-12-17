@@ -62,6 +62,7 @@ interface ReportData {
 
 const CATEGORY_COLORS: Record<string, string> = {
   "Sales & Commercial": "bg-blue-900/40 text-blue-300 border border-blue-800/80",
+  "PCD Franchise": "bg-emerald-900/50 text-emerald-300 border border-emerald-700/80",
   "Activity & Field Force": "bg-emerald-900/40 text-emerald-300 border border-emerald-800/80",
   "Financial & Outstanding": "bg-amber-900/40 text-amber-300 border border-amber-800/80",
   "Compliance & Audit": "bg-rose-900/40 text-rose-300 border border-rose-800/80",
@@ -71,6 +72,7 @@ const CATEGORY_COLORS: Record<string, string> = {
 
 const CATEGORY_ICONS: Record<string, React.ReactNode> = {
   "Sales & Commercial": <DollarSign className="w-3.5 h-3.5" />,
+  "PCD Franchise": <Layers className="w-3.5 h-3.5" />,
   "Activity & Field Force": <Compass className="w-3.5 h-3.5" />,
   "Financial & Outstanding": <Calculator className="w-3.5 h-3.5" />,
   "Compliance & Audit": <ShieldCheck className="w-3.5 h-3.5" />,
@@ -231,6 +233,37 @@ const KEY_LABELS: Record<string, string> = {
   primaryAttainment: "Target Attainment %",
   collectionEfficiency: "Collection Efficiency",
   activeChemists: "Active Chemist Accounts",
+  pcdRate: "PCD Base Rate (₹)",
+  schemeLabel: "PCD Scheme",
+  effectiveLandedRate: "Effective Rate (₹)",
+  invoiceRateInclGst: "Invoice Rate Incl GST (₹)",
+  moqUnits: "MOQ Units",
+  stockCostValue: "PCD Stock Cost (₹)",
+  stockPcdValue: "Stock @ PCD Rate (₹)",
+  companyMarginPct: "Co. Margin %",
+  franchiseeMarginVsPtrPct: "Partner Margin vs PTR %",
+  agreementNo: "Agreement No",
+  distributorName: "Franchise Partner",
+  districtScope: "District Lock",
+  modelType: "Franchise Model",
+  legalScore: "DMS Legal Score",
+  minimumMonthlyTarget: "Monthly Target (₹)",
+  securityDepositAmount: "Security Deposit (₹)",
+  creditDays: "Credit Days",
+  dispatchesCount: "Dispatches",
+  totalDispatchedValue: "Dispatched Value (₹)",
+  dispatchNo: "Dispatch No",
+  dispatchDate: "Dispatch Date",
+  legalClearance: "Legal Gate",
+  deductedStock: "Stock Deducted",
+  docId: "DMS Doc ID",
+  title: "Document Title",
+  legalDocType: "Statutory Doc Type",
+  referenceNumber: "License / Ref No",
+  expiryDate: "Expiry Date",
+  stampDutyPaid: "Stamp Duty",
+  verifiedByLegal: "Legal Signoff",
+  lockLegalDelete: "Delete Lock",
 };
 
 export default function ReportsDashboard() {
@@ -297,8 +330,15 @@ export default function ReportsDashboard() {
         setReports(list);
         const urlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
         const queryReport = urlParams?.get("report");
+        const queryCategory = urlParams?.get("category");
+        if (queryCategory && list.some((r: any) => r.category === queryCategory)) {
+          setCategoryFilter(queryCategory);
+        }
         if (queryReport && list.some((r: any) => r.id === queryReport)) {
           setSelected(queryReport);
+        } else if (queryCategory) {
+          const catMatches = list.filter((r: any) => r.category === queryCategory);
+          if (catMatches.length > 0) setSelected(catMatches[0].id);
         } else if (list.length > 0 && !selected) {
           setSelected(list[0].id);
         }
@@ -496,60 +536,63 @@ export default function ReportsDashboard() {
         }
       }
 
-      // Fetch live Potential Customer Intelligence concurrently
+      // Fetch live Potential Customer Intelligence only for non-PCD Company reports
+      // so extracted PCD reports never mix in retail chemist/doctor pipelines.
       let potentialTable: { headers: string[]; rows: (string | number)[][] } | undefined = undefined;
       let potSummary: any = undefined;
 
-      try {
-        const res = await fetch("/api/reports/potential-customers?limit=40");
-        if (res.ok) {
-          const data = await res.json();
-          if (data && data.topOpportunities) {
-            potSummary = {
-              vipKolCount: data.vipKolCount,
-              coreTierCount: data.coreTierCount,
-              growthTierCount: data.growthTierCount,
-              retainTierCount: data.retainTierCount,
-              totalEstimatedMonthlyPotentialInr: data.totalEstimatedMonthlyPotentialInr,
-              urgentFollowupsCount: data.urgentFollowupsCount,
-            };
+      if (activeMeta?.category !== "PCD Franchise") {
+        try {
+          const res = await fetch("/api/reports/potential-customers?limit=40");
+          if (res.ok) {
+            const data = await res.json();
+            if (data && data.topOpportunities) {
+              potSummary = {
+                vipKolCount: data.vipKolCount,
+                coreTierCount: data.coreTierCount,
+                growthTierCount: data.growthTierCount,
+                retainTierCount: data.retainTierCount,
+                totalEstimatedMonthlyPotentialInr: data.totalEstimatedMonthlyPotentialInr,
+                urgentFollowupsCount: data.urgentFollowupsCount,
+              };
 
-            potentialTable = {
-              headers: [
-                "Customer / Account Name",
-                "Entity Type",
-                "Specialty / Category",
-                "Territory",
-                "Assigned MR",
-                "Potential Tier",
-                "Score",
-                "Daily Footfall",
-                "Est. Monthly Value",
-                "Current Stage",
-                "Urgency Window",
-                "Conversion Highlights & Strategic Value Points",
-                "Recommended Tactical Next Action",
-              ],
-              rows: data.topOpportunities.map((item: any) => [
-                item.name,
-                item.customerType,
-                item.specialty,
-                item.territory,
-                item.assignedMr,
-                item.potentialTier,
-                item.potentialScore,
-                item.dailyPatientFootfall,
-                `₹${(item.estimatedMonthlyValueInr || 0).toLocaleString("en-IN")}`,
-                item.currentStage,
-                item.urgencyLevel,
-                (item.keyHighlightPoints || []).join(" | "),
-                item.recommendedTacticalAction,
-              ]),
-            };
+              potentialTable = {
+                headers: [
+                  "Customer / Account Name",
+                  "Entity Type",
+                  "Specialty / Category",
+                  "Territory",
+                  "Assigned MR",
+                  "Potential Tier",
+                  "Score",
+                  "Daily Footfall",
+                  "Est. Monthly Value",
+                  "Current Stage",
+                  "Urgency Window",
+                  "Conversion Highlights & Strategic Value Points",
+                  "Recommended Tactical Next Action",
+                ],
+                rows: data.topOpportunities.map((item: any) => [
+                  item.name,
+                  item.customerType,
+                  item.specialty,
+                  item.territory,
+                  item.assignedMr,
+                  item.potentialTier,
+                  item.potentialScore,
+                  item.dailyPatientFootfall,
+                  `₹${(item.estimatedMonthlyValueInr || 0).toLocaleString("en-IN")}`,
+                  item.currentStage,
+                  item.urgencyLevel,
+                  (item.keyHighlightPoints || []).join(" | "),
+                  item.recommendedTacticalAction,
+                ]),
+              };
+            }
           }
+        } catch (err) {
+          console.warn("Potential customer fetch fallback:", err);
         }
-      } catch (err) {
-        console.warn("Potential customer fetch fallback:", err);
       }
 
       const searchTag = exportFilteredOnly && searchQuery.trim()

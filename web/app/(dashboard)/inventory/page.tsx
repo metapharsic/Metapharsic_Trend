@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
   Search,
   Plus,
@@ -28,7 +29,20 @@ import {
   FileText,
   FileSpreadsheet,
   FileJson,
+  Scale,
+  Receipt,
 } from "lucide-react";
+import { PcdInventoryTab, type PcdOverviewResponse } from "@/components/inventory/pcd-inventory-tab";
+import { ProductFormModal, type EditableProductData } from "@/components/inventory/product-form-modal";
+import { DownloadFormatDropdown } from "@/components/ui/download-format-dropdown";
+import {
+  downloadPcdCsv,
+  downloadPcdExcel,
+  downloadPcdHtml,
+  downloadPcdJson,
+  printPcdPdf,
+} from "@/lib/pcd-export";
+import type { PcdProductSummary } from "@/lib/pcd-model";
 import { apiClient } from "@/lib/api-client";
 import { SearchableSelect } from "@/components/searchable-select";
 import { ScrollSearchBar } from "@/components/ui/scroll-search-bar";
@@ -145,160 +159,9 @@ function currency(v: number) {
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(v);
 }
 
-interface DownloadFormatDropdownProps {
-  buttonLabel: string;
-  scopeNote: string;
-  compact?: boolean;
-  onExcel: () => Promise<void> | void;
-  onCsv?: () => void;
-  onHtml: () => void;
-  onPdf: () => void;
-  onJson: () => void;
-}
-
-function DownloadFormatDropdown({
-  buttonLabel,
-  scopeNote,
-  compact = false,
-  onExcel,
-  onCsv,
-  onHtml,
-  onPdf,
-  onJson,
-}: DownloadFormatDropdownProps) {
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const menuRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    const handleMouseDown = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("mousedown", handleMouseDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("mousedown", handleMouseDown);
-    };
-  }, [open]);
-
-  const runAction = async (fn: () => Promise<void> | void) => {
-    setOpen(false);
-    setBusy(true);
-    try {
-      await fn();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const options: Array<{
-    label: string;
-    hint: string;
-    icon: React.ReactNode;
-    accent: string;
-    action: () => void;
-  }> = [
-    {
-      label: "Excel Workbook (.xlsx)",
-      hint: "Live formulas, Stock & Profit sheets",
-      icon: <FileSpreadsheet size={15} />,
-      accent: "text-emerald-600 bg-emerald-50",
-      action: () => void runAction(onExcel),
-    },
-    ...(onCsv
-      ? [
-          {
-            label: "CSV Spreadsheet (.csv)",
-            hint: "Flat UTF-8 table for Excel / Sheets",
-            icon: <FileText size={15} />,
-            accent: "text-indigo-600 bg-indigo-50",
-            action: () => void runAction(onCsv),
-          },
-        ]
-      : []),
-    {
-      label: "Styled HTML Report (.html)",
-      hint: "Executive report openable in any browser",
-      icon: <FileText size={15} />,
-      accent: "text-sky-600 bg-sky-50",
-      action: () => void runAction(onHtml),
-    },
-    {
-      label: "Print / Save as PDF",
-      hint: "Print-formatted A4 landscape summary",
-      icon: <Printer size={15} />,
-      accent: "text-amber-600 bg-amber-50",
-      action: () => void runAction(onPdf),
-    },
-    {
-      label: "JSON Audit Snapshot (.json)",
-      hint: "Structured backup & clinical payload",
-      icon: <FileJson size={15} />,
-      accent: "text-slate-600 bg-slate-100",
-      action: () => void runAction(onJson),
-    },
-  ];
-
-  return (
-    <div className="relative" ref={menuRef}>
-      <button
-        type="button"
-        disabled={busy}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((prev) => !prev)}
-        className={`bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors shadow-lg shadow-emerald-600/20 ${
-          compact ? "px-3 py-1.5" : "px-3.5 py-2.5"
-        }`}
-        title={scopeNote}
-      >
-        <Download size={compact ? 13 : 15} />
-        <span>{busy ? "Preparing..." : buttonLabel}</span>
-        <ChevronDown size={compact ? 12 : 14} className={`transition-transform ${open ? "rotate-180" : ""}`} />
-      </button>
-
-      {open && (
-        <div
-          role="menu"
-          className="absolute right-0 mt-2 w-72 bg-white text-slate-800 rounded-2xl shadow-2xl border border-slate-200 py-2 z-50 overflow-hidden"
-        >
-          <div className="px-3.5 py-2 border-b border-slate-100 bg-slate-50/80">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Export Format</p>
-            <p className="text-[11px] font-medium text-slate-600 mt-0.5">{scopeNote}</p>
-          </div>
-          <div className="py-1">
-            {options.map((opt) => (
-              <button
-                key={opt.label}
-                type="button"
-                role="menuitem"
-                onClick={opt.action}
-                className="w-full px-3.5 py-2.5 text-left hover:bg-slate-50 transition-colors flex items-start gap-2.5 cursor-pointer"
-              >
-                <span className={`p-1.5 rounded-lg shrink-0 ${opt.accent}`}>{opt.icon}</span>
-                <span className="min-w-0">
-                  <span className="block text-xs font-bold text-slate-800 leading-tight">{opt.label}</span>
-                  <span className="block text-[10px] text-slate-500 mt-0.5">{opt.hint}</span>
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
 export default function InventoryPage() {
   const [role, setRole] = useState<string | null>(null);
-  const canManage = role === "ADMIN" || role === "MD" || role === "ASM" || role === "WAREHOUSE" || (role !== "MR" && role !== "DOCTOR" && role !== "DISTRIBUTOR");
+  const canManage = role === "ADMIN" || role === "MD" || role === "ASM" || role === "WAREHOUSE";
   // Purchase rate, margins, stock value/level, forecast, batch & audit are commercially
   // confidential -- only ADMIN sees them here, in both the header and every row.
   const isAdmin = role === "ADMIN";
@@ -306,11 +169,19 @@ export default function InventoryPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
-  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [historyProduct, setHistoryProduct] = useState<Product | null>(null);
   const [inspectProduct, setInspectProduct] = useState<Product | null>(null);
   const [catalogView, setCatalogView] = useState<"cards" | "table">("cards");
-  const [isAdding, setIsAdding] = useState(false);
+  const [inventoryTab, setInventoryTab] = useState<"CATALOG" | "PCD">("CATALOG");
+  const [pcdSubView, setPcdSubView] = useState<"RATE_CARD" | "AGREEMENTS" | "DISPATCH">("RATE_CARD");
+  const [pcdOverview, setPcdOverview] = useState<PcdOverviewResponse | null>(null);
+  const [pcdRefreshKey, setPcdRefreshKey] = useState(0);
+  const [productModal, setProductModal] = useState<{
+    open: boolean;
+    mode: "ADD" | "EDIT";
+    scope: "COMPANY" | "PCD";
+    product: EditableProductData | null;
+  }>({ open: false, mode: "ADD", scope: "COMPANY", product: null });
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [mySamples, setMySamples] = useState<MySample[]>([]);
@@ -330,82 +201,11 @@ export default function InventoryPage() {
   const [editStockSubmitting, setEditStockSubmitting] = useState(false);
   const [editStockError, setEditStockError] = useState("");
 
-  // Form states for add/edit with dynamic multi-agent pricing
-  const [formData, setFormData] = useState<{
-    name: string;
-    sku: string;
-    composition: string;
-    strength: string;
-    packSize: string;
-    mrp: number;
-    ptr: number;
-    purchaseRate: number;
-    chemistMarginPct: number;
-    stockistMarginPct: number;
-    companyMarginPct: number;
-    autoCalculate: boolean;
-    anchorMode: "PURCHASE_RATE" | "MRP";
-    boxRate: string;
-    packUnits: string;
-    hsnCode: string;
-    gstPct: number;
-    stockQty: number;
-    therapySegment: string;
-    currentBatchNo: string;
-    currentMfgDate: string;
-    currentExpDate: string;
-  }>({
-    name: "",
-    sku: "",
-    composition: "",
-    strength: "",
-    packSize: "",
-    mrp: 97.22,
-    ptr: 77.78,
-    purchaseRate: 50,
-    chemistMarginPct: 20,
-    stockistMarginPct: 0,
-    companyMarginPct: 40,
-    autoCalculate: true,
-    anchorMode: "PURCHASE_RATE",
-    boxRate: "",
-    packUnits: "10",
-    hsnCode: "",
-    gstPct: 5,
-    stockQty: 0,
-    therapySegment: "",
-    currentBatchNo: "",
-    currentMfgDate: "",
-    currentExpDate: "",
-  });
-
-  const round2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
-
-  // Manual pricing helper: Quick Chemist Margin Preset (sets PTR = MRP * (1 - Chemist%))
-  const handleApplyChemistPreset = (pct: number) => {
-    setFormData((prev) => {
-      const chemistMarginPct = pct;
-      const mrp = Number(prev.mrp) || 0;
-      const ptr = mrp > 0 ? round2(mrp * (1 - pct / 100)) : prev.ptr;
-      return { ...prev, chemistMarginPct, ptr };
-    });
-  };
-
-  // Manual Box Rate converter helper (calculates cost basis per unit from box price)
-  const handleApplyBoxRate = () => {
-    const boxVal = Number(formData.boxRate);
-    const units = Number(formData.packUnits) || 10;
-    if (boxVal > 0 && units > 0) {
-      const perUnitRate = round2(boxVal / units);
-      setFormData((prev) => ({ ...prev, purchaseRate: perUnitRate }));
-    }
-  };
-
   const fetchProducts = () => {
     setLoading(true);
     setError("");
     apiClient
-      .get("/api/products", { params: { limit: 100 } })
+      .get("/api/products", { params: { limit: 500 } })
       .then((res) => {
         setProducts(res.data.data.products ?? []);
       })
@@ -426,6 +226,16 @@ export default function InventoryPage() {
         setRole(decodedRole);
       } catch (e) {
         console.error("Failed to decode token");
+      }
+    }
+    if (typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.get("tab")?.toUpperCase() === "PCD" && decodedRole === "ADMIN") {
+        setInventoryTab("PCD");
+      }
+      const sub = sp.get("sub")?.toUpperCase();
+      if (sub === "AGREEMENTS" || sub === "DISPATCH" || sub === "RATE_CARD") {
+        setPcdSubView(sub);
       }
     }
     fetchProducts();
@@ -525,160 +335,49 @@ export default function InventoryPage() {
   };
 
   const handleOpenEdit = (p: Product) => {
-    setEditingProduct(p);
-    const mrp = Number(p.mrp || 0);
-    const ptr = Number(p.ptr || 0);
-
-    let chemistMarginPct = 20;
-    const stockistMarginPct = 0;
-    let companyMarginPct = 40;
-    let purchaseRate = Number(p.purchaseRate || 0);
-    let autoCalculate = true;
-    let anchorMode: "PURCHASE_RATE" | "MRP" = "PURCHASE_RATE";
-
-    if (p.marginSettings) {
-      chemistMarginPct = p.marginSettings.chemistMarginPct;
-      companyMarginPct = p.marginSettings.companyMarginPct;
-      purchaseRate = p.marginSettings.purchaseRate || purchaseRate;
-      autoCalculate = p.marginSettings.autoCalculate !== false;
-      anchorMode = (p.marginSettings as any).anchorMode || "PURCHASE_RATE";
-    } else if (p.marginStructure) {
-      try {
-        const ms = JSON.parse(p.marginStructure);
-        chemistMarginPct = Number(ms.chemistMarginPct) || 20;
-        companyMarginPct = Number(ms.companyMarginPct) || 40;
-        purchaseRate = Number(ms.purchaseRate) || purchaseRate;
-        autoCalculate = ms.autoCalculate !== false;
-        anchorMode = ms.anchorMode || "PURCHASE_RATE";
-      } catch {
-        // fallback
-      }
-    }
-
-    if (!purchaseRate && ptr > 0) {
-      purchaseRate = round2(ptr / (1 + companyMarginPct / 100));
-    }
-
-    if (purchaseRate > 0 && ptr > 0) {
-      companyMarginPct = round2(((ptr - purchaseRate) / purchaseRate) * 100);
-    }
-
-    if (mrp > 0 && ptr > 0) {
-      chemistMarginPct = round2(((mrp - ptr) / mrp) * 100);
-    }
-
-    setFormData({
-      name: p.name,
-      sku: p.sku,
-      composition: p.composition || "",
-      strength: p.strength || "",
-      packSize: p.packSize || "",
-      mrp,
-      ptr,
-      purchaseRate,
-      chemistMarginPct,
-      stockistMarginPct,
-      companyMarginPct,
-      autoCalculate,
-      anchorMode,
-      boxRate: "",
-      packUnits: "10",
-      hsnCode: p.hsnCode || "",
-      gstPct: Number(p.gstPct || 5),
-      stockQty: p.stockQty,
-      therapySegment: p.therapySegment || "",
-      currentBatchNo: p.currentBatchNo || "",
-      currentMfgDate: p.currentMfgDate ? p.currentMfgDate.slice(0, 10) : "",
-      currentExpDate: p.currentExpDate ? p.currentExpDate.slice(0, 10) : "",
-    });
-    setIsAdding(false);
     setError("");
     setSuccess("");
+    setProductModal({ open: true, mode: "EDIT", scope: "COMPANY", product: p });
   };
 
-  const handleOpenAdd = () => {
-    setIsAdding(true);
-    setEditingProduct(null);
-    setFormData({
-      name: "",
-      sku: "",
-      composition: "",
-      strength: "",
-      packSize: "",
-      purchaseRate: 50,
-      companyMarginPct: 40,
-      stockistMarginPct: 0,
-      ptr: 77.78,
-      chemistMarginPct: 20,
-      mrp: 97.22,
-      autoCalculate: true,
-      anchorMode: "PURCHASE_RATE",
-      boxRate: "",
-      packUnits: "10",
-      hsnCode: "30049099",
-      gstPct: 5,
-      stockQty: 0,
-      therapySegment: "",
-      currentBatchNo: "",
-      currentMfgDate: "",
-      currentExpDate: "",
-    });
+  const handleOpenEditPcd = (p: PcdProductSummary) => {
     setError("");
     setSuccess("");
+    setProductModal({
+      open: true,
+      mode: "EDIT",
+      scope: "PCD",
+      product: {
+        id: p.id,
+        name: p.name,
+        sku: p.sku,
+        inventoryScope: "PCD",
+        packSize: p.packSize,
+        therapySegment: p.therapySegment,
+        hsnCode: p.hsnCode,
+        gstPct: p.gstPct,
+        mrp: p.mrp,
+        ptr: p.ptr,
+        purchaseRate: p.purchaseRate,
+        stockQty: p.stockQty,
+        currentBatchNo: p.currentBatchNo,
+        currentExpDate: p.currentExpDate,
+      },
+    });
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleOpenAdd = (defaultPcd?: boolean) => {
+    const targetScope: "COMPANY" | "PCD" =
+      typeof defaultPcd === "boolean"
+        ? defaultPcd && isAdmin
+          ? "PCD"
+          : "COMPANY"
+        : inventoryTab === "PCD" && isAdmin
+        ? "PCD"
+        : "COMPANY";
     setError("");
     setSuccess("");
-
-    try {
-      const marginStructure = JSON.stringify({
-        anchorMode: formData.anchorMode,
-        purchaseRate: Number(formData.purchaseRate) || 0,
-        companyMarginPct: Number(formData.companyMarginPct) || 40,
-        stockistMarginPct: 0,
-        chemistMarginPct: Number(formData.chemistMarginPct) || 20,
-        autoCalculate: formData.autoCalculate,
-        calculationMode: formData.autoCalculate ? "PERCENTAGE" : "MANUAL",
-      });
-
-      const payload = {
-        name: formData.name.trim(),
-        sku: formData.sku.trim(),
-        price: Number(formData.ptr) || Number(formData.mrp) || 0,
-        composition: formData.composition.trim() || null,
-        strength: formData.strength.trim() || null,
-        packSize: formData.packSize.trim() || null,
-        mrp: Number(formData.mrp) || 0,
-        ptr: Number(formData.ptr) || 0,
-        pts: Number(formData.ptr) || 0,
-        purchaseRate: Number(formData.purchaseRate) || 0,
-        marginStructure,
-        hsnCode: formData.hsnCode.trim() || null,
-        gstPct: Number(formData.gstPct) || null,
-        stockQty: Number(formData.stockQty) || 0,
-        therapySegment: formData.therapySegment.trim() || null,
-        currentBatchNo: formData.currentBatchNo.trim() || null,
-        currentMfgDate: formData.currentMfgDate ? formData.currentMfgDate : null,
-        currentExpDate: formData.currentExpDate ? formData.currentExpDate : null,
-      };
-
-      if (isAdding) {
-        await apiClient.post("/api/products", payload);
-        setSuccess("Product added to catalog with multi-agent margin structure.");
-        setIsAdding(false);
-      } else if (editingProduct) {
-        await apiClient.put(`/api/products/${editingProduct.id}`, payload);
-        setSuccess("Product catalog pricing and margin structure saved.");
-        setEditingProduct(null);
-      }
-      fetchProducts();
-    } catch (err: any) {
-      console.error(err);
-      const msg = err?.response?.data?.error?.message || err?.response?.data?.message || "Failed to save product details.";
-      setError(msg);
-    }
+    setProductModal({ open: true, mode: "ADD", scope: targetScope, product: null });
   };
 
   const handleDelete = async (id: string, name: string) => {
@@ -750,22 +449,44 @@ export default function InventoryPage() {
 
   return (
     <div className="space-y-6">
-      {/* Top bar */}
-      <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950/90 rounded-2xl p-6 shadow-lg border border-slate-800 text-white space-y-4">
+      {/* Top bar — switches cleanly between Exclusive Company Catalog & Exclusive PCD Model */}
+      <div
+        className={`rounded-2xl p-6 shadow-lg border border-slate-800 text-white space-y-4 ${
+          inventoryTab === "PCD" && isAdmin
+            ? "bg-gradient-to-br from-slate-900 via-emerald-950/90 to-slate-900"
+            : "bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950/90"
+        }`}
+      >
         <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
           <div className="flex items-start gap-3.5">
-            <div className="bg-indigo-600 p-3 rounded-xl text-white shadow-lg shadow-indigo-600/30 shrink-0">
-              <Package size={22} />
+            <div
+              className={`p-3 rounded-xl text-white shadow-lg shrink-0 ${
+                inventoryTab === "PCD" && isAdmin
+                  ? "bg-emerald-600 shadow-emerald-600/30"
+                  : "bg-indigo-600 shadow-indigo-600/30"
+              }`}
+            >
+              {inventoryTab === "PCD" && isAdmin ? <Scale size={22} /> : <Package size={22} />}
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-2xl font-display font-bold tracking-tight">Central Product Inventory</h1>
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-indigo-500/20 text-indigo-200 border border-indigo-400/30">
-                  PTR Billing Only
+                <h1 className="text-2xl font-display font-bold tracking-tight">
+                  {inventoryTab === "PCD" && isAdmin ? "PCD Franchise Model & Exclusive Stock" : "Central Product Inventory"}
+                </h1>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border ${
+                    inventoryTab === "PCD" && isAdmin
+                      ? "bg-emerald-500/20 text-emerald-200 border-emerald-400/30"
+                      : "bg-indigo-500/20 text-indigo-200 border-indigo-400/30"
+                  }`}
+                >
+                  {inventoryTab === "PCD" && isAdmin ? "Exclusive PCD Pool · DMS Legal" : "PTR Billing Only"}
                 </span>
               </div>
               <p className="text-xs text-slate-300 mt-1">
-                Know every medicine&apos;s formula, stock (strips &amp; boxes), PTR pricing, and real profit after free schemes.
+                {inventoryTab === "PCD" && isAdmin
+                  ? "Strictly isolated PCD catalog, net franchise rates, monopoly partner allocations, DMS legal vault & GST dispatches."
+                  : "Know every medicine's formula, stock (strips & boxes), PTR pricing, and real profit after free schemes."}
               </p>
             </div>
           </div>
@@ -773,73 +494,182 @@ export default function InventoryPage() {
           <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto lg:justify-end">
             <button
               type="button"
-              onClick={fetchProducts}
+              onClick={() => (inventoryTab === "PCD" ? setPcdRefreshKey((k) => k + 1) : fetchProducts())}
               className="px-3 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-              title="Refresh inventory list"
+              title="Refresh active inventory list"
             >
               <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
               <span className="hidden sm:inline">Refresh</span>
             </button>
-            {products.length > 0 && (
+            {inventoryTab === "PCD" && isAdmin ? (
               <DownloadFormatDropdown
-                buttonLabel="Download Report"
-                scopeNote={
-                  isAdmin
-                    ? `${exportProductsList.length} medicine${exportProductsList.length === 1 ? "" : "s"} · Full Stock, Clinical & Profit Analysis`
-                    : `${exportProductsList.length} medicine${exportProductsList.length === 1 ? "" : "s"} · Catalog & Clinical Dossier`
+                buttonLabel="Download PCD Report"
+                scopeNote={`Exclusive PCD Report · ${pcdOverview?.products.length ?? 0} PCD SKUs (Company Stock Excluded)`}
+                onExcel={() =>
+                  downloadPcdExcel({
+                    products: pcdOverview?.products ?? [],
+                    agreements: pcdOverview?.agreements ?? [],
+                    dispatches: pcdOverview?.dispatches ?? [],
+                  })
                 }
-                onExcel={() => downloadInventoryExcel(exportProductsList, isAdmin)}
-                onCsv={() => downloadInventoryCsv(exportProductsList, isAdmin)}
-                onHtml={() => downloadInventoryHtml(exportProductsList, isAdmin)}
-                onPdf={() => printInventoryPdf(exportProductsList, isAdmin)}
-                onJson={() => downloadInventoryJson(exportProductsList, isAdmin)}
+                onCsv={() =>
+                  downloadPcdCsv({
+                    products: pcdOverview?.products ?? [],
+                    agreements: pcdOverview?.agreements ?? [],
+                    dispatches: pcdOverview?.dispatches ?? [],
+                  })
+                }
+                onHtml={() =>
+                  downloadPcdHtml({
+                    products: pcdOverview?.products ?? [],
+                    agreements: pcdOverview?.agreements ?? [],
+                    dispatches: pcdOverview?.dispatches ?? [],
+                  })
+                }
+                onPdf={() =>
+                  printPcdPdf({
+                    products: pcdOverview?.products ?? [],
+                    agreements: pcdOverview?.agreements ?? [],
+                    dispatches: pcdOverview?.dispatches ?? [],
+                  })
+                }
+                onJson={() =>
+                  downloadPcdJson({
+                    products: pcdOverview?.products ?? [],
+                    agreements: pcdOverview?.agreements ?? [],
+                    dispatches: pcdOverview?.dispatches ?? [],
+                  })
+                }
               />
+            ) : (
+              products.length > 0 && (
+                <DownloadFormatDropdown
+                  buttonLabel="Download Report"
+                  scopeNote={
+                    isAdmin
+                      ? `${exportProductsList.length} medicine${exportProductsList.length === 1 ? "" : "s"} · Full Stock, Clinical & Profit Analysis`
+                      : `${exportProductsList.length} medicine${exportProductsList.length === 1 ? "" : "s"} · Catalog & Clinical Dossier`
+                  }
+                  onExcel={() => downloadInventoryExcel(exportProductsList, isAdmin)}
+                  onCsv={() => downloadInventoryCsv(exportProductsList, isAdmin)}
+                  onHtml={() => downloadInventoryHtml(exportProductsList, isAdmin)}
+                  onPdf={() => printInventoryPdf(exportProductsList, isAdmin)}
+                  onJson={() => downloadInventoryJson(exportProductsList, isAdmin)}
+                />
+              )
             )}
             {canManage && (
-              <button
-                type="button"
-                onClick={handleOpenAdd}
-                className="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-lg shadow-indigo-600/25"
-              >
-                <Plus size={16} /> Add Product
-              </button>
+              <>
+                <Link
+                  href={inventoryTab === "PCD" && isAdmin ? "/purchases?scope=PCD" : "/purchases?scope=COMPANY"}
+                  className="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-indigo-200 px-3.5 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <Receipt size={15} /> Load Purchase Bill
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => handleOpenAdd(inventoryTab === "PCD")}
+                  className={`text-white px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors shadow-lg ${
+                    inventoryTab === "PCD" && isAdmin
+                      ? "bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/25"
+                      : "bg-indigo-600 hover:bg-indigo-500 shadow-indigo-600/25"
+                  }`}
+                >
+                  <Plus size={16} /> {inventoryTab === "PCD" && isAdmin ? "Add PCD Product" : "Add Product"}
+                </button>
+              </>
             )}
           </div>
         </div>
 
-        {/* Crisp live banner status strip */}
-        <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-800/80 text-[11px]">
-          <span className="px-2.5 py-1 rounded-lg bg-slate-800/90 border border-slate-700/80 text-slate-200 font-semibold">
-            {products.length} Active Medicine{products.length === 1 ? "" : "s"}
-          </span>
-          {searchQuery.trim() && (
-            <span className="px-2.5 py-1 rounded-lg bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 font-semibold">
-              Filtered View: {filteredProducts.length} shown (exports match filter)
+        {/* Crisp live banner status strip — Strictly Isolated per Tab */}
+        {inventoryTab === "PCD" && isAdmin ? (
+          <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-emerald-800/60 text-[11px]">
+            <span className="px-2.5 py-1 rounded-lg bg-slate-800/90 border border-slate-700/80 text-slate-200 font-semibold">
+              {pcdOverview?.kpis.totalSkus ?? 0} Exclusive PCD SKU{(pcdOverview?.kpis.totalSkus ?? 0) === 1 ? "" : "s"}
             </span>
-          )}
-          {isAdmin && portfolioSummary && (
-            <>
-              <span className="px-2.5 py-1 rounded-lg bg-slate-800/90 border border-slate-700/80 text-slate-200 font-semibold">
-                {portfolioSummary.totalStrips.toLocaleString("en-IN")} Strips ({portfolioSummary.totalBoxes.toFixed(1)} Boxes)
+            <span className="px-2.5 py-1 rounded-lg bg-slate-800/90 border border-slate-700/80 text-slate-200 font-semibold">
+              {(pcdOverview?.kpis.totalPcdStockUnits ?? 0).toLocaleString("en-IN")} PCD Strips ({(pcdOverview?.kpis.totalPcdStockBoxes ?? 0).toLocaleString("en-IN")} Boxes)
+            </span>
+            <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-bold">
+              Monopoly Zones: {pcdOverview?.kpis.activeMonopolyAgreements ?? 0}
+            </span>
+            <span className="px-2.5 py-1 rounded-lg bg-sky-500/15 border border-sky-500/30 text-sky-300 font-bold">
+              Potential PCD Margin: {currency(pcdOverview?.kpis.totalPcdPotentialProfit ?? 0)}
+            </span>
+            <span className="px-2.5 py-1 rounded-lg bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 font-semibold">
+              Deposits Held: {currency(pcdOverview?.kpis.totalSecurityDeposits ?? 0)}
+            </span>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-800/80 text-[11px]">
+            <span className="px-2.5 py-1 rounded-lg bg-slate-800/90 border border-slate-700/80 text-slate-200 font-semibold">
+              {products.length} Active Medicine{products.length === 1 ? "" : "s"}
+            </span>
+            {searchQuery.trim() && (
+              <span className="px-2.5 py-1 rounded-lg bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 font-semibold">
+                Filtered View: {filteredProducts.length} shown (exports match filter)
               </span>
-              <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-bold">
-                Realized Profit: {currency(portfolioSummary.realizedProfit)}
-              </span>
-              <span className="px-2.5 py-1 rounded-lg bg-sky-500/15 border border-sky-500/30 text-sky-300 font-bold">
-                Potential Stock Profit @ PTR: {currency(portfolioSummary.totalPotentialProfit)}
-              </span>
-              {portfolioSummary.lowStockCount > 0 && (
-                <span className="px-2.5 py-1 rounded-lg bg-rose-500/20 border border-rose-500/30 text-rose-200 font-bold">
-                  {portfolioSummary.lowStockCount} Low Stock Alert{portfolioSummary.lowStockCount === 1 ? "" : "s"}
+            )}
+            {isAdmin && portfolioSummary && (
+              <>
+                <span className="px-2.5 py-1 rounded-lg bg-slate-800/90 border border-slate-700/80 text-slate-200 font-semibold">
+                  {portfolioSummary.totalStrips.toLocaleString("en-IN")} Strips ({portfolioSummary.totalBoxes.toFixed(1)} Boxes)
                 </span>
-              )}
-            </>
-          )}
-        </div>
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-bold">
+                  Realized Profit: {currency(portfolioSummary.realizedProfit)}
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-sky-500/15 border border-sky-500/30 text-sky-300 font-bold">
+                  Potential Stock Profit @ PTR: {currency(portfolioSummary.totalPotentialProfit)}
+                </span>
+                {portfolioSummary.lowStockCount > 0 && (
+                  <span className="px-2.5 py-1 rounded-lg bg-rose-500/20 border border-rose-500/30 text-rose-200 font-bold">
+                    {portfolioSummary.lowStockCount} Low Stock Alert{portfolioSummary.lowStockCount === 1 ? "" : "s"}
+                  </span>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        {/* Workspace Mode Tabs inside Central Product Inventory Window (Admin) */}
+        {isAdmin && (
+          <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-800/80" role="tablist" aria-label="Central Inventory Modes">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={inventoryTab === "CATALOG"}
+              onClick={() => setInventoryTab("CATALOG")}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                inventoryTab === "CATALOG"
+                  ? "bg-indigo-600 text-white shadow-lg shadow-indigo-600/30"
+                  : "bg-slate-800/80 text-slate-300 hover:bg-slate-700 hover:text-white"
+              }`}
+            >
+              <Package size={14} /> Catalog &amp; PTR Stock
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={inventoryTab === "PCD"}
+              onClick={() => setInventoryTab("PCD")}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                inventoryTab === "PCD"
+                  ? "bg-emerald-600 text-white shadow-lg shadow-emerald-600/30"
+                  : "bg-slate-800/80 text-slate-300 hover:bg-slate-700 hover:text-white"
+              }`}
+            >
+              <Scale size={14} /> PCD Franchise Model
+              <span className="text-[10px] px-1.5 py-0.2 rounded bg-white/15 font-mono">
+                Exclusive · DMS Legal
+              </span>
+            </button>
+          </div>
+        )}
       </div>
 
       {error && (
-        <div className="bg-rose-950/40 border border-rose-800 text-rose-300 px-4 py-3 rounded-xl flex items-center gap-2 text-xs">
+        <div role="alert" className="bg-rose-950/40 border border-rose-800 text-rose-300 px-4 py-3 rounded-xl flex items-center gap-2 text-xs">
           <ShieldAlert size={16} className="shrink-0" />
           <span>{error}</span>
         </div>
@@ -850,6 +680,18 @@ export default function InventoryPage() {
           <span>{success}</span>
         </div>
       )}
+
+      {inventoryTab === "PCD" && isAdmin ? (
+        <PcdInventoryTab
+          onStockChanged={fetchProducts}
+          onOverviewLoaded={setPcdOverview}
+          onAddProduct={() => handleOpenAdd(true)}
+          onEditProduct={handleOpenEditPcd}
+          refreshKey={pcdRefreshKey}
+          initialSubView={pcdSubView}
+        />
+      ) : (
+        <>
 
       {/* MR personal sample-carry stock */}
       {role === "MR" && (
@@ -1051,12 +893,10 @@ export default function InventoryPage() {
         </div>
       )}
 
-      {/* Main Grid: List and Add/Edit Form */}
+      {/* Main Grid: Catalog List */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Table List */}
-        <div className={`bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col ${
-          editingProduct || isAdding ? "lg:col-span-8" : "lg:col-span-12"
-        }`}>
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col lg:col-span-12">
           {/* Table Search & View Switcher */}
           <div className="p-4 border-b border-slate-100 bg-slate-50/50 flex flex-wrap justify-between items-center gap-3">
             <div className="relative w-full max-w-xs">
@@ -1114,9 +954,7 @@ export default function InventoryPage() {
                   No products found.
                 </div>
               ) : (
-                <div className={`grid grid-cols-1 gap-4 ${
-                  editingProduct || isAdding ? "md:grid-cols-2" : "md:grid-cols-2 xl:grid-cols-3"
-                }`}>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
                   {filteredProducts.map((p) => {
                     const cost = rowCost(p);
                     const ptrValue = Number(p.ptr || p.price || 0);
@@ -1579,382 +1417,6 @@ export default function InventoryPage() {
           </div>
           )}
         </div>
-
-        {/* Add/Edit Side Form */}
-        {(editingProduct || isAdding) && (
-          <div className="lg:col-span-4 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col self-start">
-            <div className="p-4 border-b border-slate-100 bg-slate-50/50 flex justify-between items-center">
-              <h2 className="text-xs font-bold text-slate-800">
-                {isAdding ? "Add New Product" : "Edit Product Catalog"}
-              </h2>
-              <button
-                onClick={() => {
-                  setEditingProduct(null);
-                  setIsAdding(false);
-                }}
-                className="text-slate-400 hover:text-slate-700"
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <form onSubmit={handleSubmit} className="p-4 space-y-4 text-xs">
-              <div className="space-y-1">
-                <label className="font-semibold text-slate-600">Product Name</label>
-                <input
-                  type="text"
-                  required
-                  value={formData.name}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  placeholder="e.g. Pancloc-40"
-                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-indigo-500"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="font-semibold text-slate-600">SKU Code</label>
-                  <input
-                    type="text"
-                    required
-                    disabled={!!editingProduct}
-                    value={formData.sku}
-                    onChange={(e) => setFormData({ ...formData, sku: e.target.value })}
-                    placeholder="e.g. PAN-40MG-10"
-                    className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-indigo-500 disabled:bg-slate-50 disabled:text-slate-400"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="font-semibold text-slate-600">Pack Size</label>
-                  <input
-                    type="text"
-                    value={formData.packSize}
-                    onChange={(e) => setFormData({ ...formData, packSize: e.target.value })}
-                    placeholder="e.g. 10 tablets"
-                    className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-indigo-500"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="font-semibold text-slate-600">Molecule / Composition</label>
-                  <input
-                    type="text"
-                    value={formData.composition}
-                    onChange={(e) => setFormData({ ...formData, composition: e.target.value })}
-                    placeholder="e.g. Pantoprazole"
-                    className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-indigo-500"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="font-semibold text-slate-600">Therapy Segment</label>
-                  <input
-                    type="text"
-                    value={formData.therapySegment}
-                    onChange={(e) => setFormData({ ...formData, therapySegment: e.target.value })}
-                    placeholder="e.g. Gastroenterology"
-                    className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-indigo-500"
-                  />
-                </div>
-              </div>
-
-              {/* Manual Medicine Pricing Inputs */}
-              <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200/80 space-y-3">
-                <div className="flex items-center justify-between border-b border-slate-200/80 pb-2">
-                  <div className="flex items-center gap-1.5">
-                    <div className="p-1 rounded-lg bg-indigo-100 text-indigo-700">
-                      <Calculator size={14} />
-                    </div>
-                    <div>
-                      <span className="font-bold text-slate-800 text-xs block">
-                        Manual Medicine Pricing
-                      </span>
-                      <span className="text-[10px] text-slate-500">
-                        Set MRP, PTR, &amp; Purchase Rate manually
-                      </span>
-                    </div>
-                  </div>
-                  <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 border border-indigo-200">
-                    Manual Entry
-                  </span>
-                </div>
-
-                {/* Quick Chemist Margin Preset Selector */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[10px]">
-                    <span className="font-semibold text-slate-600">Chemist / Retailer Margin Preset:</span>
-                    <span className="font-bold text-indigo-600">
-                      {formData.mrp > 0 ? round2(((formData.mrp - formData.ptr) / formData.mrp) * 100) : 0}% off MRP
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {[15, 20, 25, 30].map((pct) => (
-                      <button
-                        key={pct}
-                        type="button"
-                        onClick={() => handleApplyChemistPreset(pct)}
-                        className={`flex-1 py-1 px-1 text-[10px] font-bold rounded-lg transition-all cursor-pointer border ${
-                          formData.chemistMarginPct === pct
-                            ? "bg-indigo-600 text-white border-indigo-600 shadow-sm"
-                            : "bg-white text-slate-600 border-slate-200 hover:bg-slate-100"
-                        }`}
-                      >
-                        {pct}% {pct === 20 && "(Std)"}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* 3 Manual Numeric Fields: MRP, PTR, Purchase Rate */}
-                <div className="grid grid-cols-3 gap-2 pt-1">
-                  <div className="space-y-1 bg-white p-2 rounded-xl border border-indigo-200 shadow-xs">
-                    <label className="font-bold text-indigo-950 text-[10px] block">
-                      MRP (₹)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      required
-                      value={formData.mrp || ""}
-                      onChange={(e) => setFormData({ ...formData, mrp: Number(e.target.value) })}
-                      placeholder="0.00"
-                      className="w-full bg-indigo-50/50 border border-indigo-300 rounded-lg px-2 py-1 text-right font-black text-xs text-indigo-900 focus:outline-none focus:border-indigo-500"
-                    />
-                    <span className="text-[8px] text-slate-400 block text-right">Max Retail</span>
-                  </div>
-
-                  <div className="space-y-1 bg-white p-2 rounded-xl border border-slate-200 shadow-xs">
-                    <label className="font-bold text-slate-800 text-[10px] block">
-                      PTR (₹)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      required
-                      value={formData.ptr || ""}
-                      onChange={(e) => setFormData({ ...formData, ptr: Number(e.target.value) })}
-                      placeholder="0.00"
-                      className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 text-right font-black text-xs text-slate-900 focus:outline-none focus:border-indigo-500"
-                    />
-                    <span className="text-[8px] text-slate-400 block text-right">To Retailer</span>
-                  </div>
-
-                  <div className="space-y-1 bg-white p-2 rounded-xl border border-emerald-200 shadow-xs">
-                    <label className="font-bold text-emerald-950 text-[10px] block">
-                      Cost Basis (₹)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      required
-                      value={formData.purchaseRate || ""}
-                      onChange={(e) => setFormData({ ...formData, purchaseRate: Number(e.target.value) })}
-                      placeholder="0.00"
-                      className="w-full bg-emerald-50/50 border border-emerald-300 rounded-lg px-2 py-1 text-right font-black text-xs text-emerald-900 focus:outline-none focus:border-emerald-600"
-                    />
-                    <span className="text-[8px] text-emerald-600 font-medium block text-right">Purchase Rate</span>
-                  </div>
-                </div>
-
-                {/* Box Rate to Strip Converter Helper */}
-                <div className="bg-white p-2 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-1 text-[10px]">
-                  <span className="text-slate-600 font-medium">Box/Pack Rate:</span>
-                  <div className="flex items-center gap-1">
-                    <span className="text-slate-400">₹</span>
-                    <input
-                      type="number"
-                      step="0.01"
-                      placeholder="Box ₹"
-                      value={formData.boxRate}
-                      onChange={(e) => setFormData({ ...formData, boxRate: e.target.value })}
-                      className="w-16 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 text-right font-medium text-[10px]"
-                    />
-                    <span className="text-slate-400">÷</span>
-                    <input
-                      type="number"
-                      placeholder="Units"
-                      value={formData.packUnits}
-                      onChange={(e) => setFormData({ ...formData, packUnits: e.target.value })}
-                      className="w-12 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 text-center font-medium text-[10px]"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleApplyBoxRate}
-                      className="px-2 py-0.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded text-[9px] cursor-pointer"
-                    >
-                      Set Cost
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Manual Inventory Stock & Batch Details */}
-              <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200/80 space-y-3">
-                <div className="flex items-center justify-between border-b border-slate-200/80 pb-2">
-                  <div className="flex items-center gap-1.5">
-                    <div className="p-1 rounded-lg bg-emerald-100 text-emerald-700">
-                      <Package size={14} />
-                    </div>
-                    <span className="font-bold text-slate-800 text-xs">
-                      Medicine Inventory &amp; Batch Setup
-                    </span>
-                  </div>
-                  <span className="text-[9px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full border border-emerald-200">
-                    Stock &amp; Batches
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label className="font-semibold text-slate-700">Stock Qty (Warehouse)</label>
-                    <input
-                      type="number"
-                      required
-                      min={0}
-                      value={formData.stockQty}
-                      onChange={(e) => setFormData({ ...formData, stockQty: Number(e.target.value) })}
-                      placeholder="0"
-                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-bold focus:outline-none focus:border-indigo-500"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="font-semibold text-slate-700">Batch Number</label>
-                    <input
-                      type="text"
-                      value={formData.currentBatchNo}
-                      onChange={(e) => setFormData({ ...formData, currentBatchNo: e.target.value })}
-                      placeholder="e.g. B-2026-09"
-                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-indigo-500"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label className="font-semibold text-slate-600">Manufacturing Date</label>
-                    <input
-                      type="date"
-                      value={formData.currentMfgDate}
-                      onChange={(e) => setFormData({ ...formData, currentMfgDate: e.target.value })}
-                      className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-indigo-500"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="font-semibold text-slate-600">Expiry Date</label>
-                    <input
-                      type="date"
-                      value={formData.currentExpDate}
-                      onChange={(e) => setFormData({ ...formData, currentExpDate: e.target.value })}
-                      className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-indigo-500"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <label className="font-semibold text-slate-600">HSN Code</label>
-                    <input
-                      type="text"
-                      value={formData.hsnCode}
-                      onChange={(e) => setFormData({ ...formData, hsnCode: e.target.value })}
-                      placeholder="e.g. 30049099"
-                      className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-indigo-500"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="font-semibold text-slate-600">GST Rate (%)</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min={0}
-                      max={100}
-                      value={formData.gstPct}
-                      onChange={(e) => setFormData({ ...formData, gstPct: Number(e.target.value) })}
-                      placeholder="e.g. 5"
-                      className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-slate-800 focus:outline-none focus:border-indigo-500"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Multi-Agent Live Status Telemetry Grid */}
-              <div className="p-3 bg-gradient-to-br from-slate-900 via-slate-850 to-indigo-950 text-white rounded-2xl space-y-2.5 shadow-md">
-                <div className="flex items-center justify-between border-b border-white/10 pb-2">
-                  <div className="flex items-center gap-1.5">
-                    <Sparkles size={14} className="text-amber-400 animate-pulse" />
-                    <span className="font-bold text-xs">Multi-Agent Status Telemetry</span>
-                  </div>
-                  <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                    4 Agents Active
-                  </span>
-                </div>
-
-                {/* 2x2 Agent Telemetry Grid */}
-                {(() => {
-                  const agentReport = ProductPricingAgentsService.calculatePricing({
-                    mrp: formData.mrp,
-                    ptr: formData.ptr,
-                    purchaseRate: formData.purchaseRate,
-                    chemistMarginPct: formData.chemistMarginPct,
-                    autoCalculate: false,
-                  });
-
-                  return (
-                    <>
-                      <div className="grid grid-cols-2 gap-1.5 text-[10px]">
-                        {agentReport.agents.map((ag) => (
-                          <div
-                            key={ag.id}
-                            className="p-2 rounded-xl bg-white/10 border border-white/10 space-y-1 backdrop-blur-xs"
-                          >
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="font-bold text-white text-[10px] truncate">{ag.name}</span>
-                              <span
-                                className={`text-[8px] font-black px-1.5 py-0.2 rounded-full shrink-0 ${
-                                  ag.status === "ONLINE" || ag.status === "SYNCED" || ag.status === "AUDITED"
-                                    ? "bg-emerald-500/30 text-emerald-300 border border-emerald-400/40"
-                                    : "bg-rose-500/30 text-rose-300 border border-rose-400/40"
-                                }`}
-                              >
-                                {ag.status}
-                              </span>
-                            </div>
-                            <p className="text-[8.5px] text-slate-300 leading-tight line-clamp-2">{ag.summary}</p>
-                          </div>
-                        ))}
-                      </div>
-
-                      <div className="pt-2 border-t border-white/10 flex items-center justify-between text-[10px]">
-                        <div className="flex items-center gap-1">
-                          {agentReport.hierarchyValid ? (
-                            <span className="text-emerald-400 font-bold flex items-center gap-1">
-                              <CheckCircle2 size={12} /> Hierarchy Valid: Cost &lt; PTR &lt; MRP
-                            </span>
-                          ) : (
-                            <span className="text-rose-400 font-bold flex items-center gap-1">
-                              <AlertTriangle size={12} /> Inverted Price Hazard
-                            </span>
-                          )}
-                        </div>
-                        <span className="text-slate-300 font-medium">
-                          Valuation: <strong className="text-amber-300">₹{(formData.stockQty * formData.purchaseRate).toLocaleString('en-IN')}</strong>
-                        </span>
-                      </div>
-                    </>
-                  );
-                })()}
-              </div>
-
-              <button
-                type="submit"
-                className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-semibold py-2.5 rounded-xl cursor-pointer transition-colors shadow-md text-center block mt-6"
-              >
-                {isAdding ? "Create Product Entry" : "Save Changes"}
-              </button>
-            </form>
-          </div>
-        )}
       </div>
 
       {/* Admin/ASM: give stock to an MR */}
@@ -2142,28 +1604,68 @@ export default function InventoryPage() {
           </div>
         </div>
       )}
+        </>
+      )}
+
+      <ProductFormModal
+        open={productModal.open}
+        mode={productModal.mode}
+        scope={productModal.scope}
+        isAdmin={isAdmin}
+        initialProduct={productModal.product}
+        onClose={() => setProductModal((prev) => ({ ...prev, open: false }))}
+        onSaved={(msg, savedScope) => {
+          setSuccess(msg);
+          if (savedScope === "PCD") {
+            setPcdRefreshKey((k) => k + 1);
+          } else {
+            setSearchQuery("");
+            fetchProducts();
+          }
+        }}
+      />
     </div>
   );
 }
 
 interface Movement {
   id: string;
-  type: "ORDER_DEDUCTION" | "MANUAL_ADJUSTMENT" | "RESTOCK";
+  type: "ORDER_DEDUCTION" | "MANUAL_ADJUSTMENT" | "RESTOCK" | "PCD_DISPATCH" | "PURCHASE_GRN";
   delta: number;
   quantityAfter: number;
+  unitCost?: number | null;
   note: string | null;
   createdAt: string;
   employee: { firstName: string; lastName: string } | null;
+  batch?: { batchNo: string; manufacturerName: string | null; expLabelRaw: string | null } | null;
+}
+
+interface BatchLotRow {
+  id: string;
+  batchNo: string;
+  manufacturerName: string | null;
+  expLabelRaw: string | null;
+  expDate: string | null;
+  qtyReceived: number;
+  freeQtyReceived: number;
+  qtyRemaining: number;
+  purchaseRate: number | string;
+  oldMrp?: number | string | null;
+  mrp: number | string;
+  purchaseInvoice?: { invoiceNo: string; invoiceDate: string; supplier?: { name: string } | null } | null;
 }
 
 const MOVEMENT_LABEL: Record<Movement["type"], string> = {
   ORDER_DEDUCTION: "Order Sold",
   MANUAL_ADJUSTMENT: "Manual Edit",
   RESTOCK: "Restock",
+  PCD_DISPATCH: "PCD Dispatch",
+  PURCHASE_GRN: "Purchase GRN",
 };
 
 function MovementLedgerBody({ productId }: { productId: string }) {
   const [movements, setMovements] = useState<Movement[]>([]);
+  const [batches, setBatches] = useState<BatchLotRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [ledgerSearch, setLedgerSearch] = useState("");
 
@@ -2172,7 +1674,10 @@ function MovementLedgerBody({ productId }: { productId: string }) {
     setLoading(true);
     apiClient
       .get(`/api/products/${productId}/movements`)
-      .then((res) => setMovements(res.data.data.movements ?? []))
+      .then((res) => {
+        setMovements(res.data.data.movements ?? []);
+        setBatches(res.data.data.batches ?? []);
+      })
       .catch((err) => console.error("Failed to load stock history:", err))
       .finally(() => setLoading(false));
   }, [productId]);
@@ -2206,7 +1711,35 @@ function MovementLedgerBody({ productId }: { productId: string }) {
 
   return (
     <div>
-      <div className="p-3 bg-slate-50/70 border-b border-slate-100 sticky top-0 z-20">
+      <div className="p-3 bg-slate-50/70 border-b border-slate-100 sticky top-0 z-20 space-y-2">
+        {batches.length > 0 && (
+          <div className="rounded-xl border border-indigo-200 bg-white p-2.5 space-y-1.5">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-800">
+              Inward Batch Lots ({batches.length})
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[10px]">
+              {batches.slice(0, 6).map((b) => (
+                <div key={b.id} className="rounded-lg bg-slate-50 border border-slate-200 px-2 py-1 flex justify-between">
+                  <div>
+                    <span className="font-mono font-bold text-slate-900">{b.batchNo}</span>
+                    {b.manufacturerName && <span className="text-slate-500"> · {b.manufacturerName}</span>}
+                    <div className="text-slate-500">
+                      Exp: {b.expLabelRaw || b.expDate?.slice(0, 10) || "—"}
+                      {b.purchaseInvoice?.invoiceNo && ` · Bill ${b.purchaseInvoice.invoiceNo}`}
+                    </div>
+                  </div>
+                  <div className="text-right tabular-nums">
+                    <div className="font-bold text-slate-800">
+                      {b.qtyReceived}
+                      {b.freeQtyReceived > 0 ? `+${b.freeQtyReceived}` : ""}
+                    </div>
+                    <div className="text-slate-500">MRP ₹{Number(b.mrp || 0).toFixed(2)}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         <ScrollSearchBar
           value={ledgerSearch}
           onChange={setLedgerSearch}
@@ -2244,7 +1777,7 @@ function MovementLedgerBody({ productId }: { productId: string }) {
                     className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                       m.type === "ORDER_DEDUCTION"
                         ? "bg-blue-50 text-blue-700"
-                        : m.type === "RESTOCK"
+                        : m.type === "RESTOCK" || m.type === "PURCHASE_GRN"
                         ? "bg-emerald-50 text-emerald-700"
                         : "bg-amber-50 text-amber-700"
                     }`}

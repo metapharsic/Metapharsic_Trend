@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { BarChart3, KeyRound, Calculator, Zap, FileSpreadsheet } from "lucide-react";
+import { BarChart3, KeyRound, Calculator, Zap, FileSpreadsheet, Scale } from "lucide-react";
 import { ExecutiveKpiDashboard } from "@/components/executive-kpi-dashboard";
 import { AdminUserPasswords } from "@/components/admin/admin-user-passwords";
 import { AdminPtrCalculator } from "@/components/admin/admin-ptr-calculator";
@@ -64,6 +64,14 @@ export default function AdminDashboardPage() {
           <KeyRound size={15} />
           <span>Staff &amp; Passwords</span>
         </button>
+
+        <Link
+          href="/pcd"
+          className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold transition-all bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200"
+        >
+          <Scale size={15} />
+          <span>PCD Franchise &amp; Stock</span>
+        </Link>
 
         <Link
           href="/admin/system-config"

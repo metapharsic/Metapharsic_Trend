@@ -123,7 +123,7 @@ export const DEFAULT_CHART_OF_ACCOUNTS: Array<{
 export function buildTransactionInput(params: {
   date: Date;
   narration: string;
-  sourceType: "MANUAL" | "INVOICE" | "COLLECTION" | "EXPENSE" | "PAYROLL";
+  sourceType: "MANUAL" | "INVOICE" | "COLLECTION" | "EXPENSE" | "PAYROLL" | "PURCHASE_INVOICE";
   sourceId?: string;
   createdById?: string;
   lines: Array<{ accountId: string; debit?: number; credit?: number }>;
@@ -144,7 +144,7 @@ export function buildTransactionInput(params: {
   };
 }
 
-export type AutoPostSourceType = "INVOICE" | "COLLECTION" | "EXPENSE" | "PAYROLL";
+export type AutoPostSourceType = "INVOICE" | "COLLECTION" | "EXPENSE" | "PAYROLL" | "PURCHASE_INVOICE";
 
 /**
  * Deletes any previously auto-posted LedgerTransaction for a source record

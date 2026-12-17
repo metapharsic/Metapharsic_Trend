@@ -1,5 +1,5 @@
 import { db } from "@/lib/db";
-import { Role, DmsCategory, DmsStatus } from "@prisma/client";
+import { Role, DmsCategory, DmsStatus, PcdLegalDocType, DmsWorkflowStep, DmsWorkflowStatus } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
 import { ok, badRequest, apiError, created } from "@/lib/api-response";
 import { saveDmsFile } from "@/lib/upload";
@@ -17,6 +17,10 @@ async function getDocuments(req: AuthedRequest) {
     const search = searchParams.get("search") ?? "";
     const category = searchParams.get("category") ?? "All";
     const status = searchParams.get("status") ?? "All";
+    const distributorId = searchParams.get("distributorId")?.trim() || "";
+    const pcdAgreementId = searchParams.get("pcdAgreementId")?.trim() || "";
+    const legalDocType = searchParams.get("legalDocType")?.trim() || "";
+    const legalOnly = searchParams.get("legalOnly") === "true";
 
     const where: any = {
       status: { not: DmsStatus.Deleted },
@@ -26,6 +30,7 @@ async function getDocuments(req: AuthedRequest) {
       where.OR = [
         { title: { contains: search, mode: "insensitive" } },
         { id: { contains: search, mode: "insensitive" } },
+        { referenceNumber: { contains: search, mode: "insensitive" } },
       ];
     }
 
@@ -37,8 +42,30 @@ async function getDocuments(req: AuthedRequest) {
       where.status = status as DmsStatus;
     }
 
+    if (distributorId) where.distributorId = distributorId;
+    if (pcdAgreementId) where.pcdAgreementId = pcdAgreementId;
+    if (legalDocType && Object.values(PcdLegalDocType).includes(legalDocType as PcdLegalDocType)) {
+      where.legalDocType = legalDocType as PcdLegalDocType;
+    }
+    if (legalOnly) {
+      where.AND = [
+        {
+          OR: [
+            { legalDocType: { not: null } },
+            { pcdAgreementId: { not: null } },
+            { distributorId: { not: null } },
+            { category: { in: [DmsCategory.Legal, DmsCategory.Agreement, DmsCategory.Tax_KYC, DmsCategory.Regulatory_NOC, DmsCategory.License] } },
+          ],
+        },
+      ];
+    }
+
     const docs = await db.dmsDocument.findMany({
       where,
+      include: {
+        distributor: { select: { id: true, name: true } },
+        pcdAgreement: { select: { id: true, agreementNo: true } },
+      },
       orderBy: { createdAt: "desc" },
     });
 
@@ -56,6 +83,17 @@ async function getDocuments(req: AuthedRequest) {
       fileUrl: doc.fileUrl,
       fileName: doc.fileName,
       notes: doc.notes,
+      legalDocType: doc.legalDocType ?? null,
+      distributorId: doc.distributorId ?? null,
+      distributorName: doc.distributor?.name ?? null,
+      pcdAgreementId: doc.pcdAgreementId ?? null,
+      agreementNo: doc.pcdAgreement?.agreementNo ?? null,
+      referenceNumber: doc.referenceNumber ?? null,
+      executionDate: doc.executionDate ? doc.executionDate.toISOString().slice(0, 10) : null,
+      jurisdictionCity: doc.jurisdictionCity ?? null,
+      stampDutyPaid: doc.stampDutyPaid,
+      verifiedByLegal: doc.verifiedByLegal,
+      lockLegalDelete: doc.lockLegalDelete,
     }));
 
     return ok(formatted);
@@ -75,6 +113,15 @@ async function createDocument(req: AuthedRequest) {
     const status = (formData.get("status") as string) || "Active";
     const expiryDateStr = formData.get("expiryDate") as string | null;
     const description = formData.get("description") as string | null;
+    const distributorId = (formData.get("distributorId") as string | null)?.trim() || null;
+    const pcdAgreementId = (formData.get("pcdAgreementId") as string | null)?.trim() || null;
+    const legalDocTypeRaw = (formData.get("legalDocType") as string | null)?.trim() || null;
+    const referenceNumber = (formData.get("referenceNumber") as string | null)?.trim() || null;
+    const executionDateStr = (formData.get("executionDate") as string | null)?.trim() || null;
+    const jurisdictionCity = (formData.get("jurisdictionCity") as string | null)?.trim() || null;
+    const stampDutyPaid = formData.get("stampDutyPaid") === "true";
+    const verifiedByLegal = formData.get("verifiedByLegal") === "true";
+    const lockLegalDelete = formData.get("lockLegalDelete") === "true" || Boolean(legalDocTypeRaw);
 
     if (!title || !file) {
       return badRequest("Title and document file are required");
@@ -96,6 +143,11 @@ async function createDocument(req: AuthedRequest) {
       ? (status as DmsStatus)
       : DmsStatus.Active;
 
+    const validLegalDocType =
+      legalDocTypeRaw && Object.values(PcdLegalDocType).includes(legalDocTypeRaw as PcdLegalDocType)
+        ? (legalDocTypeRaw as PcdLegalDocType)
+        : null;
+
     const authorName = req.user.sub ? `User #${req.user.sub.slice(0, 8)}` : "System";
     const authorId = req.user.sub || null;
 
@@ -115,6 +167,15 @@ async function createDocument(req: AuthedRequest) {
           fileName: uploadRes.result.fileName,
           fileSize: BigInt(uploadRes.result.fileSize),
           notes: description || null,
+          distributorId,
+          pcdAgreementId,
+          legalDocType: validLegalDocType,
+          referenceNumber,
+          executionDate: executionDateStr ? new Date(executionDateStr) : null,
+          jurisdictionCity,
+          stampDutyPaid,
+          verifiedByLegal,
+          lockLegalDelete,
         },
       });
 
@@ -130,13 +191,27 @@ async function createDocument(req: AuthedRequest) {
         },
       });
 
+      if (validLegalDocType) {
+        await tx.dmsWorkflow.create({
+          data: {
+            id: `WF-${docId}`,
+            documentId: docId,
+            documentTitle: title,
+            currentStep: verifiedByLegal ? DmsWorkflowStep.Published : DmsWorkflowStep.Review,
+            assignedTo: "Admin Legal Compliance Desk",
+            dueDate: expiryDateStr ? new Date(expiryDateStr) : null,
+            status: verifiedByLegal ? DmsWorkflowStatus.Completed : DmsWorkflowStatus.In_Progress,
+          },
+        });
+      }
+
       await tx.dmsAuditTrail.create({
         data: {
           documentId: docId,
           action: "Created",
           userId: authorId,
           userName: authorName,
-          details: `Document "${title}" created and file uploaded (${uploadRes.result.fileName})`,
+          details: `Document "${title}" created${validLegalDocType ? ` [${validLegalDocType}]` : ""} and file uploaded (${uploadRes.result.fileName})`,
         },
       });
 

@@ -21,6 +21,18 @@ async function getOrders(req: AuthedRequest) {
     const from = searchParams.get("from")?.trim() || undefined;
     const to = searchParams.get("to")?.trim() || undefined;
     const unbilledOnly = searchParams.get("unbilledOnly") === "true";
+    const rawScope = searchParams.get("scope")?.toUpperCase();
+    if (rawScope === "PCD" && req.user.role !== Role.ADMIN) {
+      return apiError("FORBIDDEN", "Only Admin can access exclusive PCD orders", 403);
+    }
+    const scopeFilter: "COMPANY" | "PCD" | "ALL" =
+      req.user.role !== Role.ADMIN
+        ? "COMPANY"
+        : rawScope === "PCD"
+        ? "PCD"
+        : rawScope === "COMPANY"
+        ? "COMPANY"
+        : "ALL";
 
     const { page, limit } = PaginationSchema.parse({
       page: searchParams.get("page") ?? 1,
@@ -65,6 +77,11 @@ async function getOrders(req: AuthedRequest) {
       ...(territoryId ? { chemist: { territoryId } } : {}),
       ...(createdAtFilter.gte || createdAtFilter.lte ? { createdAt: createdAtFilter } : {}),
       ...(unbilledOnly ? { invoice: null, status: { not: "CANCELLED" } } : {}),
+      ...(scopeFilter === "PCD"
+        ? { items: { some: { product: { inventoryScope: "PCD" as const } } } }
+        : scopeFilter === "COMPANY"
+        ? { items: { none: { product: { inventoryScope: "PCD" as const } } } }
+        : {}),
       ...(search
         ? {
             OR: [
@@ -120,7 +137,7 @@ async function getOrders(req: AuthedRequest) {
             },
           },
           distributor: { select: { id: true, name: true } },
-          items: { include: { product: { select: { id: true, name: true, sku: true } } } },
+          items: { include: { product: { select: { id: true, name: true, sku: true, inventoryScope: true } } } },
           invoice: { select: { id: true, invoiceNo: true, amount: true, grandTotal: true, paid: true } },
         },
       }),
@@ -162,12 +179,17 @@ async function getOrders(req: AuthedRequest) {
       collectedByChemist.set(c.chemistId, (collectedByChemist.get(c.chemistId) ?? 0) + Number(c.amount));
     }
 
-    const ordersWithBalance = orders.map((o) => ({
-      ...o,
-      chemistOutstanding: o.chemistId
-        ? outstandingBalance(orderedByChemist.get(o.chemistId) ?? 0, collectedByChemist.get(o.chemistId) ?? 0)
-        : null,
-    }));
+    const ordersWithBalance = orders.map((o) => {
+      const hasPcdItem = o.items.some((it) => it.product?.inventoryScope === "PCD");
+      const hasCompanyItem = o.items.some((it) => it.product?.inventoryScope !== "PCD");
+      return {
+        ...o,
+        billingScope: hasPcdItem && hasCompanyItem ? "MIXED" : hasPcdItem ? "PCD" : "COMPANY",
+        chemistOutstanding: o.chemistId
+          ? outstandingBalance(orderedByChemist.get(o.chemistId) ?? 0, collectedByChemist.get(o.chemistId) ?? 0)
+          : null,
+      };
+    });
 
     return ok({ orders: ordersWithBalance, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }, statusCounts });
   } catch (err) {
@@ -182,7 +204,7 @@ async function createOrder(req: AuthedRequest) {
     const parsed = CreateOrderSchema.safeParse(body);
     if (!parsed.success) return badRequest("Validation error", parsed.error.flatten());
 
-    const { chemistId, distributorId, doctorId, items, lrNo, lrDate, cases, dueDate, transport, vehicleNo } = parsed.data;
+    const { chemistId, distributorId, doctorId, inventoryScope, items, lrNo, lrDate, cases, dueDate, transport, vehicleNo } = parsed.data;
 
     const [chemist, distributor] = await Promise.all([
       db.chemist.findUnique({ where: { id: chemistId } }),
@@ -192,11 +214,24 @@ async function createOrder(req: AuthedRequest) {
     if (!distributor) return notFound("Distributor not found");
 
     const productIds = items.map((i) => i.productId);
-    const products = await db.product.findMany({ where: { id: { in: productIds } } });
-    if (products.length !== items.length) {
+    const uniqueProductIds = Array.from(new Set(productIds));
+    const products = await db.product.findMany({
+      where: { id: { in: uniqueProductIds } },
+      include: { pcdTerm: true },
+    });
+    if (products.length !== uniqueProductIds.length) {
       return badRequest("One or more products could not be found");
     }
-    const priceMap = new Map(products.map((p) => [p.id, Number(p.ptr ?? p.price)]));
+    const hasPcd = products.some((p) => p.inventoryScope === "PCD");
+    if (hasPcd && req.user.role !== Role.ADMIN) {
+      return apiError("FORBIDDEN", "Only Admin can bill PCD-exclusive medicines.", 403);
+    }
+    const priceMap = new Map(
+      products.map((p) => [
+        p.id,
+        p.inventoryScope === "PCD" && p.pcdTerm ? Number(p.pcdTerm.pcdRate) : Number(p.ptr ?? p.price),
+      ])
+    );
     const productMap = new Map(products.map((p) => [p.id, p]));
 
     // Auto-apply the best qualifying discount scheme per line (Phase 2 Week 8 spec).
@@ -254,6 +289,7 @@ async function createOrder(req: AuthedRequest) {
         discountPct,
         gstPct,
         listPrice,
+        inventoryScope: product.inventoryScope,
       };
     });
 
@@ -290,7 +326,7 @@ async function createOrder(req: AuthedRequest) {
     const gstTotals = computeInvoiceTotals(
       lineItems.map((li) => ({ quantity: li.quantity, price: li.listPrice, discountPct: li.discountPct, gstPct: li.gstPct }))
     );
-    const orderItemsData = lineItems.map(({ listPrice, ...rest }) => rest);
+    const orderItemsData = lineItems.map(({ listPrice, inventoryScope: _scope, ...rest }) => rest);
 
     // Every booked order is a sale on credit — generate its invoice in the same
     // transaction so an order can never exist without one to collect against.
@@ -347,14 +383,15 @@ async function createOrder(req: AuthedRequest) {
           throw new Error(`Insufficient stock for product ${li.productId}`);
         }
         const updatedProduct = await tx.product.findUniqueOrThrow({ where: { id: li.productId } });
+        const isPcdLine = li.inventoryScope === "PCD";
         await tx.inventoryMovement.create({
           data: {
             productId: li.productId,
-            type: "ORDER_DEDUCTION",
+            type: isPcdLine ? "PCD_DISPATCH" : "ORDER_DEDUCTION",
             delta: -li.quantity,
             quantityAfter: updatedProduct.stockQty,
             employeeId: bookingEmployee?.id ?? null,
-            note: `Order ${createdOrder.id.slice(0, 8).toUpperCase()}`,
+            note: `${isPcdLine ? "PCD " : ""}Order ${createdOrder.id.slice(0, 8).toUpperCase()}`,
           },
         });
       }

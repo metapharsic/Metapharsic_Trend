@@ -59,6 +59,7 @@ export class AdminChemistMovementService {
                 select: {
                   id: true,
                   name: true,
+                  mobile: true,
                   subArea: true,
                   territoryId: true,
                   territory: { select: { name: true, region: true } },
@@ -116,6 +117,7 @@ export class AdminChemistMovementService {
           orderStatus: inv.order.status,
           chemistId: chem.id,
           chemistName: chem.name,
+          chemistPhone: chem.mobile ?? null,
           chemistArea: chem.subArea,
           territoryId: chem.territoryId,
           territoryName: chem.territory?.name ?? "Unassigned",
@@ -168,6 +170,7 @@ export class AdminChemistMovementService {
         if (q) {
           return (
             row.chemistName.toLowerCase().includes(q) ||
+            (row.chemistPhone || "").toLowerCase().includes(q) ||
             row.productName.toLowerCase().includes(q) ||
             row.sku.toLowerCase().includes(q) ||
             row.territoryName.toLowerCase().includes(q) ||

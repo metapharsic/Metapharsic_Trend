@@ -2,6 +2,7 @@
 const nextConfig = {
   experimental: {
     instrumentationHook: true,
+    serverComponentsExternalPackages: ["tesseract.js", "pdf-parse", "pdfjs-dist", "sharp"],
   },
 };
 

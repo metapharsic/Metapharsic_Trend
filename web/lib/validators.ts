@@ -173,6 +173,7 @@ export const CreateOrderSchema = z.object({
   chemistId: z.string().uuid(),
   distributorId: z.string().uuid(),
   doctorId: z.string().uuid().nullable().optional(),
+  inventoryScope: z.enum(["COMPANY", "PCD"]).optional(),
   items: z.array(
     z.object({
       productId: z.string().uuid(),

@@ -1,14 +1,27 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from 'react';
+import Link from 'next/link';
 import { 
   FileText, Folder, Upload, Search, Filter, Download, Trash2, Eye, File, 
   Clock, AlertCircle, CheckCircle, Plus, X, FileCheck, HardDrive, History, 
-  Workflow, BarChart3, FileSpreadsheet, Tag, Shield, RefreshCw 
+  Workflow, BarChart3, FileSpreadsheet, Tag, Shield, RefreshCw, Lock, Scale
 } from 'lucide-react';
 import { DocRecord, DocumentVersion, DocumentWorkflow, DocumentAuditTrail, DocumentStats, ExpiryNotificationItem } from '@/types/dms';
 import { generateExcelCsv, downloadFile } from '@/lib/excel-export';
 import { SearchableSelect } from '@/components/searchable-select';
+import { PCD_LEGAL_DOC_LABELS } from '@/lib/pcd-model';
+
+interface PcdRefOption {
+  id: string;
+  name: string;
+}
+interface PcdAgreementOption {
+  id: string;
+  agreementNo: string;
+  distributorId: string;
+  distributorName: string;
+}
 
 export const DocumentsView: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'DOCUMENTS' | 'VERSION_HISTORY' | 'WORKFLOW' | 'REPORTS'>('DOCUMENTS');
@@ -17,7 +30,13 @@ export const DocumentsView: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [selectedStatus, setSelectedStatus] = useState<string>('All');
+  const [legalOnly, setLegalOnly] = useState<boolean>(false);
+  const [selectedDistributorFilter, setSelectedDistributorFilter] = useState<string>('');
+  const [selectedAgreementFilter, setSelectedAgreementFilter] = useState<string>('');
   const [loading, setLoading] = useState(false);
+
+  const [pcdDistributors, setPcdDistributors] = useState<PcdRefOption[]>([]);
+  const [pcdAgreements, setPcdAgreements] = useState<PcdAgreementOption[]>([]);
 
   const [documents, setDocuments] = useState<DocRecord[]>([]);
   const [expiryNotifications, setExpiryNotifications] = useState<ExpiryNotificationItem[]>([]);
@@ -54,6 +73,14 @@ export const DocumentsView: React.FC = () => {
     status: string;
     expiryDate: string;
     description: string;
+    legalDocType: string;
+    distributorId: string;
+    pcdAgreementId: string;
+    referenceNumber: string;
+    jurisdictionCity: string;
+    stampDutyPaid: boolean;
+    verifiedByLegal: boolean;
+    lockLegalDelete: boolean;
   }>({
     title: '',
     category: 'SOP',
@@ -61,7 +88,15 @@ export const DocumentsView: React.FC = () => {
     version: '1.0',
     status: 'Active',
     expiryDate: '',
-    description: ''
+    description: '',
+    legalDocType: '',
+    distributorId: '',
+    pcdAgreementId: '',
+    referenceNumber: '',
+    jurisdictionCity: 'Hyderabad',
+    stampDutyPaid: false,
+    verifiedByLegal: false,
+    lockLegalDelete: false
   });
 
   const [workflows, setWorkflows] = useState<DocumentWorkflow[]>([]);
@@ -85,6 +120,22 @@ export const DocumentsView: React.FC = () => {
         console.error('Failed to parse token in DMS');
       }
     }
+    if (typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search);
+      const distId = sp.get('distributorId') || '';
+      const agId = sp.get('pcdAgreementId') || '';
+      if (sp.get('legalOnly') === 'true') {
+        setLegalOnly(true);
+      }
+      if (distId) {
+        setSelectedDistributorFilter(distId);
+        setLegalOnly(true);
+      }
+      if (agId) {
+        setSelectedAgreementFilter(agId);
+        setLegalOnly(true);
+      }
+    }
   }, []);
 
   // Data Fetching
@@ -92,13 +143,23 @@ export const DocumentsView: React.FC = () => {
     setLoading(true);
     try {
       const headers = getAuthHeaders();
-      const [docsRes, statsRes, verRes, wfRes, auditRes, notifRes] = await Promise.all([
-        fetch(`/api/dms?search=${encodeURIComponent(searchTerm)}&category=${encodeURIComponent(selectedCategory)}&status=${encodeURIComponent(selectedStatus)}`, { headers }),
+      const qs = new URLSearchParams({
+        search: searchTerm,
+        category: selectedCategory,
+        status: selectedStatus,
+      });
+      if (legalOnly) qs.set('legalOnly', 'true');
+      if (selectedDistributorFilter) qs.set('distributorId', selectedDistributorFilter);
+      if (selectedAgreementFilter) qs.set('pcdAgreementId', selectedAgreementFilter);
+
+      const [docsRes, statsRes, verRes, wfRes, auditRes, notifRes, pcdRes] = await Promise.all([
+        fetch(`/api/dms?${qs.toString()}`, { headers }),
         fetch('/api/dms/stats', { headers }),
         fetch('/api/dms/versions', { headers }),
         fetch('/api/dms/workflows', { headers }),
         fetch('/api/dms/audits', { headers }),
-        fetch('/api/dms/notifications', { headers })
+        fetch('/api/dms/notifications', { headers }),
+        fetch('/api/inventory/pcd', { headers }).catch(() => null),
       ]);
 
       if (docsRes.status === 403 || docsRes.status === 401) {
@@ -131,12 +192,23 @@ export const DocumentsView: React.FC = () => {
         const json = await notifRes.json();
         setExpiryNotifications(json.data?.notifications || []);
       }
+      if (pcdRes && pcdRes.ok) {
+        const json = await pcdRes.json();
+        const pcdData = json.data || {};
+        setPcdDistributors((pcdData.distributors || []).map((d: any) => ({ id: d.id, name: d.name })));
+        setPcdAgreements((pcdData.agreements || []).map((a: any) => ({
+          id: a.id,
+          agreementNo: a.agreementNo,
+          distributorId: a.distributorId,
+          distributorName: a.distributorName,
+        })));
+      }
     } catch (err) {
       console.error('Failed to load DMS data:', err);
     } finally {
       setLoading(false);
     }
-  }, [searchTerm, selectedCategory, selectedStatus]);
+  }, [searchTerm, selectedCategory, selectedStatus, legalOnly, selectedDistributorFilter, selectedAgreementFilter]);
 
   useEffect(() => {
     if (!isAccessDenied) {
@@ -222,6 +294,14 @@ export const DocumentsView: React.FC = () => {
       formData.append('status', newDoc.status);
       formData.append('expiryDate', newDoc.expiryDate);
       formData.append('description', newDoc.description);
+      if (newDoc.legalDocType) formData.append('legalDocType', newDoc.legalDocType);
+      if (newDoc.distributorId) formData.append('distributorId', newDoc.distributorId);
+      if (newDoc.pcdAgreementId) formData.append('pcdAgreementId', newDoc.pcdAgreementId);
+      if (newDoc.referenceNumber) formData.append('referenceNumber', newDoc.referenceNumber);
+      if (newDoc.jurisdictionCity) formData.append('jurisdictionCity', newDoc.jurisdictionCity);
+      formData.append('stampDutyPaid', String(newDoc.stampDutyPaid));
+      formData.append('verifiedByLegal', String(newDoc.verifiedByLegal));
+      formData.append('lockLegalDelete', String(newDoc.lockLegalDelete));
 
       const res = await fetch('/api/dms', {
         method: 'POST',
@@ -232,7 +312,11 @@ export const DocumentsView: React.FC = () => {
       if (res.ok) {
         setShowUploadModal(false);
         setSelectedFile(null);
-        setNewDoc({ title: '', category: 'SOP', docType: 'PDF', version: '1.0', status: 'Active', expiryDate: '', description: '' });
+        setNewDoc({
+          title: '', category: 'SOP', docType: 'PDF', version: '1.0', status: 'Active', expiryDate: '', description: '',
+          legalDocType: '', distributorId: '', pcdAgreementId: '', referenceNumber: '', jurisdictionCity: 'Hyderabad',
+          stampDutyPaid: false, verifiedByLegal: false, lockLegalDelete: false
+        });
         fetchDmsData();
       } else {
         const data = await res.json();
@@ -243,6 +327,54 @@ export const DocumentsView: React.FC = () => {
       alert('Network error during file upload');
     } finally {
       setIsUploading(false);
+    }
+  };
+
+  const toggleLegalVerify = async (doc: DocRecord) => {
+    try {
+      const res = await fetch(`/api/dms/${doc.id}`, {
+        method: 'PUT',
+        headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          verifiedByLegal: !doc.verifiedByLegal,
+          status: !doc.verifiedByLegal ? 'Active' : doc.status,
+          lockLegalDelete: !doc.verifiedByLegal ? true : doc.lockLegalDelete,
+        }),
+      });
+      if (res.ok) {
+        fetchDmsData();
+        if (selectedDocument && selectedDocument.id === doc.id) {
+          setSelectedDocument({ ...selectedDocument, verifiedByLegal: !doc.verifiedByLegal });
+        }
+      } else {
+        const data = await res.json();
+        alert(data.error?.message || 'Failed to update legal compliance status');
+      }
+    } catch {
+      alert('Network error updating legal verification');
+    }
+  };
+
+  const handleAuditedDownload = async (doc: DocRecord) => {
+    try {
+      const res = await fetch(`/api/dms/${doc.id}/download`, { headers: getAuthHeaders() });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        alert(data?.error?.message || 'Failed to download document');
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = doc.fileName || `${doc.id}.${doc.type.toLowerCase()}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      fetchDmsData();
+    } catch {
+      alert('Download failed');
     }
   };
 
@@ -315,6 +447,12 @@ export const DocumentsView: React.FC = () => {
       case 'Report': return <BarChart3 className="w-4 h-4 text-indigo-400" />;
       case 'Compliance': return <AlertCircle className="w-4 h-4 text-amber-400" />;
       case 'Policy': return <FileText className="w-4 h-4 text-purple-400" />;
+      case 'Legal':
+      case 'Agreement':
+        return <Scale className="w-4 h-4 text-cyan-300" />;
+      case 'Tax_KYC':
+      case 'Regulatory_NOC':
+        return <Lock className="w-4 h-4 text-emerald-300" />;
       default: return <Folder className="w-4 h-4 text-slate-400" />;
     }
   };
@@ -346,7 +484,23 @@ export const DocumentsView: React.FC = () => {
             Enterprise document repository, version control, compliance audit trail, and approval workflows.
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {legalOnly && (
+            <>
+              <Link
+                href="/pcd?sub=AGREEMENTS"
+                className="px-3 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center gap-1.5"
+              >
+                <Scale className="w-3.5 h-3.5" /> PCD Franchise Hub
+              </Link>
+              <Link
+                href="/reports?category=PCD+Franchise"
+                className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1.5"
+              >
+                <BarChart3 className="w-3.5 h-3.5" /> PCD Legal BI Reports
+              </Link>
+            </>
+          )}
           <button
             onClick={() => fetchDmsData()}
             className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white hover:border-slate-700 transition"
@@ -540,6 +694,10 @@ export const DocumentsView: React.FC = () => {
                   searchPlaceholder="Filter category..."
                 >
                   <option value="All">All Categories</option>
+                  <option value="Legal">Legal</option>
+                  <option value="Agreement">Agreement</option>
+                  <option value="Tax_KYC">Tax / KYC</option>
+                  <option value="Regulatory_NOC">Regulatory NOC</option>
                   <option value="SOP">SOP</option>
                   <option value="License">License</option>
                   <option value="Report">Report</option>
@@ -548,6 +706,32 @@ export const DocumentsView: React.FC = () => {
                   <option value="Other">Other</option>
                 </SearchableSelect>
               </div>
+
+              <button
+                type="button"
+                onClick={() => setLegalOnly((v) => !v)}
+                className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border transition ${
+                  legalOnly
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                    : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
+                }`}
+              >
+                <Scale className="w-3.5 h-3.5" />
+                {legalOnly ? 'PCD Legal Vault (On)' : 'PCD Legal Vault'}
+              </button>
+
+              {(selectedDistributorFilter || selectedAgreementFilter) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedDistributorFilter('');
+                    setSelectedAgreementFilter('');
+                  }}
+                  className="px-2.5 py-1.5 text-xs font-semibold rounded-xl bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 hover:bg-cyan-500/25"
+                >
+                  Clear Partner Filter ✕
+                </button>
+              )}
 
               <div className="flex items-center gap-2 text-sm text-slate-400">
                 <span>Status:</span>
@@ -619,6 +803,16 @@ export const DocumentsView: React.FC = () => {
                             <div className="flex flex-wrap items-center gap-2">
                               <File className="w-4 h-4 text-cyan-400 shrink-0" />
                               <span className="font-medium text-slate-100">{doc.title}</span>
+                              {doc.verifiedByLegal && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                  <CheckCircle className="w-3 h-3" /> Legal Verified
+                                </span>
+                              )}
+                              {doc.lockLegalDelete && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                                  <Lock className="w-3 h-3" /> Locked
+                                </span>
+                              )}
                               {isExpiringSoon && (
                                 <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold border ${daysToExpiry! <= 7 ? 'bg-rose-500/20 text-rose-300 border-rose-500/30 animate-pulse' : 'bg-amber-500/20 text-amber-300 border-amber-500/30'}`}>
                                   <AlertCircle className="w-3 h-3" />
@@ -626,8 +820,10 @@ export const DocumentsView: React.FC = () => {
                                 </span>
                               )}
                             </div>
-                            {doc.fileName && (
-                              <span className="text-xs text-slate-400 block ml-6">{doc.fileName}</span>
+                            {(doc.distributorName || doc.agreementNo || doc.referenceNumber || doc.fileName) && (
+                              <span className="text-xs text-slate-400 block ml-6">
+                                {[doc.distributorName, doc.agreementNo, doc.referenceNumber ? `Ref: ${doc.referenceNumber}` : null, doc.fileName].filter(Boolean).join(' · ')}
+                              </span>
                             )}
                           </td>
                         <td className="p-4">
@@ -643,6 +839,20 @@ export const DocumentsView: React.FC = () => {
                         <td className="p-4 font-mono text-xs text-slate-400">{doc.size}</td>
                         <td className="p-4 text-right">
                           <div className="flex items-center justify-end gap-2">
+                            {(doc.legalDocType || doc.category === 'Legal' || doc.category === 'Agreement' || doc.category === 'License' || doc.category === 'Tax_KYC') && (
+                              <button
+                                type="button"
+                                onClick={() => toggleLegalVerify(doc)}
+                                title={doc.verifiedByLegal ? 'Revoke legal verification' : 'Verify legal compliance'}
+                                className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition ${
+                                  doc.verifiedByLegal
+                                    ? 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30'
+                                    : 'bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
+                                }`}
+                              >
+                                {doc.verifiedByLegal ? 'Verified' : 'Verify Legal'}
+                              </button>
+                            )}
                             <button
                               onClick={() => {
                                 setSelectedDocument(doc);
@@ -654,14 +864,14 @@ export const DocumentsView: React.FC = () => {
                               <Eye className="w-4 h-4" />
                             </button>
                             {doc.fileUrl && (
-                              <a
-                                href={doc.fileUrl}
-                                download
-                                title="Download file"
+                              <button
+                                type="button"
+                                onClick={() => handleAuditedDownload(doc)}
+                                title="Download file (audited)"
                                 className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-400 hover:text-cyan-300 transition"
                               >
                                 <Download className="w-4 h-4" />
-                              </a>
+                              </button>
                             )}
                             <button
                               onClick={() => handleDelete(doc.id)}
@@ -813,7 +1023,7 @@ export const DocumentsView: React.FC = () => {
       {/* Upload Modal */}
       {showUploadModal && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-6 space-y-5">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-5">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <h3 className="text-lg font-bold text-white flex items-center gap-2">
                 <Upload className="w-5 h-5 text-cyan-400" />
@@ -871,6 +1081,10 @@ export const DocumentsView: React.FC = () => {
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-100 focus:outline-none focus:border-cyan-500"
                     placeholder="Select category..."
                     options={[
+                      { value: "Legal", label: "Legal" },
+                      { value: "Agreement", label: "Agreement" },
+                      { value: "Tax_KYC", label: "Tax / KYC" },
+                      { value: "Regulatory_NOC", label: "Regulatory NOC" },
                       { value: "SOP", label: "SOP" },
                       { value: "License", label: "License" },
                       { value: "Report", label: "Report" },
@@ -926,6 +1140,90 @@ export const DocumentsView: React.FC = () => {
                   placeholder="Additional notes, regulatory standard reference, or version notes..."
                   className="w-full px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-100 focus:outline-none focus:border-cyan-500"
                 />
+              </div>
+
+              {/* Optional PCD Legal & Franchise Partner Binding */}
+              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                  <Scale className="w-3.5 h-3.5" /> PCD Legal &amp; Franchise Compliance Link (Optional)
+                </p>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">Legal Doc Type</label>
+                    <select
+                      value={newDoc.legalDocType}
+                      onChange={e => setNewDoc({ ...newDoc, legalDocType: e.target.value })}
+                      className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-slate-100"
+                    >
+                      <option value="">General DMS Doc</option>
+                      {Object.entries(PCD_LEGAL_DOC_LABELS).map(([k, lbl]) => (
+                        <option key={k} value={k}>{lbl}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">License / GSTIN / Ref No.</label>
+                    <input
+                      type="text"
+                      value={newDoc.referenceNumber}
+                      onChange={e => setNewDoc({ ...newDoc, referenceNumber: e.target.value })}
+                      placeholder="e.g. DL-20B-2026-411"
+                      className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">PCD Partner (Distributor)</label>
+                    <select
+                      value={newDoc.distributorId}
+                      onChange={e => setNewDoc({ ...newDoc, distributorId: e.target.value })}
+                      className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-slate-100"
+                    >
+                      <option value="">Company-wide / Unlinked</option>
+                      {pcdDistributors.map(d => (
+                        <option key={d.id} value={d.id}>{d.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-400 mb-1">PCD Agreement</label>
+                    <select
+                      value={newDoc.pcdAgreementId}
+                      onChange={e => setNewDoc({ ...newDoc, pcdAgreementId: e.target.value })}
+                      className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-slate-100"
+                    >
+                      <option value="">None</option>
+                      {pcdAgreements.map(a => (
+                        <option key={a.id} value={a.id}>{a.agreementNo} — {a.distributorName}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-4 text-xs text-slate-300 pt-1">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newDoc.stampDutyPaid}
+                      onChange={e => setNewDoc({ ...newDoc, stampDutyPaid: e.target.checked })}
+                    />
+                    Stamp Duty Paid
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newDoc.verifiedByLegal}
+                      onChange={e => setNewDoc({ ...newDoc, verifiedByLegal: e.target.checked, lockLegalDelete: e.target.checked ? true : newDoc.lockLegalDelete })}
+                    />
+                    Mark Legally Verified
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newDoc.lockLegalDelete}
+                      onChange={e => setNewDoc({ ...newDoc, lockLegalDelete: e.target.checked })}
+                    />
+                    Lock Against Casual Delete
+                  </label>
+                </div>
               </div>
 
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
@@ -997,14 +1295,14 @@ export const DocumentsView: React.FC = () => {
 
             <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
               {selectedDocument.fileUrl && (
-                <a
-                  href={selectedDocument.fileUrl}
-                  download
+                <button
+                  type="button"
+                  onClick={() => handleAuditedDownload(selectedDocument)}
                   className="flex items-center gap-2 px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 font-medium text-slate-950 transition"
                 >
                   <Download className="w-4 h-4" />
                   Download File ({selectedDocument.size})
-                </a>
+                </button>
               )}
               <button
                 onClick={() => setShowPreviewModal(false)}

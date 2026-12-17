@@ -483,6 +483,7 @@ export class InternalAiService {
 
     const products = await db.product.findMany({
       where: {
+        ...(role !== Role.ADMIN ? { inventoryScope: "COMPANY" as const } : {}),
         OR: tokens.flatMap((tok) => [
           { name: { contains: tok, mode: "insensitive" as const } },
           { sku: { contains: tok, mode: "insensitive" as const } },
@@ -493,6 +494,7 @@ export class InternalAiService {
         id: true,
         name: true,
         sku: true,
+        inventoryScope: true,
         stockQty: true,
         mrp: true,
         pts: true,
@@ -502,13 +504,14 @@ export class InternalAiService {
     for (const prod of products) {
       const mrpText = prod.mrp ? `MRP ${formatInr(Number(prod.mrp))}` : "MRP N/A";
       const ptsText = role !== Role.DOCTOR && prod.pts ? `, PTS ${formatInr(Number(prod.pts))}` : "";
+      const isPcd = prod.inventoryScope === "PCD";
       matches.push({
         kind: "PRODUCT",
         title: prod.name,
-        subtitle: `SKU ${prod.sku} • ${mrpText}`,
-        href: role === Role.WAREHOUSE || role === Role.ADMIN ? "/inventory" : "/orders",
-        badge: `Stock: ${prod.stockQty}`,
-        precisionSummary: `SKU ${prod.sku} | Stock Qty: ${prod.stockQty} units | ${mrpText}${ptsText}`,
+        subtitle: `${isPcd ? "PCD Exclusive • " : ""}SKU ${prod.sku} • ${mrpText}`,
+        href: isPcd ? "/pcd" : role === Role.WAREHOUSE || role === Role.ADMIN ? "/inventory" : "/orders",
+        badge: isPcd ? `PCD Stock: ${prod.stockQty}` : `Stock: ${prod.stockQty}`,
+        precisionSummary: `${isPcd ? "[PCD Exclusive] " : ""}SKU ${prod.sku} | Stock Qty: ${prod.stockQty} units | ${mrpText}${ptsText}`,
         metadata: {
           stockQty: prod.stockQty,
         },
@@ -730,9 +733,9 @@ export class InternalAiService {
     } else if (role === Role.WAREHOUSE) {
       const [totalProducts, outOfStock, lowStockProducts, pendingOrders, confirmedOrders, shippedOrders, deliveredOrders, topProducts] =
         await Promise.all([
-          db.product.count(),
-          db.product.count({ where: { stockQty: { lte: 0 } } }),
-          db.product.findMany({ where: { stockQty: { lte: 50 } }, select: { name: true, sku: true, stockQty: true, mrp: true }, orderBy: { stockQty: "asc" }, take: 8 }),
+          db.product.count({ where: { inventoryScope: "COMPANY" } }),
+          db.product.count({ where: { inventoryScope: "COMPANY", stockQty: { lte: 0 } } }),
+          db.product.findMany({ where: { inventoryScope: "COMPANY", stockQty: { lte: 50 } }, select: { name: true, sku: true, stockQty: true, mrp: true }, orderBy: { stockQty: "asc" }, take: 8 }),
           db.order.count({ where: { status: OrderStatus.PENDING } }),
           db.order.count({ where: { status: OrderStatus.CONFIRMED } }),
           db.order.count({ where: { status: OrderStatus.SHIPPED } }),
@@ -1103,8 +1106,8 @@ export class InternalAiService {
         db.expense.aggregate({ where: { status: { in: PENDING_EXPENSE_STATUSES } }, _sum: { amount: true }, _count: true }),
         db.attendance.count({ where: { date: todayIst } }),
         db.leaveRequest.count({ where: { status: "PENDING" } }),
-        db.product.count({ where: { stockQty: { lte: 0 } } }),
-        db.product.findMany({ where: { stockQty: { lte: 50 } }, select: { name: true, sku: true, stockQty: true, mrp: true }, orderBy: { stockQty: "asc" }, take: 6 }),
+        db.product.count({ where: { inventoryScope: "COMPANY", stockQty: { lte: 0 } } }),
+        db.product.findMany({ where: { inventoryScope: "COMPANY", stockQty: { lte: 50 } }, select: { name: true, sku: true, stockQty: true, mrp: true }, orderBy: { stockQty: "asc" }, take: 6 }),
         this.fetchTopProducts({}, monthIst),
         this.fetchTeamPerformers(null, monthIst),
         CreditAgentsService.executeCreditPipeline({}),

@@ -11,6 +11,7 @@ import {
   type CostBasisSource,
 } from "@/lib/pricing";
 import { CreditAgentsService } from "@/services/credit-agents.service";
+import { PcdService } from "@/services/pcd.service";
 
 // ADMIN/MD/NSM see company-wide data; ZSM/RM/ASM are scoped to their own
 // territories only — mirrors the scoping already enforced on api/mr/dashboard.
@@ -124,6 +125,7 @@ const REPORTS = {
     description: "Consolidated performance by active pharmaceutical composition/salt, cross-SKU revenue, inventory valuation, and physician demand.",
     run: async (territoryIds: string[] | null, dateRange: { startDate: Date; endDate?: Date }) => {
       const products = await db.product.findMany({
+        where: { inventoryScope: "COMPANY" },
         select: {
           ...COST_BASIS_SELECT,
           id: true,
@@ -139,6 +141,7 @@ const REPORTS = {
 
       const items = await db.orderItem.findMany({
         where: {
+          product: { inventoryScope: "COMPANY" },
           order: {
             createdAt: { gte: dateRange.startDate, ...(dateRange.endDate ? { lt: dateRange.endDate } : {}) },
             status: { not: OrderStatus.CANCELLED },
@@ -532,6 +535,7 @@ const REPORTS = {
     description: "Product batches aged by expiry date, shelf-life days remaining, near-expiry risk categorization, and locked inventory capital.",
     run: async () => {
       const products = await db.product.findMany({
+        where: { inventoryScope: "COMPANY" },
         select: {
           name: true,
           sku: true,
@@ -700,6 +704,7 @@ const REPORTS = {
     run: async (territoryIds: string[] | null, dateRange: { startDate: Date; endDate?: Date }) => {
       const items = await db.orderItem.findMany({
         where: {
+          product: { inventoryScope: "COMPANY" },
           order: {
             createdAt: { gte: dateRange.startDate, ...(dateRange.endDate ? { lt: dateRange.endDate } : {}) },
             status: OrderStatus.DELIVERED,
@@ -1353,6 +1358,117 @@ const REPORTS = {
       }));
     },
   },
+
+  "pcd-stock-rate-card": {
+    category: "PCD Franchise",
+    title: "PCD Exclusive Stock, Valuation & Rate Card",
+    description: "Exclusive PCD catalog stock (company PTR inventory excluded), net PCD rates, landed GST rate, MOQ, stock outlay, and net margin %.",
+    run: async () => {
+      const overview = await PcdService.getOverview();
+      return overview.products.map((p) => ({
+        sku: p.sku,
+        productName: p.name,
+        packSize: p.packSize || "—",
+        batchNo: p.currentBatchNo || "—",
+        expDate: p.currentExpDate || "—",
+        stockQty: p.stockQty,
+        mrp: p.mrp,
+        ptr: p.ptr,
+        pcdRate: p.economics.basePcdRate,
+        schemeLabel: p.economics.schemeFreeLabel,
+        effectiveLandedRate: p.economics.effectiveSchemeLandedRate,
+        invoiceRateInclGst: p.economics.invoiceRateInclGst,
+        moqUnits: p.pcdTerm?.moqUnits ?? 100,
+        stockCostValue: round2(p.stockQty * p.economics.companyPurchaseCost),
+        stockPcdValue: round2(p.stockQty * p.economics.basePcdRate),
+        companyMarginPct: p.economics.companyMarginPct ?? 0,
+        franchiseeMarginVsPtrPct: p.economics.franchiseeMarginVsPtrPct ?? 0,
+      }));
+    },
+    summary: async () => {
+      const overview = await PcdService.getOverview();
+      return {
+        pcdSkus: overview.kpis.totalSkus,
+        totalPcdUnits: overview.kpis.totalPcdStockUnits,
+        totalPcdStockCost: overview.kpis.totalPcdStockCost,
+        totalPcdStockValue: overview.kpis.totalPcdStockValue,
+        totalPcdPotentialProfit: overview.kpis.totalPcdPotentialProfit,
+      };
+    },
+  },
+
+  "pcd-monopoly-agreements": {
+    category: "PCD Franchise",
+    title: "PCD Monopoly Partners & Territory Locks",
+    description: "PCD franchise partner registry, exclusive district allocations, security deposits, monthly targets, and DMS legal compliance readiness.",
+    run: async () => {
+      const overview = await PcdService.getOverview();
+      return overview.agreements.map((a) => ({
+        agreementNo: a.agreementNo,
+        distributorName: a.distributorName,
+        territory: a.territoryName,
+        districtScope: a.districtScope,
+        modelType: a.modelType,
+        status: a.status,
+        legalScore: `${a.legalReadiness.score}/${a.legalReadiness.maxScore} (${a.legalReadiness.readinessPct}%)`,
+        minimumMonthlyTarget: a.minimumMonthlyTarget,
+        securityDepositAmount: a.securityDepositAmount,
+        creditDays: a.creditDays,
+        dispatchesCount: a.dispatchesCount,
+        totalDispatchedValue: a.totalDispatchedValue,
+        validTo: a.endDate,
+      }));
+    },
+  },
+
+  "pcd-dispatch-ledger": {
+    category: "PCD Franchise",
+    title: "PCD Primary Dispatches & GST Ledger",
+    description: "Exclusive PCD channel wholesale dispatches, legal gate verification, taxable value, GST, and grand invoice totals.",
+    run: async (_t: string[] | null, dateRange: { startDate: Date; endDate?: Date }) => {
+      const overview = await PcdService.getOverview();
+      return overview.dispatches
+        .filter((d) => {
+          const dt = new Date(d.createdAt).getTime();
+          if (dt < dateRange.startDate.getTime()) return false;
+          if (dateRange.endDate && dt >= dateRange.endDate.getTime()) return false;
+          return true;
+        })
+        .map((d) => ({
+          dispatchNo: d.dispatchNo,
+          dispatchDate: d.createdAt.slice(0, 10),
+          agreementNo: d.agreementNo,
+          distributorName: d.distributorName,
+          districtScope: d.districtScope,
+          legalClearance: d.legalClearancePass ? "VERIFIED_PASS" : "ADMIN_OVERRIDE",
+          taxableValue: d.totalTaxableValue,
+          totalGst: d.totalGstValue,
+          grandTotal: d.grandTotal,
+          deductedStock: d.deductedStock ? "YES" : "NO",
+        }));
+    },
+  },
+
+  "pcd-legal-compliance": {
+    category: "PCD Franchise",
+    title: "PCD Legal Vault & Statutory DMS Audit",
+    description: "Contractual franchise agreements, Form 20B/21B drug licenses, GST/PAN KYC, stamp duty execution, and legal delete-lock audit.",
+    run: async () => {
+      const overview = await PcdService.getOverview();
+      return overview.linkedDocs.map((doc) => ({
+        docId: doc.id,
+        title: doc.title,
+        category: doc.category,
+        legalDocType: doc.legalDocType || "OTHER",
+        referenceNumber: doc.referenceNumber || "—",
+        status: doc.status,
+        expiryDate: doc.expiryDate || "No Expiry",
+        stampDutyPaid: doc.stampDutyPaid ? "VERIFIED" : "PENDING",
+        verifiedByLegal: doc.verifiedByLegal ? "APPROVED" : "UNVERIFIED",
+        lockLegalDelete: doc.lockLegalDelete ? "LOCKED" : "OPEN",
+      }));
+    },
+  },
 } as const;
 
 type ReportKey = keyof typeof REPORTS;
@@ -1366,18 +1482,24 @@ async function handleReports(req: AuthedRequest) {
     const endDateParam = searchParams.get("endDate");
 
     if (!key) {
+      const isAdminReq = req.user.role === Role.ADMIN;
       return ok({
-        reports: Object.entries(REPORTS).map(([id, r]) => ({
-          id,
-          category: r.category,
-          title: r.title,
-          description: r.description,
-        })),
+        reports: Object.entries(REPORTS)
+          .filter(([, r]) => isAdminReq || r.category !== "PCD Franchise")
+          .map(([id, r]) => ({
+            id,
+            category: r.category,
+            title: r.title,
+            description: r.description,
+          })),
       });
     }
 
     const report = REPORTS[key];
     if (!report) return badRequest(`Unknown report '${key}'`);
+    if (report.category === "PCD Franchise" && req.user.role !== Role.ADMIN) {
+      return apiError("FORBIDDEN", "Only Admin can access confidential PCD Franchise reports", 403);
+    }
 
     const territoryIds = await getScopeTerritoryIds(req);
     const dateRange = getReportDateRange(timeframe, startDateParam, endDateParam);

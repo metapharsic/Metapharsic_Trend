@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import {
   Map as MapIcon,
   Users,
@@ -13,6 +14,7 @@ import {
   UserCheck,
   Edit2,
   Trash2,
+  Scale,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
 import { SearchableSelect } from "@/components/searchable-select";
@@ -205,12 +207,22 @@ export default function TerritoriesDashboard() {
           <h1 className="text-2xl font-display font-bold text-slate-900">Territories Management</h1>
           <p className="text-sm text-slate-500 mt-1">Manage geographical hierarchy and assignments</p>
         </div>
-        <button
-          onClick={() => setShowNewNodeModal(true)}
-          className="bg-blue-600 text-white px-4 py-2 rounded-xl text-sm font-semibold hover:bg-blue-700 shadow-sm transition-colors flex items-center gap-2 cursor-pointer"
-        >
-          <Plus size={16} /> New Node
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {role === "ADMIN" && (
+            <Link
+              href="/pcd?sub=AGREEMENTS"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold transition-colors"
+            >
+              <Scale size={14} /> PCD Monopoly Territory Locks
+            </Link>
+          )}
+          <button
+            onClick={() => setShowNewNodeModal(true)}
+            className="bg-blue-600 text-white px-4 py-2 rounded-xl text-sm font-semibold hover:bg-blue-700 shadow-sm transition-colors flex items-center gap-2 cursor-pointer"
+          >
+            <Plus size={16} /> New Node
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

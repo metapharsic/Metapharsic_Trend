@@ -1,14 +1,26 @@
 import { Role } from "@prisma/client";
 import { db } from "@/lib/db";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
-import { ok, unauthorized, apiError } from "@/lib/api-response";
+import { ok, unauthorized, forbidden, apiError } from "@/lib/api-response";
 import { InvoicingService, InvoicingCadence } from "@/services/invoicing.service";
 
 async function generateBatchInvoices(req: AuthedRequest) {
   try {
     const body = await req.json();
-    const { cadence, date, month, quarter, territoryId, subArea, orderIds } = body || {};
+    const { cadence, date, month, quarter, territoryId, subArea, orderIds, scope } = body || {};
     let { employeeId } = body || {};
+    const rawScope = typeof scope === "string" ? scope.toUpperCase() : undefined;
+    if (rawScope === "PCD" && req.user.role !== Role.ADMIN) {
+      return forbidden("Only Admin can batch-generate exclusive PCD invoices");
+    }
+    const inventoryScope: "COMPANY" | "PCD" | "ALL" =
+      req.user.role !== Role.ADMIN
+        ? "COMPANY"
+        : rawScope === "PCD"
+        ? "PCD"
+        : rawScope === "COMPANY"
+        ? "COMPANY"
+        : "ALL";
 
     if (req.user.role === Role.MR) {
       const emp = await db.employee.findUnique({ where: { userId: req.user.sub }, select: { id: true } });
@@ -25,6 +37,7 @@ async function generateBatchInvoices(req: AuthedRequest) {
       subArea,
       employeeId,
       orderIds,
+      inventoryScope,
     });
 
     return ok(result);

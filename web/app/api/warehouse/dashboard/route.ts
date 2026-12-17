@@ -29,7 +29,10 @@ async function getWarehouseDashboard(_req: AuthedRequest) {
         where: { status: { in: [OrderStatus.SHIPPED, OrderStatus.DELIVERED] }, updatedAt: { gte: todayStart, lt: todayEnd } },
       }),
       db.sample.aggregate({ _sum: { quantity: true } }),
-      db.product.findMany({ where: { stockQty: { lt: LOW_STOCK_THRESHOLD } }, orderBy: { stockQty: "asc" } }),
+      db.product.findMany({
+        where: { inventoryScope: "COMPANY", stockQty: { lt: LOW_STOCK_THRESHOLD } },
+        orderBy: { stockQty: "asc" },
+      }),
     ]);
 
     const toDispatch = (o: (typeof pendingOrders)[number], status: "PACKING" | "READY") => ({

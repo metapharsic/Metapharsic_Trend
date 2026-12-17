@@ -25,6 +25,7 @@ export interface RecentChemistAuditFeedItem {
   visitId: string;
   chemistId: string;
   chemistName: string;
+  chemistPhone?: string | null;
   territoryName: string;
   productId: string;
   productName: string;
@@ -47,6 +48,7 @@ export interface RawMovementInvoiceLine {
   orderStatus: string;
   chemistId: string;
   chemistName: string;
+  chemistPhone?: string | null;
   chemistArea: string | null;
   territoryId: string | null;
   territoryName: string;
@@ -94,6 +96,7 @@ export interface ChemistProductMovementRow {
   key: string;
   chemistId: string;
   chemistName: string;
+  chemistPhone?: string | null;
   chemistArea: string;
   territoryId: string | null;
   territoryName: string;
@@ -141,6 +144,7 @@ export interface ChemistProductMovementRow {
 export interface ChemistMovementSummaryRow {
   chemistId: string;
   chemistName: string;
+  chemistPhone?: string | null;
   chemistArea: string;
   territoryId?: string | null;
   territoryName: string;
@@ -457,6 +461,7 @@ export function groupItemsIntoChemistSummaries(
     {
       chemistId: string;
       chemistName: string;
+      chemistPhone: string | null;
       chemistArea: string;
       territoryId?: string | null;
       territoryName: string;
@@ -490,6 +495,7 @@ export function groupItemsIntoChemistSummaries(
       chemistMap.set(r.chemistId, {
         chemistId: r.chemistId,
         chemistName: r.chemistName,
+        chemistPhone: r.chemistPhone ?? null,
         chemistArea: r.chemistArea,
         territoryId: r.territoryId,
         territoryName: r.territoryName,
@@ -550,6 +556,7 @@ export function groupItemsIntoChemistSummaries(
   const summaries: ChemistMovementSummaryRow[] = [...chemistMap.values()].map((c) => ({
     chemistId: c.chemistId,
     chemistName: c.chemistName,
+    chemistPhone: c.chemistPhone,
     chemistArea: c.chemistArea,
     territoryId: c.territoryId,
     territoryName: c.territoryName,
@@ -598,6 +605,15 @@ function fmtInrCompact(n: number): string {
   return `₹${val.toLocaleString("en-IN")}`;
 }
 
+export function normalizeChemistPhone(raw: string | null | undefined): string | null {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return null;
+  const digits = trimmed.replace(/\D/g, "");
+  if (!digits) return null;
+  if (digits === "9848011223" || /^(\d)\1{9}$/.test(digits.slice(-10))) return null;
+  return trimmed;
+}
+
 /**
  * Pure computation engine for Admin Chemist Leftover & Item Movement Progress.
  * Uses only factual invoices + ChemistStockAudit observations — never fabricates sales.
@@ -617,6 +633,7 @@ export function buildAdminChemistMovementOverview(params: {
     {
       chemistId: string;
       chemistName: string;
+      chemistPhone: string | null;
       chemistArea: string;
       territoryId: string | null;
       territoryName: string;
@@ -649,6 +666,7 @@ export function buildAdminChemistMovementOverview(params: {
       pairMap.set(key, {
         chemistId: line.chemistId,
         chemistName: line.chemistName,
+        chemistPhone: normalizeChemistPhone(line.chemistPhone),
         chemistArea: line.chemistArea || "—",
         territoryId: line.territoryId,
         territoryName: line.territoryName,
@@ -677,6 +695,9 @@ export function buildAdminChemistMovementOverview(params: {
       if (line.invoiceCreatedAt.getTime() >= cur.lastInvoiceAt.getTime()) {
         cur.lastInvoiceAt = line.invoiceCreatedAt;
         cur.lastInvoiceNo = line.invoiceNo;
+      }
+      if (!cur.chemistPhone && line.chemistPhone) {
+        cur.chemistPhone = normalizeChemistPhone(line.chemistPhone);
       }
       cur.invoicesList.push(line);
     }
@@ -892,6 +913,7 @@ export function buildAdminChemistMovementOverview(params: {
       key,
       chemistId: pair.chemistId,
       chemistName: pair.chemistName,
+      chemistPhone: pair.chemistPhone,
       chemistArea: pair.chemistArea,
       territoryId: pair.territoryId,
       territoryName: pair.territoryName,
@@ -944,7 +966,7 @@ export function buildAdminChemistMovementOverview(params: {
   const pairLookup = new Map(items.map((r) => [r.key, r]));
   const recentAudits: RecentChemistAuditFeedItem[] = [...params.audits]
     .sort((a, b) => b.recordedAt.getTime() - a.recordedAt.getTime())
-    .map((aud) => {
+    .map((aud): RecentChemistAuditFeedItem | null => {
       const row = pairLookup.get(`${aud.chemistId}::${aud.productId}`);
       if (!row) return null;
       const movedUnits = Math.max(0, row.invoicedToLatestAuditUnits - aud.leftoverQty);
@@ -953,6 +975,7 @@ export function buildAdminChemistMovementOverview(params: {
         visitId: aud.visitId,
         chemistId: row.chemistId,
         chemistName: row.chemistName,
+        chemistPhone: row.chemistPhone ?? null,
         territoryName: row.territoryName,
         productId: row.productId,
         productName: row.productName,

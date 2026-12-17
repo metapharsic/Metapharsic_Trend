@@ -43,7 +43,7 @@ async function getProductIntelligence(
     }
 
     // ADMIN: Full 360° per-medicine sales, chemists, MR activity, samples, scheme breakdown & movement ledger
-    const [invoicedOrderItems, sampleHoldings, sampleLogs, movements] = await Promise.all([
+    const [invoicedOrderItems, sampleHoldings, sampleLogs, movements, batches] = await Promise.all([
       db.orderItem.findMany({
         where: { productId: id, order: { invoice: { isNot: null } } },
         include: {
@@ -73,6 +73,20 @@ async function getProductIntelligence(
         where: { productId: id },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         include: { employee: { select: { firstName: true, lastName: true } } },
+      }),
+      db.productBatch.findMany({
+        where: { productId: id },
+        orderBy: [{ expDate: "asc" }, { createdAt: "desc" }],
+        include: {
+          purchaseInvoice: {
+            select: {
+              id: true,
+              invoiceNo: true,
+              invoiceDate: true,
+              supplier: { select: { name: true } },
+            },
+          },
+        },
       }),
     ]);
 
@@ -331,6 +345,7 @@ async function getProductIntelligence(
       schemeMix,
       recentInvoices,
       movements,
+      batches,
     });
   } catch (err) {
     console.error("[GET /api/products/[id]/intelligence]", err);

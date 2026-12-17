@@ -38,6 +38,7 @@ import {
   Eye,
   ShieldAlert,
   Share2,
+  Scale,
 } from "lucide-react";
 import { sendInvoiceOnWhatsApp } from "@/lib/send-invoice-whatsapp";
 import { apiClient } from "@/lib/api-client";
@@ -68,6 +69,7 @@ interface OrderItem {
 interface Order {
   id: string;
   status: "PENDING" | "CONFIRMED" | "SHIPPED" | "DELIVERED" | "CANCELLED";
+  billingScope?: "COMPANY" | "PCD" | "MIXED";
   createdAt: string;
   chemist: {
     id: string;
@@ -106,6 +108,8 @@ interface Product {
   id: string;
   name: string;
   sku: string;
+  inventoryScope?: "COMPANY" | "PCD";
+  pcdRate?: string | number | null;
   price: string;
   ptr: string | null;
   mrp: string | null;
@@ -114,6 +118,13 @@ interface Product {
   stockQty?: number | null;
   currentBatchNo?: string | null;
   currentExpDate?: string | null;
+}
+
+function getProductRate(product: Product): number {
+  if (product.inventoryScope === "PCD" && product.pcdRate != null && product.pcdRate !== "") {
+    return Number(product.pcdRate) || 0;
+  }
+  return Number(product.ptr ?? product.price) || 0;
 }
 
 interface ActiveScheme {
@@ -139,6 +150,7 @@ interface ProfitLineItem {
   productId: string;
   productName: string;
   sku?: string;
+  inventoryScope?: "COMPANY" | "PCD";
   quantity: number;
   freeQty: number;
   billedPrice: number;
@@ -193,6 +205,15 @@ interface InvoiceRow {
   profitPct: number | null;
   costBasisExact?: boolean;
   profitItems?: ProfitLineItem[];
+  billingScope?: "COMPANY" | "PCD" | "MIXED";
+  companyRevenue?: number;
+  companyCost?: number;
+  companyProfitAmount?: number;
+  companyProfitPct?: number | null;
+  pcdRevenue?: number;
+  pcdCost?: number;
+  pcdProfitAmount?: number;
+  pcdProfitPct?: number | null;
 }
 
 interface InvoicePagination {
@@ -212,6 +233,18 @@ interface InvoiceTotals {
   purchaseProfitPct?: number | null;
   purchaseCostComplete?: boolean;
   purchaseUnpricedUnits?: number;
+  companyRevenue?: number;
+  companyCost?: number;
+  companyProfitAmount?: number;
+  companyProfitPct?: number | null;
+  companyPurchaseCost?: number;
+  companyPurchaseProfitAmount?: number;
+  pcdRevenue?: number;
+  pcdCost?: number;
+  pcdProfitAmount?: number;
+  pcdProfitPct?: number | null;
+  pcdPurchaseCost?: number;
+  pcdPurchaseProfitAmount?: number;
 }
 
 interface InvoicesResponse {
@@ -222,6 +255,7 @@ interface InvoicesResponse {
 
 interface LineItem {
   productId: string;
+  itemPool?: "ALL" | "COMPANY" | "PCD";
   quantity: number;
   batchNo: string;
   expDate: string;
@@ -322,13 +356,13 @@ export default function OrdersDashboard() {
   const [deleteInvoiceError, setDeleteInvoiceError] = useState<string | null>(null);
   const [deletingInvoice, setDeletingInvoice] = useState(false);
 
-  // Navigation Tabs
+  // Navigation Tabs & Pool Filter (All / Our Product / PCD)
   const [activeTab, setActiveTab] = useState<"orders" | "invoices" | "history">("orders");
+  const [billingScope, setBillingScope] = useState<"ALL" | "COMPANY" | "PCD">("ALL");
 
   // Orders Filter, Selection & Expanded Row State
   const [orderStatusFilter, setOrderStatusFilter] = useState<string>("ALL");
   const [orderSearch, setOrderSearch] = useState("");
-  const [orderUnbilledOnly, setOrderUnbilledOnly] = useState(false);
   const [selectedOrderIds, setSelectedOrderIds] = useState<Record<string, boolean>>({});
   const [bulkStatusBusy, setBulkStatusBusy] = useState(false);
   const [expandedOrderIds, setExpandedOrderIds] = useState<Record<string, boolean>>({});
@@ -394,14 +428,15 @@ export default function OrdersDashboard() {
   };
 
   const load = useCallback(
-    (page = ordersPage, status = orderStatusFilter, search = orderSearch, unbilled = orderUnbilledOnly) => {
+    (page = ordersPage, status = orderStatusFilter, search = orderSearch, scopeOverride?: "ALL" | "COMPANY" | "PCD") => {
       setLoading(true);
+      const effectiveScope = scopeOverride ?? (role === "ADMIN" ? billingScope : "COMPANY");
       const params: Record<string, any> = { page, limit: 20 };
       if (status && status !== "ALL") params.status = status;
       if (search.trim()) params.search = search.trim();
-      if (unbilled) params.unbilledOnly = "true";
       if (selectedTerritoryId) params.territoryId = selectedTerritoryId;
       if (selectedEmployeeId) params.employeeId = selectedEmployeeId;
+      if (role === "ADMIN" && effectiveScope !== "ALL") params.scope = effectiveScope;
 
       apiClient
         .get("/api/orders/secondary", { params })
@@ -426,12 +461,13 @@ export default function OrdersDashboard() {
         })
         .finally(() => setLoading(false));
     },
-    [ordersPage, orderStatusFilter, orderSearch, orderUnbilledOnly, selectedTerritoryId, selectedEmployeeId]
+    [ordersPage, orderStatusFilter, orderSearch, selectedTerritoryId, selectedEmployeeId, billingScope, role]
   );
 
   const loadInvoices = useCallback(
-    (pageOverride?: number) => {
+    (pageOverride?: number, scopeOverride?: "ALL" | "COMPANY" | "PCD") => {
       setInvoicesLoading(true);
+      const effectiveScope = scopeOverride ?? (role === "ADMIN" ? billingScope : "COMPANY");
       const targetPage = pageOverride ?? invoicePage;
       const params: Record<string, string | number> = { page: targetPage, limit: 20 };
       if (invoiceQ.trim()) params.q = invoiceQ.trim();
@@ -448,6 +484,7 @@ export default function OrdersDashboard() {
       }
       if (selectedTerritoryId) params.territoryId = selectedTerritoryId;
       if (selectedEmployeeId) params.employeeId = selectedEmployeeId;
+      if (role === "ADMIN" && effectiveScope !== "ALL") params.scope = effectiveScope;
 
       apiClient
         .get("/api/invoices", { params })
@@ -474,11 +511,14 @@ export default function OrdersDashboard() {
       cadenceQuarter,
       selectedTerritoryId,
       selectedEmployeeId,
+      billingScope,
+      role,
     ]
   );
 
-  const loadInvoicingSummary = useCallback(() => {
+  const loadInvoicingSummary = useCallback((scopeOverride?: "ALL" | "COMPANY" | "PCD") => {
     setSummaryLoading(true);
+    const effectiveScope = scopeOverride ?? (role === "ADMIN" ? billingScope : "COMPANY");
     const params: Record<string, string> = {};
     if (invoiceFrom) params.from = invoiceFrom;
     if (invoiceTo) params.to = invoiceTo;
@@ -491,6 +531,7 @@ export default function OrdersDashboard() {
     if (selectedTerritoryId) params.territoryId = selectedTerritoryId;
     if (selectedEmployeeId) params.employeeId = selectedEmployeeId;
     if (invoicePaid) params.paid = invoicePaid;
+    if (role === "ADMIN" && effectiveScope !== "ALL") params.scope = effectiveScope;
 
     apiClient
       .get("/api/invoices/summary", { params })
@@ -509,17 +550,21 @@ export default function OrdersDashboard() {
     selectedTerritoryId,
     selectedEmployeeId,
     invoicePaid,
+    billingScope,
+    role,
   ]);
 
   const loadHistory = useCallback(
-    (pageOverride?: number) => {
+    (pageOverride?: number, scopeOverride?: "ALL" | "COMPANY" | "PCD") => {
       setHistoryLoading(true);
+      const effectiveScope = scopeOverride ?? (role === "ADMIN" ? billingScope : "COMPANY");
       const params: Record<string, string | number> = {
         page: pageOverride ?? historyPage,
         limit: 30,
       };
       if (historyTypeFilter !== "ALL") params.type = historyTypeFilter;
       if (historySearch.trim()) params.q = historySearch.trim();
+      if (role === "ADMIN" && effectiveScope !== "ALL") params.scope = effectiveScope;
 
       apiClient
         .get("/api/orders/history", { params })
@@ -531,7 +576,7 @@ export default function OrdersDashboard() {
         .catch((err) => console.error("Failed to load history:", err))
         .finally(() => setHistoryLoading(false));
     },
-    [historyPage, historyTypeFilter, historySearch]
+    [historyPage, historyTypeFilter, historySearch, billingScope, role]
   );
 
   const triggerBatchInvoicing = async (
@@ -560,6 +605,7 @@ export default function OrdersDashboard() {
         subArea: customParams.subArea || undefined,
         employeeId: customParams.employeeId || selectedEmployeeId || undefined,
         orderIds: customParams.orderIds || undefined,
+        ...(role === "ADMIN" && billingScope !== "ALL" ? { scope: billingScope } : {}),
       };
 
       const res = await apiClient.post("/api/invoices/generate-batch", payload);
@@ -567,7 +613,7 @@ export default function OrdersDashboard() {
       if (data) {
         setBatchSuccessMsg(data.message);
         setSelectedUnbilledIds({});
-        load(ordersPage, orderStatusFilter, orderSearch, orderUnbilledOnly);
+        load(ordersPage, orderStatusFilter, orderSearch);
         loadInvoices(1);
         loadInvoicingSummary();
         setTimeout(() => setBatchSuccessMsg(null), 8000);
@@ -581,25 +627,33 @@ export default function OrdersDashboard() {
   };
 
   useEffect(() => {
-    setRole(decodeRole());
+    const decoded = decodeRole();
+    setRole(decoded);
+    let initialScope: "ALL" | "COMPANY" | "PCD" = "ALL";
     if (typeof window !== "undefined") {
-      const tabParam = new URLSearchParams(window.location.search).get("tab");
+      const sp = new URLSearchParams(window.location.search);
+      const tabParam = sp.get("tab");
       if (tabParam === "invoices" || tabParam === "orders" || tabParam === "history") {
         setActiveTab(tabParam);
       }
+      const reqScope = sp.get("scope")?.toUpperCase();
+      if (decoded === "ADMIN" && (reqScope === "PCD" || reqScope === "COMPANY")) {
+        initialScope = reqScope;
+        setBillingScope(reqScope);
+      }
     }
-    loadInvoices(1);
-    loadInvoicingSummary();
+    loadInvoices(1, initialScope);
+    loadInvoicingSummary(initialScope);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Debounced server-side orders load when filter/search/page changes
   useEffect(() => {
     const t = setTimeout(() => {
-      load(ordersPage, orderStatusFilter, orderSearch, orderUnbilledOnly);
+      load(ordersPage, orderStatusFilter, orderSearch);
     }, 250);
     return () => clearTimeout(t);
-  }, [ordersPage, orderStatusFilter, orderSearch, orderUnbilledOnly, load]);
+  }, [ordersPage, orderStatusFilter, orderSearch, load]);
 
   useEffect(() => {
     if (activeTab !== "invoices") return;
@@ -619,7 +673,21 @@ export default function OrdersDashboard() {
   }, [activeTab, loadHistory]);
 
   const isMrOnly = role === "MR";
+  const isStrictAdmin = role === "ADMIN";
   const isAdmin = role === "ADMIN" || role === "MD";
+
+  const handleSwitchBillingScope = (nextScope: "ALL" | "COMPANY" | "PCD") => {
+    if (!isStrictAdmin || nextScope === billingScope) return;
+    setBillingScope(nextScope);
+    setOrdersPage(1);
+    setInvoicePage(1);
+    setHistoryPage(1);
+    setSelectedOrderIds({});
+    setSelectedInvoiceOrderIds({});
+    setSelectedUnbilledIds({});
+    loadInvoices(1, nextScope);
+    loadInvoicingSummary(nextScope);
+  };
   const canBook = role === "MR" || role === "ASM" || isAdmin;
   const canAdvance = role === "ASM" || isAdmin || role === "WAREHOUSE";
   const canManageInvoices = role === "ASM" || isAdmin || role === "MR";
@@ -633,7 +701,7 @@ export default function OrdersDashboard() {
     setActionError(null);
     try {
       await apiClient.put(`/api/orders/${order.id}`, { status: next });
-      load(ordersPage, orderStatusFilter, orderSearch, orderUnbilledOnly);
+      load(ordersPage, orderStatusFilter, orderSearch);
       showToast(`Order ${order.id.slice(0, 8).toUpperCase()} moved to ${next}.`);
     } catch (err: any) {
       console.error("Failed to advance order:", err);
@@ -655,7 +723,7 @@ export default function OrdersDashboard() {
       });
       setSelectedOrderIds({});
       showToast(res.data?.data?.message || `Bulk updated orders to ${targetStatus}.`);
-      load(ordersPage, orderStatusFilter, orderSearch, orderUnbilledOnly);
+      load(ordersPage, orderStatusFilter, orderSearch);
     } catch (err: any) {
       setActionError(err?.response?.data?.error?.message || "Bulk order update failed.");
     } finally {
@@ -670,7 +738,7 @@ export default function OrdersDashboard() {
     try {
       await apiClient.delete(`/api/orders/${deleteOrder.id}`);
       setDeleteOrder(null);
-      load(ordersPage, orderStatusFilter, orderSearch, orderUnbilledOnly);
+      load(ordersPage, orderStatusFilter, orderSearch);
       loadInvoices();
       loadInvoicingSummary();
       showToast("Order deleted and inventory restored.");
@@ -691,7 +759,7 @@ export default function OrdersDashboard() {
       await apiClient.put(`/api/invoices/${inv.id}`, { paid: !inv.paid });
       loadInvoices();
       loadInvoicingSummary();
-      load(ordersPage, orderStatusFilter, orderSearch, orderUnbilledOnly);
+      load(ordersPage, orderStatusFilter, orderSearch);
       showToast(`Invoice ${inv.invoiceNo} marked ${!inv.paid ? "Paid" : "Unpaid"}.`);
     } catch (err: any) {
       console.error("Failed to update invoice:", err);
@@ -709,7 +777,7 @@ export default function OrdersDashboard() {
       await apiClient.delete(`/api/invoices/${deleteInvoice.id}`);
       setDeleteInvoice(null);
       loadInvoices();
-      load(ordersPage, orderStatusFilter, orderSearch, orderUnbilledOnly);
+      load(ordersPage, orderStatusFilter, orderSearch);
       loadInvoicingSummary();
       showToast("Invoice deleted and ledger postings reversed.");
     } catch (err: unknown) {
@@ -770,7 +838,7 @@ export default function OrdersDashboard() {
   };
 
   const refreshAll = () => {
-    load(ordersPage, orderStatusFilter, orderSearch, orderUnbilledOnly);
+    load(ordersPage, orderStatusFilter, orderSearch);
     loadInvoices();
     loadInvoicingSummary();
     if (activeTab === "history") loadHistory();
@@ -841,8 +909,60 @@ export default function OrdersDashboard() {
               <p className="text-xs sm:text-sm text-slate-400 mt-1 max-w-2xl">
                 {isMrOnly
                   ? "Book orders with live chemist credit headroom & schemes, issue GST invoices, and record instant collections."
+                  : billingScope === "PCD" && isStrictAdmin
+                  ? "Filtered to bills containing Exclusive PCD medicines, tax invoices & PCD profit performance."
+                  : billingScope === "COMPANY" && isStrictAdmin
+                  ? "Filtered to Our Company PTR product bills & PTR profit margins."
+                  : isStrictAdmin
+                  ? "Bill Our Company PTR & Exclusive PCD medicines in one bill, track split profits, and export GST reports."
                   : "Bulk fulfilment workflow, multi-cadence GST invoicing, overdue aging intelligence, and workbook exports."}
               </p>
+
+              {isStrictAdmin && (
+                <div className="mt-3.5 flex flex-wrap items-center gap-2">
+                  <div className="inline-flex rounded-xl bg-white/10 border border-white/15 p-1 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchBillingScope("ALL")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                        billingScope === "ALL"
+                          ? "bg-white text-slate-900 shadow-sm"
+                          : "text-slate-300 hover:text-white hover:bg-white/10"
+                      }`}
+                    >
+                      All Bills (Our + PCD)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchBillingScope("COMPANY")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                        billingScope === "COMPANY"
+                          ? "bg-emerald-500 text-white shadow-sm"
+                          : "text-slate-300 hover:text-white hover:bg-white/10"
+                      }`}
+                    >
+                      Our Product Bills
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchBillingScope("PCD")}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                        billingScope === "PCD"
+                          ? "bg-indigo-500 text-white shadow-sm"
+                          : "text-slate-300 hover:text-white hover:bg-white/10"
+                      }`}
+                    >
+                      <Scale size={13} /> PCD Bills
+                    </button>
+                  </div>
+                  <Link
+                    href="/pcd?sub=DISPATCH"
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-300 hover:text-indigo-200 underline underline-offset-2"
+                  >
+                    PCD Monopoly Dispatch &amp; Legal Gate →
+                  </Link>
+                </div>
+              )}
             </div>
 
             {/* Header Actions */}
@@ -893,7 +1013,7 @@ export default function OrdersDashboard() {
                 <button
                   type="button"
                   onClick={() => setShowForm(true)}
-                  className="bg-emerald-500 hover:bg-emerald-400 text-white px-4 py-2.5 rounded-xl text-xs font-bold shadow-lg shadow-emerald-500/25 transition-all flex items-center gap-1.5"
+                  className="bg-emerald-500 hover:bg-emerald-400 text-white px-4 py-2.5 rounded-xl text-xs font-bold shadow-lg shadow-emerald-500/25 transition-all flex items-center gap-1.5 cursor-pointer"
                 >
                   <Plus size={15} /> New Sale
                 </button>
@@ -1137,20 +1257,6 @@ export default function OrdersDashboard() {
                     {st === "ALL" ? "All Statuses" : st}
                   </button>
                 ))}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOrdersPage(1);
-                    setOrderUnbilledOnly((v) => !v);
-                  }}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${
-                    orderUnbilledOnly
-                      ? "bg-purple-600 text-white shadow-sm"
-                      : "bg-purple-50 text-purple-700 border border-purple-200 hover:bg-purple-100"
-                  }`}
-                >
-                  Unbilled Only
-                </button>
               </div>
 
               <div className="flex items-center gap-2 w-full lg:w-auto">
@@ -1227,11 +1333,11 @@ export default function OrdersDashboard() {
               <div className="px-6 py-14 text-center">
                 <ShoppingCart size={32} className="mx-auto text-slate-300 mb-2.5" />
                 <p className="text-sm font-semibold text-slate-600">
-                  {orderSearch || orderStatusFilter !== "ALL" || orderUnbilledOnly
+                  {orderSearch || orderStatusFilter !== "ALL"
                     ? "No orders match your current search or filter."
                     : "No secondary orders booked yet."}
                 </p>
-                {canBook && !orderSearch && orderStatusFilter === "ALL" && !orderUnbilledOnly && (
+                {canBook && !orderSearch && orderStatusFilter === "ALL" && (
                   <button
                     type="button"
                     onClick={() => setShowForm(true)}
@@ -1308,9 +1414,21 @@ export default function OrdersDashboard() {
                                     {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
                                   </button>
                                   <div>
-                                    <p className="font-mono font-bold text-slate-900 text-xs">
-                                      {order.id.slice(0, 8).toUpperCase()}
-                                    </p>
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <p className="font-mono font-bold text-slate-900 text-xs">
+                                        {order.id.slice(0, 8).toUpperCase()}
+                                      </p>
+                                      {order.billingScope === "MIXED" && (
+                                        <span className="px-1.5 py-0.5 rounded bg-violet-100 text-violet-800 text-[9px] font-extrabold uppercase">
+                                          OUR + PCD
+                                        </span>
+                                      )}
+                                      {order.billingScope === "PCD" && (
+                                        <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[9px] font-extrabold uppercase">
+                                          PCD
+                                        </span>
+                                      )}
+                                    </div>
                                     <p className="text-[11px] text-slate-500 mt-0.5">
                                       {new Date(order.createdAt).toLocaleDateString("en-IN", {
                                         day: "2-digit",
@@ -2480,40 +2598,88 @@ export default function OrdersDashboard() {
                   )}
                 </div>
 
-                {/* Admin Read-Only Profit Intelligence Banner */}
+                {/* Admin Read-Only Profit Intelligence Banner (With Separate Our vs PCD Profit Reporting) */}
                 {role === "ADMIN" && invoiceTotals && (
-                  <div className="px-5 py-3 bg-gradient-to-r from-slate-50 to-emerald-50/50 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 text-xs">
-                    <div className="flex flex-wrap items-center gap-3">
-                      <p data-testid="invoice-total-profit" className="font-semibold text-slate-700">
-                        Total profit (all matching invoices, not just this page):{" "}
-                        <span className={`font-bold ${profitColor(invoiceTotals.profitAmount)}`}>
-                          {currency(invoiceTotals.profitAmount)}
+                  <div className="px-5 py-3.5 bg-gradient-to-r from-slate-50 to-emerald-50/50 border-b border-slate-100 space-y-2.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <p data-testid="invoice-total-profit" className="font-semibold text-slate-700">
+                          Total profit (all matching invoices, not just this page):{" "}
+                          <span className={`font-bold ${profitColor(invoiceTotals.profitAmount)}`}>
+                            {currency(invoiceTotals.profitAmount)}
+                          </span>
+                        </p>
+                        {typeof invoiceTotals.purchaseProfitAmount === "number" && invoiceTotals.purchaseCostComplete && (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">
+                            Exact Mfg Profit: {currency(invoiceTotals.purchaseProfitAmount)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-4 text-slate-500">
+                        <span>
+                          Revenue: <strong className="text-slate-800">{currency(invoiceTotals.revenue)}</strong>
                         </span>
-                      </p>
-                      {typeof invoiceTotals.purchaseProfitAmount === "number" && invoiceTotals.purchaseCostComplete && (
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">
-                          Exact Mfg Profit: {currency(invoiceTotals.purchaseProfitAmount)}
-                        </span>
-                      )}
+                        {typeof invoiceTotals.cost === "number" && (
+                          <span>
+                            Est. Cost: <strong className="text-slate-700">{currency(invoiceTotals.cost)}</strong>
+                          </span>
+                        )}
+                        {invoiceTotals.revenue > 0 && (
+                          <span>
+                            Avg Margin:{" "}
+                            <strong className={profitColor(invoiceTotals.profitAmount)}>
+                              {((invoiceTotals.profitAmount / invoiceTotals.revenue) * 100).toFixed(1)}%
+                            </strong>
+                          </span>
+                        )}
+                        <span className="text-emerald-700 font-semibold">✓ Certified Read-Only (0 DB writes)</span>
+                      </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-4 text-slate-500">
-                      <span>
-                        Revenue: <strong className="text-slate-800">{currency(invoiceTotals.revenue)}</strong>
-                      </span>
-                      {typeof invoiceTotals.cost === "number" && (
-                        <span>
-                          Est. Cost: <strong className="text-slate-700">{currency(invoiceTotals.cost)}</strong>
-                        </span>
-                      )}
-                      {invoiceTotals.revenue > 0 && (
-                        <span>
-                          Avg Margin:{" "}
-                          <strong className={profitColor(invoiceTotals.profitAmount)}>
-                            {((invoiceTotals.profitAmount / invoiceTotals.revenue) * 100).toFixed(1)}%
-                          </strong>
-                        </span>
-                      )}
-                      <span className="text-emerald-700 font-semibold">✓ Certified Read-Only (0 DB writes)</span>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                      <div
+                        data-testid="company-profit-breakdown"
+                        className="rounded-xl bg-white border border-emerald-200/80 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <div>
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 block">
+                            Our Product Profit (Company PTR)
+                          </span>
+                          <span className="text-[11px] text-slate-500">
+                            Rev {currency(invoiceTotals.companyRevenue ?? 0)} · Cost {currency(invoiceTotals.companyCost ?? 0)}
+                          </span>
+                        </div>
+                        <div className="text-right">
+                          <span className={`text-sm font-extrabold tabular-nums ${profitColor(invoiceTotals.companyProfitAmount ?? 0)}`}>
+                            {currency(invoiceTotals.companyProfitAmount ?? 0)}
+                          </span>
+                          <span className="block text-[10px] font-bold text-slate-500 tabular-nums">
+                            Margin {(invoiceTotals.companyProfitPct ?? 0).toFixed(1)}%
+                          </span>
+                        </div>
+                      </div>
+
+                      <div
+                        data-testid="pcd-profit-breakdown"
+                        className="rounded-xl bg-white border border-indigo-200/80 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <div>
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-700 block">
+                            PCD Product Profit (Exclusive PCD)
+                          </span>
+                          <span className="text-[11px] text-slate-500">
+                            Rev {currency(invoiceTotals.pcdRevenue ?? 0)} · Cost {currency(invoiceTotals.pcdCost ?? 0)}
+                          </span>
+                        </div>
+                        <div className="text-right">
+                          <span className={`text-sm font-extrabold tabular-nums ${profitColor(invoiceTotals.pcdProfitAmount ?? 0)}`}>
+                            {currency(invoiceTotals.pcdProfitAmount ?? 0)}
+                          </span>
+                          <span className="block text-[10px] font-bold text-slate-500 tabular-nums">
+                            Margin {(invoiceTotals.pcdProfitPct ?? 0).toFixed(1)}%
+                          </span>
+                        </div>
+                      </div>
                     </div>
                   </div>
                 )}
@@ -2584,13 +2750,25 @@ export default function OrdersDashboard() {
                                   </td>
 
                                   <td className="px-4 py-4 align-top">
-                                    <Link
-                                      href={`/invoices/${inv.orderId}`}
-                                      className="font-mono font-bold text-indigo-600 hover:text-indigo-800 hover:underline inline-flex items-center gap-1.5"
-                                    >
-                                      {inv.invoiceNo}
-                                      <Printer size={11} />
-                                    </Link>
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <Link
+                                        href={`/invoices/${inv.orderId}`}
+                                        className="font-mono font-bold text-indigo-600 hover:text-indigo-800 hover:underline inline-flex items-center gap-1.5"
+                                      >
+                                        {inv.invoiceNo}
+                                        <Printer size={11} />
+                                      </Link>
+                                      {inv.billingScope === "MIXED" && (
+                                        <span className="px-1.5 py-0.5 rounded bg-violet-100 text-violet-800 text-[9px] font-extrabold uppercase">
+                                          OUR + PCD
+                                        </span>
+                                      )}
+                                      {inv.billingScope === "PCD" && (
+                                        <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[9px] font-extrabold uppercase">
+                                          PCD
+                                        </span>
+                                      )}
+                                    </div>
                                     <p className="text-[10px] text-slate-400 mt-0.5 truncate max-w-[160px]">
                                       {inv.order?.distributor?.name || "Unknown Distributor"}
                                     </p>
@@ -2672,6 +2850,20 @@ export default function OrdersDashboard() {
                                         {currency(inv.profitAmount)}
                                         {isProfitOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
                                       </button>
+                                      {(inv.billingScope === "MIXED" || (inv.pcdRevenue ?? 0) > 0) && (
+                                        <div className="text-[10px] font-semibold mt-0.5 space-x-1.5">
+                                          {(inv.companyRevenue ?? 0) > 0 && (
+                                            <span className="text-emerald-700">
+                                              Our {currency(inv.companyProfitAmount ?? 0)}
+                                            </span>
+                                          )}
+                                          {(inv.pcdRevenue ?? 0) > 0 && (
+                                            <span className="text-indigo-700">
+                                              PCD {currency(inv.pcdProfitAmount ?? 0)}
+                                            </span>
+                                          )}
+                                        </div>
+                                      )}
                                     </td>
                                   )}
 
@@ -2796,7 +2988,18 @@ export default function OrdersDashboard() {
                                           <tbody className="divide-y divide-slate-100">
                                             {inv.profitItems.map((pi, idx) => (
                                               <tr key={pi.id || idx}>
-                                                <td className="px-3 py-2 font-bold text-slate-800">{pi.productName}</td>
+                                                <td className="px-3 py-2 font-bold text-slate-800">
+                                                  <span>{pi.productName}</span>
+                                                  <span
+                                                    className={`ml-1.5 px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase ${
+                                                      pi.inventoryScope === "PCD"
+                                                        ? "bg-indigo-100 text-indigo-800"
+                                                        : "bg-emerald-100 text-emerald-800"
+                                                    }`}
+                                                  >
+                                                    {pi.inventoryScope === "PCD" ? "PCD" : "OUR"}
+                                                  </span>
+                                                </td>
                                                 <td className="px-3 py-2 text-right tabular-nums">
                                                   {pi.quantity}
                                                   {pi.freeQty > 0 && (
@@ -3139,13 +3342,15 @@ export default function OrdersDashboard() {
 
       {showForm && (
         <NewOrderModal
+          isStrictAdmin={isStrictAdmin}
+          defaultPool={billingScope === "PCD" ? "PCD" : billingScope === "COMPANY" ? "COMPANY" : "ALL"}
           onClose={() => setShowForm(false)}
           onCreated={() => {
             setShowForm(false);
-            load(1, orderStatusFilter, orderSearch, orderUnbilledOnly);
-            loadInvoices(1);
-            loadInvoicingSummary();
-            showToast("Secondary order booked & GST tax invoice generated.");
+            load(1, orderStatusFilter, orderSearch, isStrictAdmin ? billingScope : "COMPANY");
+            loadInvoices(1, isStrictAdmin ? billingScope : "COMPANY");
+            loadInvoicingSummary(isStrictAdmin ? billingScope : "COMPANY");
+            showToast("Order booked & GST tax invoice generated.");
           }}
         />
       )}
@@ -3153,10 +3358,11 @@ export default function OrdersDashboard() {
       {editOrderId && (
         <EditOrderModal
           orderId={editOrderId}
+          isStrictAdmin={isStrictAdmin}
           onClose={() => setEditOrderId(null)}
           onSaved={() => {
             setEditOrderId(null);
-            load(ordersPage, orderStatusFilter, orderSearch, orderUnbilledOnly);
+            load(ordersPage, orderStatusFilter, orderSearch);
             loadInvoices();
             loadInvoicingSummary();
             showToast("Order changes saved & invoice synced.");
@@ -3171,7 +3377,7 @@ export default function OrdersDashboard() {
           onSaved={() => {
             setEditInvoiceId(null);
             loadInvoices();
-            load(ordersPage, orderStatusFilter, orderSearch, orderUnbilledOnly);
+            load(ordersPage, orderStatusFilter, orderSearch);
             loadInvoicingSummary();
             showToast("Invoice updated and ledger synchronized.");
           }}
@@ -3257,28 +3463,35 @@ function computeBestScheme(schemes: ActiveScheme[], productId: string, quantity:
   return qualifying.reduce((best, cur) => (cur.discountPct > best.discountPct ? cur : best));
 }
 
-function estimateOrderTotals(items: LineItem[], products: Product[], schemes: ActiveScheme[]) {
+function estimateOrderTotals(
+  items: LineItem[],
+  products: Product[],
+  schemes: ActiveScheme[]
+) {
   return items.reduce(
     (acc, it) => {
       const p = products.find((prod) => prod.id === it.productId);
       if (!p) return acc;
-      const listPtr = Number(p.ptr ?? p.price) || 0;
+      const listRate = getProductRate(p);
       const qty = it.quantity || 0;
-      const gross = listPtr * qty;
-      const scheme = computeBestScheme(schemes, it.productId, qty);
+      const gross = listRate * qty;
+      const isPcd = p.inventoryScope === "PCD";
+      const scheme = !isPcd ? computeBestScheme(schemes, it.productId, qty) : null;
       const effectiveDiscPct = scheme ? scheme.discountPct : it.discountPct || 0;
       const disc = gross * (effectiveDiscPct / 100);
       const net = gross - disc;
       const gst = net * ((Number(p.gstPct) || 0) / 100);
       return {
         gross: acc.gross + gross,
+        companyGross: acc.companyGross + (isPcd ? 0 : gross),
+        pcdGross: acc.pcdGross + (isPcd ? gross : 0),
         discount: acc.discount + disc,
         netTaxable: acc.netTaxable + net,
         gst: acc.gst + gst,
         grandTotal: acc.grandTotal + net + gst,
       };
     },
-    { gross: 0, discount: 0, netTaxable: 0, gst: 0, grandTotal: 0 }
+    { gross: 0, companyGross: 0, pcdGross: 0, discount: 0, netTaxable: 0, gst: 0, grandTotal: 0 }
   );
 }
 
@@ -3286,6 +3499,8 @@ function OrderLineItemsEditor({
   items,
   products,
   activeSchemes = [],
+  isStrictAdmin = false,
+  defaultLinePool = "ALL",
   onUpdate,
   onAdd,
   onRemove,
@@ -3293,11 +3508,23 @@ function OrderLineItemsEditor({
   items: LineItem[];
   products: Product[];
   activeSchemes?: ActiveScheme[];
+  isStrictAdmin?: boolean;
+  defaultLinePool?: "ALL" | "COMPANY" | "PCD";
   onUpdate: (index: number, patch: Partial<LineItem>) => void;
   onAdd: () => void;
   onRemove: (index: number) => void;
 }) {
   const summary = estimateOrderTotals(items, products, activeSchemes);
+  const companyProducts = useMemo(() => products.filter((p) => p.inventoryScope !== "PCD"), [products]);
+  const pcdProducts = useMemo(() => products.filter((p) => p.inventoryScope === "PCD"), [products]);
+
+  const formatProdOption = (p: Product) => {
+    const rate = getProductRate(p);
+    const poolTag = p.inventoryScope === "PCD" ? "[PCD]" : "[OUR]";
+    const stockPart = typeof p.stockQty === "number" ? ` · Stock: ${p.stockQty}` : "";
+    const ratePart = rate > 0 ? ` · ₹${rate}` : "";
+    return `${isStrictAdmin ? `${poolTag} ` : ""}${p.name} — SKU ${p.sku}${stockPart}${ratePart}`;
+  };
 
   return (
     <div className="space-y-3">
@@ -3305,23 +3532,76 @@ function OrderLineItemsEditor({
         <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">
           Products{" "}
           <span className="font-normal normal-case text-slate-400">
-            — PTR pricing governed by Admin master + auto-schemes
+            {isStrictAdmin && pcdProducts.length > 0
+              ? "— Select Our Products (PTR) and/or PCD Exclusive Medicines per item in one bill"
+              : "— PTR pricing governed by Admin master + auto-schemes"}
           </span>
         </label>
         <div className="space-y-2.5">
           {items.map((item, index) => {
             const product = products.find((p) => p.id === item.productId);
-            const unitPrice = product ? Number(product.ptr ?? product.price) : 0;
+            const isPcdLine = product?.inventoryScope === "PCD";
+            const unitPrice = product ? getProductRate(product) : 0;
             const stock = product?.stockQty;
             const lowStock = typeof stock === "number" && stock < item.quantity;
-            const matchedScheme = item.productId
-              ? computeBestScheme(activeSchemes, item.productId, item.quantity)
-              : null;
+            const matchedScheme =
+              item.productId && !isPcdLine
+                ? computeBestScheme(activeSchemes, item.productId, item.quantity)
+                : null;
             const effectiveDisc = matchedScheme ? matchedScheme.discountPct : item.discountPct || 0;
             const netLine = unitPrice * item.quantity * (1 - effectiveDisc / 100);
+            const rowPool: "ALL" | "COMPANY" | "PCD" = isStrictAdmin
+              ? item.itemPool ?? (product ? (isPcdLine ? "PCD" : "COMPANY") : defaultLinePool)
+              : "COMPANY";
+            const filteredForRow =
+              rowPool === "COMPANY" ? companyProducts : rowPool === "PCD" ? pcdProducts : products;
 
             return (
               <div key={index} className="border border-slate-200 rounded-xl p-3 space-y-2.5 bg-slate-50/40">
+                {isStrictAdmin && (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                      Item #{index + 1} Source Pool
+                    </span>
+                    <div className="inline-flex rounded-lg bg-white border border-slate-200 p-0.5 gap-0.5">
+                      {(
+                        [
+                          { id: "ALL" as const, label: `All (${products.length})` },
+                          { id: "COMPANY" as const, label: `Our Product (${companyProducts.length})` },
+                          { id: "PCD" as const, label: `PCD (${pcdProducts.length})` },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            const nextPool = opt.id;
+                            const keepProduct =
+                              product &&
+                              (nextPool === "ALL" ||
+                                (nextPool === "PCD" ? product.inventoryScope === "PCD" : product.inventoryScope !== "PCD"));
+                            onUpdate(index, {
+                              itemPool: nextPool,
+                              ...(keepProduct ? {} : { productId: "", batchNo: "", expDate: "" }),
+                            });
+                          }}
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-colors cursor-pointer ${
+                            rowPool === opt.id
+                              ? opt.id === "PCD"
+                                ? "bg-indigo-600 text-white"
+                                : opt.id === "COMPANY"
+                                ? "bg-emerald-600 text-white"
+                                : "bg-slate-800 text-white"
+                              : "text-slate-600 hover:bg-slate-100"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex items-center gap-2">
                   <SearchableSelect
                     value={item.productId}
@@ -3329,20 +3609,52 @@ function OrderLineItemsEditor({
                       const chosen = products.find((p) => p.id === e.target.value);
                       onUpdate(index, {
                         productId: e.target.value,
+                        itemPool: chosen ? (chosen.inventoryScope === "PCD" ? "PCD" : "COMPANY") : rowPool,
                         batchNo: chosen?.currentBatchNo ?? item.batchNo,
                         expDate: chosen?.currentExpDate ? String(chosen.currentExpDate).slice(0, 10) : item.expDate,
                       });
                     }}
-                    placeholder="Select product"
-                    searchPlaceholder="Search product SKU or name…"
+                    placeholder={
+                      rowPool === "PCD"
+                        ? "Select PCD medicine"
+                        : rowPool === "COMPANY"
+                        ? "Select Our product"
+                        : "Select product (Our or PCD)"
+                    }
+                    searchPlaceholder="Search medicine name, SKU, [OUR] or [PCD]…"
                     className="flex-1"
                   >
-                    <option value="">Select product</option>
-                    {products.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} — SKU {p.sku}
-                      </option>
-                    ))}
+                    <option value="">
+                      {rowPool === "PCD"
+                        ? "Select PCD medicine"
+                        : rowPool === "COMPANY"
+                        ? "Select Our product"
+                        : "Select product"}
+                    </option>
+                    {rowPool === "ALL" && isStrictAdmin && pcdProducts.length > 0 ? (
+                      <>
+                        <optgroup label={`Our Company Products (${companyProducts.length}) — PTR Pricing`}>
+                          {companyProducts.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {formatProdOption(p)}
+                            </option>
+                          ))}
+                        </optgroup>
+                        <optgroup label={`PCD Exclusive Products (${pcdProducts.length}) — PCD Rate`}>
+                          {pcdProducts.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {formatProdOption(p)}
+                            </option>
+                          ))}
+                        </optgroup>
+                      </>
+                    ) : (
+                      filteredForRow.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {formatProdOption(p)}
+                        </option>
+                      ))
+                    )}
                   </SearchableSelect>
 
                   <input
@@ -3371,8 +3683,17 @@ function OrderLineItemsEditor({
                   <>
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs pl-1">
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600">
+                        {isStrictAdmin && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded font-extrabold text-[10px] ${
+                              isPcdLine ? "bg-indigo-100 text-indigo-800" : "bg-emerald-100 text-emerald-800"
+                            }`}
+                          >
+                            {isPcdLine ? "PCD" : "OUR PRODUCT"}
+                          </span>
+                        )}
                         {product.mrp && <span>MRP: {currency(product.mrp)}</span>}
-                        <span>PTR: {currency(unitPrice)}</span>
+                        <span>{isPcdLine ? "PCD Rate" : "PTR"}: {currency(unitPrice)}</span>
                         {product.packSize && <span>Pack: {product.packSize}</span>}
                         {typeof stock === "number" && (
                           <span
@@ -3466,10 +3787,23 @@ function OrderLineItemsEditor({
 
       {/* Live Financial Breakdown Footer */}
       <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-1.5 text-xs">
-        <div className="flex justify-between text-slate-600">
-          <span>PTR Subtotal</span>
-          <span className="font-semibold tabular-nums">{currency(summary.gross)}</span>
-        </div>
+        {summary.companyGross > 0 && summary.pcdGross > 0 ? (
+          <>
+            <div className="flex justify-between text-emerald-700">
+              <span>Our Product Subtotal (PTR)</span>
+              <span className="font-semibold tabular-nums">{currency(summary.companyGross)}</span>
+            </div>
+            <div className="flex justify-between text-indigo-700">
+              <span>PCD Exclusive Subtotal</span>
+              <span className="font-semibold tabular-nums">{currency(summary.pcdGross)}</span>
+            </div>
+          </>
+        ) : (
+          <div className="flex justify-between text-slate-600">
+            <span>{summary.pcdGross > 0 && summary.companyGross === 0 ? "PCD Subtotal" : "PTR Subtotal"}</span>
+            <span className="font-semibold tabular-nums">{currency(summary.gross)}</span>
+          </div>
+        )}
         {summary.discount > 0 && (
           <div className="flex justify-between text-emerald-700">
             <span>Scheme / Line Discount</span>
@@ -3492,7 +3826,17 @@ function OrderLineItemsEditor({
 }
 
 // ─── New Order Modal (With Credit Pre-Check & Active Scheme Auto-Preview) ────
-function NewOrderModal({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
+function NewOrderModal({
+  isStrictAdmin = false,
+  defaultPool = "ALL",
+  onClose,
+  onCreated,
+}: {
+  isStrictAdmin?: boolean;
+  defaultPool?: "ALL" | "COMPANY" | "PCD";
+  onClose: () => void;
+  onCreated: () => void;
+}) {
   const [chemists, setChemists] = useState<Entity[]>([]);
   const [distributors, setDistributors] = useState<Entity[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -3504,7 +3848,7 @@ function NewOrderModal({ onClose, onCreated }: { onClose: () => void; onCreated:
   const [distributorId, setDistributorId] = useState("");
   const [doctorId, setDoctorId] = useState("");
   const [items, setItems] = useState<LineItem[]>([
-    { productId: "", quantity: 1, batchNo: "", expDate: "", freeQty: 0, discountPct: 0 },
+    { productId: "", itemPool: defaultPool, quantity: 1, batchNo: "", expDate: "", freeQty: 0, discountPct: 0 },
   ]);
   const [showDispatch, setShowDispatch] = useState(false);
   const [lrNo, setLrNo] = useState("");
@@ -3581,15 +3925,36 @@ function NewOrderModal({ onClose, onCreated }: { onClose: () => void; onCreated:
       });
 
     apiClient
-      .get("/api/products", { params: { limit: 150 } })
-      .then((res) => setProducts(res.data?.data?.products || []))
-      .catch((err) => console.error("Failed to load products:", err));
-
-    apiClient
       .get("/api/orders/booking-context")
       .then((res) => setActiveSchemes(res.data?.data?.activeSchemes || []))
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([
+      apiClient.get("/api/products", { params: { limit: 150 } }),
+      isStrictAdmin
+        ? apiClient.get("/api/products", { params: { scope: "PCD", limit: 500 } }).catch(() => null)
+        : Promise.resolve(null),
+    ])
+      .then(([compRes, pcdRes]) => {
+        if (cancelled) return;
+        const compProds = ((compRes?.data?.data?.products || []) as Product[]).map((p) => ({
+          ...p,
+          inventoryScope: "COMPANY" as const,
+        }));
+        const pcdProds = ((pcdRes?.data?.data?.products || []) as Product[]).map((p) => ({
+          ...p,
+          inventoryScope: "PCD" as const,
+        }));
+        setProducts([...compProds, ...pcdProds]);
+      })
+      .catch((err) => console.error("Failed to load products:", err));
+    return () => {
+      cancelled = true;
+    };
+  }, [isStrictAdmin]);
 
   // Load selected chemist's live credit headroom
   useEffect(() => {
@@ -3622,7 +3987,10 @@ function NewOrderModal({ onClose, onCreated }: { onClose: () => void; onCreated:
     setItems((prev) => prev.map((it, i) => (i === index ? { ...it, ...patch } : it)));
   };
   const addItem = () =>
-    setItems((prev) => [...prev, { productId: "", quantity: 1, batchNo: "", expDate: "", freeQty: 0, discountPct: 0 }]);
+    setItems((prev) => [
+      ...prev,
+      { productId: "", itemPool: defaultPool, quantity: 1, batchNo: "", expDate: "", freeQty: 0, discountPct: 0 },
+    ]);
   const removeItem = (index: number) => setItems((prev) => prev.filter((_, i) => i !== index));
 
   const totalsPreview = estimateOrderTotals(items, products, activeSchemes);
@@ -3886,6 +4254,8 @@ function NewOrderModal({ onClose, onCreated }: { onClose: () => void; onCreated:
           items={items}
           products={products}
           activeSchemes={activeSchemes}
+          isStrictAdmin={isStrictAdmin}
+          defaultLinePool={defaultPool}
           onUpdate={updateItem}
           onAdd={addItem}
           onRemove={removeItem}
@@ -3977,10 +4347,12 @@ function NewOrderModal({ onClose, onCreated }: { onClose: () => void; onCreated:
 // ─── Edit Order Modal ──────────────────────────────────────────────────────────
 function EditOrderModal({
   orderId,
+  isStrictAdmin = false,
   onClose,
   onSaved,
 }: {
   orderId: string;
+  isStrictAdmin?: boolean;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -4001,10 +4373,21 @@ function EditOrderModal({
     Promise.all([
       apiClient.get(`/api/orders/${orderId}`),
       apiClient.get("/api/products", { params: { limit: 150 } }),
+      isStrictAdmin
+        ? apiClient.get("/api/products", { params: { scope: "PCD", limit: 500 } }).catch(() => null)
+        : Promise.resolve(null),
       apiClient.get("/api/orders/booking-context").catch(() => null),
     ])
-      .then(([orderRes, productsRes, ctxRes]) => {
+      .then(([orderRes, compRes, pcdRes, ctxRes]) => {
         const order = orderRes.data.data.order;
+        const compProds = ((compRes?.data?.data?.products || []) as Product[]).map((p) => ({
+          ...p,
+          inventoryScope: "COMPANY" as const,
+        }));
+        const pcdProds = ((pcdRes?.data?.data?.products || []) as Product[]).map((p) => ({
+          ...p,
+          inventoryScope: "PCD" as const,
+        }));
         setChemistId(order.chemist?.id ?? order.chemistId ?? "");
         setChemistName(order.chemist?.name ?? "—");
         setDistributorName(order.distributor?.name ?? "—");
@@ -4023,6 +4406,7 @@ function EditOrderModal({
         setItems(
           order.items.map((it: any) => ({
             productId: it.product.id,
+            itemPool: it.product?.inventoryScope === "PCD" ? "PCD" : "COMPANY",
             quantity: it.quantity,
             batchNo: it.batchNo ?? "",
             expDate: it.expDate ? String(it.expDate).slice(0, 10) : "",
@@ -4030,7 +4414,7 @@ function EditOrderModal({
             discountPct: Number(it.discountPct ?? 0),
           }))
         );
-        setProducts(productsRes.data.data.products);
+        setProducts([...compProds, ...pcdProds]);
         if (ctxRes?.data?.data?.activeSchemes) setActiveSchemes(ctxRes.data.data.activeSchemes);
       })
       .catch((err) => {
@@ -4038,7 +4422,7 @@ function EditOrderModal({
         setError("Failed to load order.");
       })
       .finally(() => setLoading(false));
-  }, [orderId]);
+  }, [orderId, isStrictAdmin]);
 
   const updateItem = (index: number, patch: Partial<LineItem>) => {
     setItems((prev) => prev.map((it, i) => (i === index ? { ...it, ...patch } : it)));
@@ -4129,6 +4513,7 @@ function EditOrderModal({
               items={items}
               products={products}
               activeSchemes={activeSchemes}
+              isStrictAdmin={isStrictAdmin}
               onUpdate={updateItem}
               onAdd={addItem}
               onRemove={removeItem}

@@ -1,23 +1,39 @@
 import { db } from "@/lib/db";
-import { Role } from "@prisma/client";
+import { Role, type InventoryScope } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
 import { ok, created, badRequest, conflict, apiError } from "@/lib/api-response";
 import { PaginationSchema } from "@/lib/validators";
 import { z } from "zod";
 import { costBasis, profitFor, round2, type CostBasisSource } from "@/lib/pricing";
+import { parseStripsPerPack } from "@/lib/purchase-invoice";
 import { ProductPricingAgentsService } from "@/services/product-pricing-agents.service";
 
 
 const emptyToNull = (val: unknown) => (val === "" || val === null || val === undefined ? null : val);
 
+const CreateProductPcdTermSchema = z.object({
+  pcdRate: z.coerce.number().min(0.01),
+  moqUnits: z.coerce.number().int().min(1).max(100000).optional().default(100),
+  defaultSchemeText: z.preprocess(emptyToNull, z.string().max(80).nullable().optional()),
+  cashDiscountPct: z.coerce.number().min(0).max(50).optional().default(0),
+  promoSupportPct: z.coerce.number().min(0).max(50).optional().default(0),
+  isMonopolyEligible: z.boolean().optional().default(true),
+  isActiveForPcd: z.boolean().optional().default(true),
+  promotionalKitItems: z.preprocess(emptyToNull, z.string().max(300).nullable().optional()),
+  notes: z.preprocess(emptyToNull, z.string().max(400).nullable().optional()),
+});
+
 const CreateProductSchema = z.object({
-  name: z.string().min(1),
-  sku: z.string().min(1),
+  name: z.string().trim().min(1),
+  sku: z.string().trim().min(1),
+  inventoryScope: z.enum(["COMPANY", "PCD"]).optional().default("COMPANY"),
   price: z.coerce.number().min(0),
   composition: z.preprocess(emptyToNull, z.string().nullable().optional()),
   strength: z.preprocess(emptyToNull, z.string().nullable().optional()),
   packSize: z.preprocess(emptyToNull, z.string().nullable().optional()),
+  oldMrp: z.preprocess(emptyToNull, z.coerce.number().min(0).nullable().optional()),
   mrp: z.coerce.number().min(0).optional(),
+  mrpRevisionNote: z.preprocess(emptyToNull, z.string().nullable().optional()),
   ptr: z.coerce.number().min(0).optional(),
   pts: z.coerce.number().min(0).optional(),
   purchaseRate: z.coerce.number().min(0).optional(),
@@ -30,6 +46,7 @@ const CreateProductSchema = z.object({
   currentBatchNo: z.preprocess(emptyToNull, z.string().nullable().optional()),
   currentMfgDate: z.preprocess(emptyToNull, z.coerce.date().nullable().optional()),
   currentExpDate: z.preprocess(emptyToNull, z.coerce.date().nullable().optional()),
+  pcdTerm: CreateProductPcdTermSchema.nullable().optional(),
 });
 
 async function getProducts(req: AuthedRequest) {
@@ -37,12 +54,18 @@ async function getProducts(req: AuthedRequest) {
     const { searchParams } = new URL(req.url);
     const search = searchParams.get("search") ?? "";
     const therapySegment = searchParams.get("therapySegment") ?? undefined;
+    const scopeParam = (searchParams.get("scope") || "COMPANY").toUpperCase();
+    if (scopeParam === "PCD" && req.user.role !== Role.ADMIN) {
+      return apiError("FORBIDDEN", "Only Admin can access exclusive PCD inventory", 403);
+    }
+    const inventoryScope: InventoryScope = scopeParam === "PCD" ? "PCD" : "COMPANY";
     const { page, limit } = PaginationSchema.parse({
       page: searchParams.get("page") ?? 1,
       limit: searchParams.get("limit") ?? 20,
     });
 
     const where = {
+      inventoryScope,
       ...(search
         ? {
             OR: [
@@ -57,6 +80,7 @@ async function getProducts(req: AuthedRequest) {
     const [products, total] = await Promise.all([
       db.product.findMany({
         where,
+        ...(inventoryScope === "PCD" ? { include: { pcdTerm: true } } : {}),
         skip: (page - 1) * limit,
         take: limit,
         orderBy: { name: "asc" },
@@ -169,6 +193,12 @@ async function getProducts(req: AuthedRequest) {
 
       const full = {
         ...p,
+        ...(inventoryScope === "PCD"
+          ? {
+              pcdRate: (p as any).pcdTerm ? Number((p as any).pcdTerm.pcdRate) : unitValue,
+              stripsPerPack: parseStripsPerPack(p.packSize),
+            }
+          : {}),
         purchaseRate,
         marginSettings,
         grossMarginPct,
@@ -247,22 +277,62 @@ async function createProduct(req: AuthedRequest) {
   try {
     const body = await req.json();
     const parsed = CreateProductSchema.safeParse(body);
-    if (!parsed.success) return badRequest("Validation error", parsed.error.flatten());
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      const msg = issue
+        ? `Validation error (${issue.path.join(".") || "payload"}): ${issue.message}`
+        : "Validation error";
+      return badRequest(msg, parsed.error.flatten());
+    }
+
+    const { pcdTerm, inventoryScope, ...restProductData } = parsed.data;
+    const effectiveScope: InventoryScope =
+      inventoryScope === "PCD"
+        ? "PCD"
+        : pcdTerm
+        ? "PCD"
+        : "COMPANY";
+
+    if ((effectiveScope === "PCD" || pcdTerm) && req.user.role !== Role.ADMIN) {
+      return apiError("FORBIDDEN", "Only Admin can create PCD-exclusive products or pricing", 403);
+    }
+
+    const productData = {
+      ...restProductData,
+      inventoryScope: effectiveScope,
+    };
 
     const employee = await db.employee.findUnique({ where: { userId: req.user.sub } });
 
     const product = await db.$transaction(async (tx) => {
-      const createdRecord = await tx.product.create({ data: parsed.data });
+      const createdRecord = await tx.product.create({ data: productData });
 
-      if (parsed.data.stockQty && parsed.data.stockQty > 0) {
+      if (productData.stockQty && productData.stockQty > 0) {
         await tx.inventoryMovement.create({
           data: {
             productId: createdRecord.id,
             type: "RESTOCK",
-            delta: parsed.data.stockQty,
-            quantityAfter: parsed.data.stockQty,
+            delta: productData.stockQty,
+            quantityAfter: productData.stockQty,
             employeeId: employee?.id ?? null,
             note: "Initial stock intake",
+          },
+        });
+      }
+
+      if (pcdTerm) {
+        await tx.pcdProductTerm.create({
+          data: {
+            productId: createdRecord.id,
+            pcdRate: pcdTerm.pcdRate,
+            moqUnits: pcdTerm.moqUnits ?? 100,
+            defaultSchemeText: pcdTerm.defaultSchemeText ?? null,
+            cashDiscountPct: pcdTerm.cashDiscountPct ?? 0,
+            promoSupportPct: pcdTerm.promoSupportPct ?? 0,
+            isMonopolyEligible: pcdTerm.isMonopolyEligible ?? true,
+            isActiveForPcd: pcdTerm.isActiveForPcd ?? true,
+            promotionalKitItems: pcdTerm.promotionalKitItems ?? null,
+            notes: pcdTerm.notes ?? null,
           },
         });
       }
@@ -272,7 +342,11 @@ async function createProduct(req: AuthedRequest) {
 
     return created({ product });
   } catch (err: any) {
-    if (err?.code === "P2002") return conflict("Product with this name or SKU already exists");
+    if (err?.code === "P2002") {
+      const fields: string[] = err?.meta?.target ?? [];
+      const which = fields.includes("sku") ? "SKU" : fields.includes("name") ? "name" : fields.join(", ");
+      return conflict(`Another product already uses this ${which || "name or SKU"}`);
+    }
     console.error("[POST /api/products]", err);
     return apiError("INTERNAL_SERVER_ERROR", "Failed to create product", 500);
   }

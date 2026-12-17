@@ -115,7 +115,7 @@ export class DashboardService {
         select: { date: true, plannedDoctorId: true, tourPlan: { select: { employeeId: true } } },
       }),
       db.doctor.count({ where: { createdAt: { gte: monthStart } } }),
-      db.product.findMany({ select: { stockQty: true } }),
+      db.product.findMany({ where: { inventoryScope: "COMPANY" }, select: { stockQty: true } }),
       db.chemist.findMany({
         select: {
           id: true,
@@ -713,7 +713,7 @@ export class DashboardService {
       db.employee.count(),
       db.user.count({ where: { role: "MR" as any } }),
       db.order.count(),
-      db.product.count(),
+      db.product.count({ where: { inventoryScope: "COMPANY" } }),
     ]);
 
     return {

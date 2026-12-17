@@ -156,3 +156,71 @@ export function computeFreeStripsValue(lines: FreeStripLine[]): number {
 export function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
+
+export function numberToWords(num: number, prefix: "INR" | "RS" = "INR"): string {
+  if (!num || isNaN(num) || num <= 0) return prefix === "RS" ? "Rs. Zero only" : "Zero Rupees Only";
+  const a = [
+    "",
+    "One ",
+    "Two ",
+    "Three ",
+    "Four ",
+    "Five ",
+    "Six ",
+    "Seven ",
+    "Eight ",
+    "Nine ",
+    "Ten ",
+    "Eleven ",
+    "Twelve ",
+    "Thirteen ",
+    "Fourteen ",
+    "Fifteen ",
+    "Sixteen ",
+    "Seventeen ",
+    "Eighteen ",
+    "Nineteen ",
+  ];
+  const b = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
+
+  const formatChunk = (n: number): string => {
+    let str = "";
+    if (n >= 100) {
+      str += a[Math.floor(n / 100)] + "Hundred ";
+      n %= 100;
+    }
+    if (n >= 20) {
+      str += b[Math.floor(n / 10)] + " " + a[n % 10];
+    } else if (n > 0) {
+      str += a[n];
+    }
+    return str;
+  };
+
+  const rupees = Math.floor(num);
+  const paise = Math.round((num - rupees) * 100);
+
+  let result = "";
+  const crore = Math.floor(rupees / 10000000);
+  const lakh = Math.floor((rupees % 10000000) / 100000);
+  const thousand = Math.floor((rupees % 100000) / 1000);
+  const remaining = rupees % 1000;
+
+  if (crore > 0) result += formatChunk(crore) + "Crore ";
+  if (lakh > 0) result += formatChunk(lakh) + "Lakh ";
+  if (thousand > 0) result += formatChunk(thousand) + "Thousand ";
+  if (remaining > 0) result += formatChunk(remaining);
+
+  const words = result.trim();
+  if (prefix === "RS") {
+    let out = words ? `Rs. ${words}` : "Rs. Zero";
+    if (paise > 0) out += ` and ${formatChunk(paise).trim()} Paise`;
+    return `${out} only`;
+  }
+
+  let finalOut = words ? `INR ${words} Rupees` : "Zero Rupees";
+  if (paise > 0) {
+    finalOut += ` and ${formatChunk(paise).trim()} Paise`;
+  }
+  return `${finalOut} Only`;
+}
