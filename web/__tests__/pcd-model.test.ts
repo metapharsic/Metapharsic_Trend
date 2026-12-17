@@ -404,15 +404,14 @@ describe("PCD Franchise Model & DMS Legal Compliance", () => {
     );
   });
 
-  it("isolates GET /api/products & /api/reports between COMPANY and PCD scopes and registers PCD sidebar links", async () => {
-    // Non-admin blocked from ?scope=PCD on /api/products and pcd reports on /api/reports
+  it("allows reading ?scope=PCD for order billing while keeping PCD reports ADMIN-only and isolating COMPANY scope", async () => {
     const asmPcdProducts = await getProducts(
       new NextRequest("http://localhost:5555/api/products?scope=PCD", {
         headers: { Authorization: `Bearer ${tokenFor(Role.ASM)}` },
       }),
       { params: {} }
     );
-    expect(asmPcdProducts.status).toBe(403);
+    expect(asmPcdProducts.status).toBe(200);
 
     const asmCompanyProducts = await getProducts(
       new NextRequest("http://localhost:5555/api/products", {

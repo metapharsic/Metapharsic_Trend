@@ -677,7 +677,7 @@ export default function OrdersDashboard() {
   const isAdmin = role === "ADMIN" || role === "MD";
 
   const handleSwitchBillingScope = (nextScope: "ALL" | "COMPANY" | "PCD") => {
-    if (!isStrictAdmin || nextScope === billingScope) return;
+    if (nextScope === billingScope) return;
     setBillingScope(nextScope);
     setOrdersPage(1);
     setInvoicePage(1);
@@ -909,17 +909,18 @@ export default function OrdersDashboard() {
               <p className="text-xs sm:text-sm text-slate-400 mt-1 max-w-2xl">
                 {isMrOnly
                   ? "Book orders with live chemist credit headroom & schemes, issue GST invoices, and record instant collections."
-                  : billingScope === "PCD" && isStrictAdmin
+                  : billingScope === "PCD"
                   ? "Filtered to bills containing Exclusive PCD medicines, tax invoices & PCD profit performance."
-                  : billingScope === "COMPANY" && isStrictAdmin
+                  : billingScope === "COMPANY"
                   ? "Filtered to Our Company PTR product bills & PTR profit margins."
                   : isStrictAdmin
                   ? "Bill Our Company PTR & Exclusive PCD medicines in one bill, track split profits, and export GST reports."
+                  : isMrOnly
+                  ? "Book Our Product or PCD orders with live chemist credit headroom & schemes, and issue GST invoices."
                   : "Bulk fulfilment workflow, multi-cadence GST invoicing, overdue aging intelligence, and workbook exports."}
               </p>
 
-              {isStrictAdmin && (
-                <div className="mt-3.5 flex flex-wrap items-center gap-2">
+              <div className="mt-3.5 flex flex-wrap items-center gap-2">
                   <div className="inline-flex rounded-xl bg-white/10 border border-white/15 p-1 gap-1">
                     <button
                       type="button"
@@ -955,14 +956,15 @@ export default function OrdersDashboard() {
                       <Scale size={13} /> PCD Bills
                     </button>
                   </div>
-                  <Link
-                    href="/pcd?sub=DISPATCH"
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-300 hover:text-indigo-200 underline underline-offset-2"
-                  >
-                    PCD Monopoly Dispatch &amp; Legal Gate →
-                  </Link>
+                  {isStrictAdmin && (
+                    <Link
+                      href="/pcd?sub=DISPATCH"
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-300 hover:text-indigo-200 underline underline-offset-2"
+                    >
+                      PCD Monopoly Dispatch &amp; Legal Gate →
+                    </Link>
+                  )}
                 </div>
-              )}
             </div>
 
             {/* Header Actions */}
@@ -3347,9 +3349,9 @@ export default function OrdersDashboard() {
           onClose={() => setShowForm(false)}
           onCreated={() => {
             setShowForm(false);
-            load(1, orderStatusFilter, orderSearch, isStrictAdmin ? billingScope : "COMPANY");
-            loadInvoices(1, isStrictAdmin ? billingScope : "COMPANY");
-            loadInvoicingSummary(isStrictAdmin ? billingScope : "COMPANY");
+            load(1, orderStatusFilter, orderSearch, billingScope);
+            loadInvoices(1, billingScope);
+            loadInvoicingSummary(billingScope);
             showToast("Order booked & GST tax invoice generated.");
           }}
         />
@@ -3523,7 +3525,7 @@ function OrderLineItemsEditor({
     const poolTag = p.inventoryScope === "PCD" ? "[PCD]" : "[OUR]";
     const stockPart = typeof p.stockQty === "number" ? ` · Stock: ${p.stockQty}` : "";
     const ratePart = rate > 0 ? ` · ₹${rate}` : "";
-    return `${isStrictAdmin ? `${poolTag} ` : ""}${p.name} — SKU ${p.sku}${stockPart}${ratePart}`;
+    return `${poolTag} ${p.name} — SKU ${p.sku}${stockPart}${ratePart}`;
   };
 
   return (
@@ -3532,7 +3534,7 @@ function OrderLineItemsEditor({
         <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">
           Products{" "}
           <span className="font-normal normal-case text-slate-400">
-            {isStrictAdmin && pcdProducts.length > 0
+            {pcdProducts.length > 0
               ? "— Select Our Products (PTR) and/or PCD Exclusive Medicines per item in one bill"
               : "— PTR pricing governed by Admin master + auto-schemes"}
           </span>
@@ -3550,16 +3552,14 @@ function OrderLineItemsEditor({
                 : null;
             const effectiveDisc = matchedScheme ? matchedScheme.discountPct : item.discountPct || 0;
             const netLine = unitPrice * item.quantity * (1 - effectiveDisc / 100);
-            const rowPool: "ALL" | "COMPANY" | "PCD" = isStrictAdmin
-              ? item.itemPool ?? (product ? (isPcdLine ? "PCD" : "COMPANY") : defaultLinePool)
-              : "COMPANY";
+            const rowPool: "ALL" | "COMPANY" | "PCD" =
+              item.itemPool ?? (product ? (isPcdLine ? "PCD" : "COMPANY") : defaultLinePool);
             const filteredForRow =
               rowPool === "COMPANY" ? companyProducts : rowPool === "PCD" ? pcdProducts : products;
 
             return (
               <div key={index} className="border border-slate-200 rounded-xl p-3 space-y-2.5 bg-slate-50/40">
-                {isStrictAdmin && (
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
                       Item #{index + 1} Source Pool
                     </span>
@@ -3600,7 +3600,6 @@ function OrderLineItemsEditor({
                       ))}
                     </div>
                   </div>
-                )}
 
                 <div className="flex items-center gap-2">
                   <SearchableSelect
@@ -3631,7 +3630,7 @@ function OrderLineItemsEditor({
                         ? "Select Our product"
                         : "Select product"}
                     </option>
-                    {rowPool === "ALL" && isStrictAdmin && pcdProducts.length > 0 ? (
+                    {rowPool === "ALL" && pcdProducts.length > 0 ? (
                       <>
                         <optgroup label={`Our Company Products (${companyProducts.length}) — PTR Pricing`}>
                           {companyProducts.map((p) => (
@@ -3683,15 +3682,13 @@ function OrderLineItemsEditor({
                   <>
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs pl-1">
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600">
-                        {isStrictAdmin && (
-                          <span
-                            className={`px-1.5 py-0.5 rounded font-extrabold text-[10px] ${
-                              isPcdLine ? "bg-indigo-100 text-indigo-800" : "bg-emerald-100 text-emerald-800"
-                            }`}
-                          >
-                            {isPcdLine ? "PCD" : "OUR PRODUCT"}
-                          </span>
-                        )}
+                        <span
+                          className={`px-1.5 py-0.5 rounded font-extrabold text-[10px] ${
+                            isPcdLine ? "bg-indigo-100 text-indigo-800" : "bg-emerald-100 text-emerald-800"
+                          }`}
+                        >
+                          {isPcdLine ? "PCD" : "OUR PRODUCT"}
+                        </span>
                         {product.mrp && <span>MRP: {currency(product.mrp)}</span>}
                         <span>{isPcdLine ? "PCD Rate" : "PTR"}: {currency(unitPrice)}</span>
                         {product.packSize && <span>Pack: {product.packSize}</span>}
@@ -3934,9 +3931,7 @@ function NewOrderModal({
     let cancelled = false;
     Promise.all([
       apiClient.get("/api/products", { params: { limit: 150 } }),
-      isStrictAdmin
-        ? apiClient.get("/api/products", { params: { scope: "PCD", limit: 500 } }).catch(() => null)
-        : Promise.resolve(null),
+      apiClient.get("/api/products", { params: { scope: "PCD", limit: 500 } }).catch(() => null),
     ])
       .then(([compRes, pcdRes]) => {
         if (cancelled) return;
@@ -4373,9 +4368,7 @@ function EditOrderModal({
     Promise.all([
       apiClient.get(`/api/orders/${orderId}`),
       apiClient.get("/api/products", { params: { limit: 150 } }),
-      isStrictAdmin
-        ? apiClient.get("/api/products", { params: { scope: "PCD", limit: 500 } }).catch(() => null)
-        : Promise.resolve(null),
+      apiClient.get("/api/products", { params: { scope: "PCD", limit: 500 } }).catch(() => null),
       apiClient.get("/api/orders/booking-context").catch(() => null),
     ])
       .then(([orderRes, compRes, pcdRes, ctxRes]) => {

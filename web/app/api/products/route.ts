@@ -55,9 +55,6 @@ async function getProducts(req: AuthedRequest) {
     const search = searchParams.get("search") ?? "";
     const therapySegment = searchParams.get("therapySegment") ?? undefined;
     const scopeParam = (searchParams.get("scope") || "COMPANY").toUpperCase();
-    if (scopeParam === "PCD" && req.user.role !== Role.ADMIN) {
-      return apiError("FORBIDDEN", "Only Admin can access exclusive PCD inventory", 403);
-    }
     const inventoryScope: InventoryScope = scopeParam === "PCD" ? "PCD" : "COMPANY";
     const { page, limit } = PaginationSchema.parse({
       page: searchParams.get("page") ?? 1,

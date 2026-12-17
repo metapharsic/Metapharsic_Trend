@@ -182,12 +182,12 @@ describe("Orders & Invoicing Central API Enhancements", () => {
       },
     });
 
-    // Non-admin blocked from fetching PCD products
+    // MRs can fetch PCD products for secondary order billing (without confidential cost/margin fields)
     const mrProdRes = await getProducts(
       jsonRequest("/api/products?scope=PCD", { token: tokenFor(fx.mrUserId, Role.MR) }),
       noParams
     );
-    expect(mrProdRes.status).toBe(403);
+    expect(mrProdRes.status).toBe(200);
 
     // Admin sees PCD product with pcdRate and zero Company leakage
     const adminPcdProds = await readJson(
@@ -215,7 +215,7 @@ describe("Orders & Invoicing Central API Enhancements", () => {
       }),
       noParams
     );
-    expect(mrMixedRes.status).toBe(403);
+    expect(mrMixedRes.status).toBe(201);
 
     // Admin successfully books BOTH Our Company product (PTR 200) and PCD product (pcdRate 162) in ONE BILL
     const combinedRes = await createOrder(
@@ -241,14 +241,16 @@ describe("Orders & Invoicing Central API Enhancements", () => {
     expect(Number(pcdLine.price)).toBe(162);
 
     const updatedPcdProd = await testDb.product.findUniqueOrThrow({ where: { id: pcdProd.id } });
-    expect(updatedPcdProd.stockQty).toBe(46);
+    expect(updatedPcdProd.stockQty).toBe(44);
 
     const pcdMov = await testDb.inventoryMovement.findFirst({
       where: { productId: pcdProd.id, type: "PCD_DISPATCH" },
+      orderBy: { createdAt: "desc" },
     });
     expect(pcdMov?.delta).toBe(-4);
     const compMov = await testDb.inventoryMovement.findFirst({
       where: { productId: fx.productId, type: "ORDER_DEDUCTION" },
+      orderBy: { createdAt: "desc" },
     });
     expect(compMov?.delta).toBe(-3);
 
@@ -290,10 +292,10 @@ describe("Orders & Invoicing Central API Enhancements", () => {
     expect(invRow.revenue).toBe(1248);
     expect(invRow.profitAmount).toBe(628);
 
-    expect(invRes.data.totals.companyRevenue).toBe(600);
-    expect(invRes.data.totals.companyProfitAmount).toBe(360);
-    expect(invRes.data.totals.pcdRevenue).toBe(648);
-    expect(invRes.data.totals.pcdProfitAmount).toBe(268);
+    expect(invRes.data.totals.companyRevenue).toBe(800);
+    expect(invRes.data.totals.companyProfitAmount).toBe(480);
+    expect(invRes.data.totals.pcdRevenue).toBe(972);
+    expect(invRes.data.totals.pcdProfitAmount).toBe(402);
 
     // Summary filter for PCD finds the combined order cleanly
     const pcdSumRes = await readJson(
@@ -302,7 +304,7 @@ describe("Orders & Invoicing Central API Enhancements", () => {
         noParams
       )
     );
-    expect(pcdSumRes.data.summary.totalInvoicesCount).toBe(1);
+    expect(pcdSumRes.data.summary.totalInvoicesCount).toBe(2);
 
     // Non-admin still blocked from inspecting or editing combined bill by ID
     const mrGetOrderRes = await getOrderById(

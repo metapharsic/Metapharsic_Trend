@@ -7,7 +7,7 @@
   "autoPullSchedule": "TWICE_WEEKLY",
   "autoSyncOnPull": false,
   "lastCheckedAt": "2026-10-13T17:07:13.056Z",
-  "lastPulledAt": "2026-12-10T03:22:26.806Z",
+  "lastPulledAt": "2026-12-17T10:27:38.571Z",
   "lastPullStatus": "SUCCESS",
   "lastPulledFiles": [
     {
@@ -20,37 +20,117 @@
   ],
   "lastFetchedCommits": [
     {
-      "hash": "40cdeee",
+      "hash": "5db0230",
       "author": "Metapharsic Admin",
-      "date": "2026-12-10",
-      "message": "feat(ai): add live data analysis and prioritized suggestions like Gemini AI"
+      "date": "2026-12-17",
+      "message": "feat(pcd): add PCD model, GST scan, and strip math"
     },
     {
-      "hash": "a075a0c",
+      "hash": "1780db4",
       "author": "Metapharsic Admin",
-      "date": "2026-12-10",
-      "message": "feat: upgrade Gemini-style internal AI with phone gray-out and enhance admin chemist movement analytics"
+      "date": "2026-12-11",
+      "message": "refactor(orders): remove global batch generator"
     },
     {
-      "hash": "ba99ebd",
+      "hash": "c2d58f0",
       "author": "Metapharsic Admin",
-      "date": "2026-12-10",
-      "message": "feat: add internal AI search with voice-over, tour collection updates, and admin chemist movement tracker"
+      "date": "2026-12-11",
+      "message": "feat(calls): add analytics, inspect, and exports"
     },
     {
-      "hash": "4a47d80",
+      "hash": "f1aeff4",
       "author": "Metapharsic Admin",
-      "date": "2026-12-10",
-      "message": "chore(deploy): mirror non-web paths cleanly to VPS root"
+      "date": "2026-12-11",
+      "message": "feat(movement): merge chemist rows with inspect"
     },
     {
-      "hash": "1e3f9ce",
+      "hash": "b120cf3",
       "author": "Metapharsic Admin",
-      "date": "2026-12-10",
-      "message": "feat(mr): enforce compulsory leftover stock count for invoiced chemists"
+      "date": "2026-12-11",
+      "message": "fix(movement): check call qty and sort by update"
     }
   ],
   "pullHistory": [
+    {
+      "timestamp": "2026-12-17T10:26:10.763Z",
+      "type": "MANUAL",
+      "branch": "main",
+      "beforeHash": "5db0230",
+      "afterHash": "5db0230",
+      "status": "NO_CHANGES",
+      "filesCount": 0,
+      "files": [
+        {
+          "filename": ".gitignore",
+          "status": "modified",
+          "additions": 8,
+          "deletions": 0,
+          "impactedComponent": "Core Application Platform"
+        }
+      ],
+      "commits": [
+        {
+          "hash": "5db0230",
+          "author": "Metapharsic Admin",
+          "date": "2026-12-17",
+          "message": "feat(pcd): add PCD model, GST scan, and strip math"
+        },
+        {
+          "hash": "1780db4",
+          "author": "Metapharsic Admin",
+          "date": "2026-12-11",
+          "message": "refactor(orders): remove global batch generator"
+        },
+        {
+          "hash": "c2d58f0",
+          "author": "Metapharsic Admin",
+          "date": "2026-12-11",
+          "message": "feat(calls): add analytics, inspect, and exports"
+        },
+        {
+          "hash": "f1aeff4",
+          "author": "Metapharsic Admin",
+          "date": "2026-12-11",
+          "message": "feat(movement): merge chemist rows with inspect"
+        },
+        {
+          "hash": "b120cf3",
+          "author": "Metapharsic Admin",
+          "date": "2026-12-11",
+          "message": "fix(movement): check call qty and sort by update"
+        }
+      ],
+      "logMessage": "Already up to date.\n",
+      "id": "pull-1797503170769-3nrxy"
+    },
+    {
+      "timestamp": "2026-12-17T10:25:53.497Z",
+      "type": "MANUAL",
+      "branch": "3491669",
+      "beforeHash": "5db0230",
+      "afterHash": "3491669",
+      "status": "SUCCESS",
+      "filesCount": 1,
+      "files": [
+        {
+          "filename": ".gitignore",
+          "status": "modified",
+          "additions": 8,
+          "deletions": 0,
+          "impactedComponent": "Core Application Platform"
+        }
+      ],
+      "commits": [
+        {
+          "hash": "5db0230",
+          "author": "Metapharsic Admin",
+          "date": "2026-12-17",
+          "message": "feat(pcd): add PCD model, GST scan, and strip math"
+        }
+      ],
+      "logMessage": "🎉 Successful Note: Commit #3491669 is fully applied and verified live on PM2 with zero downtime!\n\n✔ The commit #3491669 is applied with the below changes:\n  • [MODIFIED] .gitignore (+8/-0) — Core Application Platform",
+      "id": "pull-1797503153498-1mt73"
+    },
     {
       "timestamp": "2026-12-10T03:20:41.347Z",
       "type": "MANUAL",
@@ -3515,121 +3595,6 @@
       "commits": [],
       "logMessage": "Updating 85a4623b..eb0fd634\n\nFrom https://github.com/metapharsic/Metapharsic_Trend\n * branch              main       -> FETCH_HEAD\nerror: Your local changes to the following files would be overwritten by merge:\n\tweb/__tests__/contracts/pricing-consistency.test.ts\n\tweb/__tests__/software-update-agents.test.ts\n\tweb/app/(dashboard)/admin/page.tsx\n\tweb/app/api/auth/login/mr/route.ts\n\tweb/app/api/mr/visits/route.ts\n\tweb/components/dashboard-shell.tsx\n\tweb/instrumentation.ts\n\tweb/package.json\n\tweb/prisma/schema.prisma\n\tweb/scripts/push-local-to-vps.ts\n\tweb/scripts/sync-vps-to-local.ts\n\tweb/services/software-update-agents.service.ts\nPlease commit your changes or stash them before you merge.\nerror: The following untracked working tree files would be overwritten by merge:\n\tweb/__tests__/visit-deduplication-agents.test.ts\n\tweb/app/(dashboard)/admin/system-config/page.tsx\n\tweb/app/api/system/config/route.ts\n\tweb/app/api/system/update/apply-commit/route.ts\n\tweb/app/api/system/update/fetch-commit/r",
       "id": "pull-1789504643765-zy0l6"
-    },
-    {
-      "timestamp": "2026-09-15T20:37:18.851Z",
-      "type": "MANUAL",
-      "branch": "main",
-      "beforeHash": "85a4623b",
-      "afterHash": "85a4623b",
-      "status": "FAILED",
-      "filesCount": 0,
-      "files": [
-        {
-          "filename": "web/services/credit-agents.service.ts",
-          "status": "modified",
-          "additions": 115,
-          "deletions": 14,
-          "impactedComponent": "Chemist Receivables & Collections"
-        },
-        {
-          "filename": "web/app/(dashboard)/collections/page.tsx",
-          "status": "modified",
-          "additions": 165,
-          "deletions": 18,
-          "impactedComponent": "User Interface & Navigation Shell"
-        },
-        {
-          "filename": "web/services/tour-plan-agents.service.ts",
-          "status": "modified",
-          "additions": 142,
-          "deletions": 12,
-          "impactedComponent": "Tour Planning & MTP Engine"
-        },
-        {
-          "filename": "web/services/product-pricing-agents.service.ts",
-          "status": "modified",
-          "additions": 42,
-          "deletions": 15,
-          "impactedComponent": "PTR & Commercial Pricing Engine"
-        }
-      ],
-      "commits": [],
-      "logMessage": "Updating 85a4623b..eb0fd634\n\nFrom https://github.com/metapharsic/Metapharsic_Trend\n * branch              main       -> FETCH_HEAD\nerror: Your local changes to the following files would be overwritten by merge:\n\tweb/__tests__/contracts/pricing-consistency.test.ts\n\tweb/__tests__/software-update-agents.test.ts\n\tweb/app/(dashboard)/admin/page.tsx\n\tweb/app/api/auth/login/mr/route.ts\n\tweb/app/api/mr/visits/route.ts\n\tweb/components/dashboard-shell.tsx\n\tweb/instrumentation.ts\n\tweb/package.json\n\tweb/prisma/schema.prisma\n\tweb/scripts/push-local-to-vps.ts\n\tweb/scripts/sync-vps-to-local.ts\n\tweb/services/software-update-agents.service.ts\nPlease commit your changes or stash them before you merge.\nerror: The following untracked working tree files would be overwritten by merge:\n\tweb/__tests__/visit-deduplication-agents.test.ts\n\tweb/app/(dashboard)/admin/system-config/page.tsx\n\tweb/app/api/system/config/route.ts\n\tweb/app/api/system/update/apply-commit/route.ts\n\tweb/app/api/system/update/fetch-commit/r",
-      "id": "pull-1789504638851-ox1z2"
-    },
-    {
-      "timestamp": "2026-09-15T20:36:32.999Z",
-      "type": "MANUAL",
-      "branch": "main",
-      "beforeHash": "85a4623b",
-      "afterHash": "85a4623b",
-      "status": "NO_CHANGES",
-      "filesCount": 0,
-      "files": [
-        {
-          "filename": "web/services/credit-agents.service.ts",
-          "status": "modified",
-          "additions": 115,
-          "deletions": 14,
-          "impactedComponent": "Chemist Receivables & Collections"
-        },
-        {
-          "filename": "web/app/(dashboard)/collections/page.tsx",
-          "status": "modified",
-          "additions": 165,
-          "deletions": 18,
-          "impactedComponent": "User Interface & Navigation Shell"
-        },
-        {
-          "filename": "web/services/tour-plan-agents.service.ts",
-          "status": "modified",
-          "additions": 142,
-          "deletions": 12,
-          "impactedComponent": "Tour Planning & MTP Engine"
-        },
-        {
-          "filename": "web/services/product-pricing-agents.service.ts",
-          "status": "modified",
-          "additions": 42,
-          "deletions": 15,
-          "impactedComponent": "PTR & Commercial Pricing Engine"
-        }
-      ],
-      "commits": [
-        {
-          "hash": "85a4623b",
-          "author": "Metapharsic Admin",
-          "date": "2026-09-11",
-          "message": "sync: trend mr pharma os updates 2026-09-11_00:07"
-        },
-        {
-          "hash": "876a083d",
-          "author": "Metapharsic Admin",
-          "date": "2026-09-08",
-          "message": "sync: trend mr pharma os updates 2026-09-08_08:26"
-        },
-        {
-          "hash": "ef278fa6",
-          "author": "Metapharsic Admin",
-          "date": "2026-09-08",
-          "message": "security(dms): restrict Document Management System (DMS) UI and API endpoints exclusively to ADMIN role"
-        },
-        {
-          "hash": "52e02165",
-          "author": "Metapharsic Admin",
-          "date": "2026-09-08",
-          "message": "feat(security): enforce ADMIN-only privilege for OTA system update, full-screen freeze lock & self-troubleshooting deployment"
-        },
-        {
-          "hash": "ac65b802",
-          "author": "Metapharsic Admin",
-          "date": "2026-09-08",
-          "message": "982026-728"
-        }
-      ],
-      "logMessage": "Already up to date.\n",
-      "id": "pull-1789504593000-5yufh"
     }
   ],
   "lastPushedAt": "2026-11-10T13:33:43.695Z",

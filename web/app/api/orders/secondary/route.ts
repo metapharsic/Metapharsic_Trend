@@ -22,13 +22,8 @@ async function getOrders(req: AuthedRequest) {
     const to = searchParams.get("to")?.trim() || undefined;
     const unbilledOnly = searchParams.get("unbilledOnly") === "true";
     const rawScope = searchParams.get("scope")?.toUpperCase();
-    if (rawScope === "PCD" && req.user.role !== Role.ADMIN) {
-      return apiError("FORBIDDEN", "Only Admin can access exclusive PCD orders", 403);
-    }
     const scopeFilter: "COMPANY" | "PCD" | "ALL" =
-      req.user.role !== Role.ADMIN
-        ? "COMPANY"
-        : rawScope === "PCD"
+      rawScope === "PCD"
         ? "PCD"
         : rawScope === "COMPANY"
         ? "COMPANY"
@@ -221,10 +216,6 @@ async function createOrder(req: AuthedRequest) {
     });
     if (products.length !== uniqueProductIds.length) {
       return badRequest("One or more products could not be found");
-    }
-    const hasPcd = products.some((p) => p.inventoryScope === "PCD");
-    if (hasPcd && req.user.role !== Role.ADMIN) {
-      return apiError("FORBIDDEN", "Only Admin can bill PCD-exclusive medicines.", 403);
     }
     const priceMap = new Map(
       products.map((p) => [
