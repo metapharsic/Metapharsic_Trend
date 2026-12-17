@@ -3529,8 +3529,8 @@ function OrderLineItemsEditor({
   };
 
   return (
-    <div className="space-y-3">
-      <div>
+    <div className="space-y-3 min-w-0">
+      <div className="min-w-0">
         <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">
           Products{" "}
           <span className="font-normal normal-case text-slate-400">
@@ -3539,7 +3539,7 @@ function OrderLineItemsEditor({
               : "— PTR pricing governed by Admin master + auto-schemes"}
           </span>
         </label>
-        <div className="space-y-2.5">
+        <div className="space-y-2.5 min-w-0">
           {items.map((item, index) => {
             const product = products.find((p) => p.id === item.productId);
             const isPcdLine = product?.inventoryScope === "PCD";
@@ -3558,12 +3558,12 @@ function OrderLineItemsEditor({
               rowPool === "COMPANY" ? companyProducts : rowPool === "PCD" ? pcdProducts : products;
 
             return (
-              <div key={index} className="border border-slate-200 rounded-xl p-3 space-y-2.5 bg-slate-50/40">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+              <div key={index} className="border border-slate-200 rounded-xl p-2.5 sm:p-3 space-y-2.5 bg-slate-50/40 min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
                       Item #{index + 1} Source Pool
                     </span>
-                    <div className="inline-flex rounded-lg bg-white border border-slate-200 p-0.5 gap-0.5">
+                    <div className="inline-flex flex-wrap max-w-full rounded-lg bg-white border border-slate-200 p-0.5 gap-0.5">
                       {(
                         [
                           { id: "ALL" as const, label: `All (${products.length})` },
@@ -3601,7 +3601,7 @@ function OrderLineItemsEditor({
                     </div>
                   </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 min-w-0">
                   <SearchableSelect
                     value={item.productId}
                     onChange={(e) => {
@@ -3621,7 +3621,7 @@ function OrderLineItemsEditor({
                         : "Select product (Our or PCD)"
                     }
                     searchPlaceholder="Search medicine name, SKU, [OUR] or [PCD]…"
-                    className="flex-1"
+                    className="flex-1 min-w-0"
                   >
                     <option value="">
                       {rowPool === "PCD"
@@ -3663,14 +3663,14 @@ function OrderLineItemsEditor({
                     value={item.quantity}
                     onChange={(e) => onUpdate(index, { quantity: Math.max(1, Number(e.target.value) || 1) })}
                     title="Billed Quantity"
-                    className="w-20 border border-slate-300 bg-white rounded-xl px-2.5 py-2 text-sm text-right font-bold"
+                    className="w-16 sm:w-20 shrink-0 border border-slate-300 bg-white rounded-xl px-2 sm:px-2.5 py-2 text-sm text-right font-bold"
                   />
 
                   {items.length > 1 && (
                     <button
                       type="button"
                       onClick={() => onRemove(index)}
-                      className="text-slate-400 hover:text-red-500 p-2 rounded-lg hover:bg-red-50 transition-colors"
+                      className="text-slate-400 hover:text-red-500 p-2 rounded-lg hover:bg-red-50 transition-colors shrink-0"
                       aria-label="Remove product line"
                     >
                       <Trash2 size={16} />
@@ -3714,28 +3714,28 @@ function OrderLineItemsEditor({
                       <span className="font-bold text-slate-900 tabular-nums">Net: {currency(netLine)}</span>
                     </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      <div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 min-w-0">
+                      <div className="min-w-0">
                         <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Batch No</label>
                         <input
                           name="batchNo"
                           value={item.batchNo}
                           onChange={(e) => onUpdate(index, { batchNo: e.target.value })}
                           placeholder="Batch no."
-                          className="w-full border border-slate-200 bg-white rounded-lg px-2 py-1.5 text-xs"
+                          className="w-full min-w-0 max-w-full border border-slate-200 bg-white rounded-lg px-2 py-1.5 text-xs"
                         />
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Expiry</label>
                         <input
                           name="expDate"
                           type="date"
                           value={item.expDate}
                           onChange={(e) => onUpdate(index, { expDate: e.target.value })}
-                          className="w-full border border-slate-200 bg-white rounded-lg px-2 py-1.5 text-xs"
+                          className="block appearance-none w-full min-w-0 max-w-full border border-slate-200 bg-white rounded-lg px-2 py-1.5 text-xs"
                         />
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Free Qty</label>
                         <input
                           name="freeQty"
@@ -3744,11 +3744,11 @@ function OrderLineItemsEditor({
                           value={item.freeQty || ""}
                           onChange={(e) => onUpdate(index, { freeQty: Math.max(0, Number(e.target.value) || 0) })}
                           placeholder="0"
-                          className="w-full border border-slate-200 bg-white rounded-lg px-2 py-1.5 text-xs"
+                          className="w-full min-w-0 max-w-full border border-slate-200 bg-white rounded-lg px-2 py-1.5 text-xs"
                         />
                       </div>
-                      <div>
-                        <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">
+                      <div className="min-w-0">
+                        <label className="block text-[10px] font-semibold text-slate-400 mb-0.5 truncate">
                           Disc % {matchedScheme ? "(Scheme)" : ""}
                         </label>
                         <input
@@ -3762,7 +3762,7 @@ function OrderLineItemsEditor({
                             onUpdate(index, { discountPct: Math.min(100, Math.max(0, Number(e.target.value) || 0)) })
                           }
                           placeholder="0"
-                          className="w-full border border-slate-200 bg-white rounded-lg px-2 py-1.5 text-xs disabled:bg-indigo-50 disabled:text-indigo-700 disabled:font-bold"
+                          className="w-full min-w-0 max-w-full border border-slate-200 bg-white rounded-lg px-2 py-1.5 text-xs disabled:bg-indigo-50 disabled:text-indigo-700 disabled:font-bold"
                         />
                       </div>
                     </div>
@@ -4033,20 +4033,20 @@ function NewOrderModal({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center z-50 sm:p-4">
-      <div className="bg-white rounded-t-2xl sm:rounded-2xl p-6 w-full max-w-2xl space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-          <div>
+    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center z-50 p-0 sm:p-4 overflow-hidden">
+      <div className="bg-white rounded-t-2xl sm:rounded-2xl p-4 sm:p-6 w-full max-w-2xl min-w-0 space-y-4 shadow-2xl max-h-[92dvh] overflow-y-auto overflow-x-hidden">
+        <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3 min-w-0">
+          <div className="min-w-0">
             <h2 className="text-lg font-display font-bold text-slate-900">Book Secondary Order</h2>
             <p className="text-xs text-slate-500">Live credit check, auto-schemes, stock deduction &amp; GST invoice</p>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-700 p-1">
+          <button onClick={onClose} className="text-slate-400 hover:text-slate-700 p-1 shrink-0">
             <X size={18} />
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="relative">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">
+          <div className="relative min-w-0">
             <div className="flex items-center justify-between mb-1">
               <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">Chemist *</label>
               {chemistId && (
@@ -4182,7 +4182,7 @@ function NewOrderModal({
             })()}
           </div>
 
-          <div>
+          <div className="min-w-0">
             <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Distributor *</label>
             <SearchableSelect
               name="distributorId"
@@ -4267,28 +4267,28 @@ function NewOrderModal({
             {showDispatch ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
           </button>
           {showDispatch && (
-            <div className="p-3.5 grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
-              <div>
+            <div className="p-3.5 grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs min-w-0">
+              <div className="min-w-0">
                 <label className="block text-[10px] font-semibold text-slate-500 mb-1">LR No</label>
                 <input
                   name="lrNo"
                   value={lrNo}
                   onChange={(e) => setLrNo(e.target.value)}
                   placeholder="LR number"
-                  className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5"
+                  className="w-full min-w-0 max-w-full border border-slate-200 rounded-lg px-2.5 py-1.5"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="block text-[10px] font-semibold text-slate-500 mb-1">Due Date</label>
                 <input
                   name="dueDate"
                   type="date"
                   value={dueDate}
                   onChange={(e) => setDueDate(e.target.value)}
-                  className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5"
+                  className="block appearance-none w-full min-w-0 max-w-full border border-slate-200 rounded-lg px-2.5 py-1.5"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="block text-[10px] font-semibold text-slate-500 mb-1">Cases</label>
                 <input
                   name="cases"
@@ -4297,27 +4297,27 @@ function NewOrderModal({
                   value={cases}
                   onChange={(e) => setCases(e.target.value)}
                   placeholder="0"
-                  className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5"
+                  className="w-full min-w-0 max-w-full border border-slate-200 rounded-lg px-2.5 py-1.5"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="block text-[10px] font-semibold text-slate-500 mb-1">Transport</label>
                 <input
                   name="transport"
                   value={transport}
                   onChange={(e) => setTransport(e.target.value)}
                   placeholder="Carrier name"
-                  className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5"
+                  className="w-full min-w-0 max-w-full border border-slate-200 rounded-lg px-2.5 py-1.5"
                 />
               </div>
-              <div className="col-span-2 sm:col-span-2">
+              <div className="col-span-2 sm:col-span-2 min-w-0">
                 <label className="block text-[10px] font-semibold text-slate-500 mb-1">Vehicle No</label>
                 <input
                   name="vehicleNo"
                   value={vehicleNo}
                   onChange={(e) => setVehicleNo(e.target.value)}
                   placeholder="e.g. TS09AB1234"
-                  className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5"
+                  className="w-full min-w-0 max-w-full border border-slate-200 rounded-lg px-2.5 py-1.5"
                 />
               </div>
             </div>
@@ -4455,11 +4455,11 @@ function EditOrderModal({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center z-50 sm:p-4">
-      <div className="bg-white rounded-t-2xl sm:rounded-2xl p-6 w-full max-w-2xl space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center z-50 p-0 sm:p-4 overflow-hidden">
+      <div className="bg-white rounded-t-2xl sm:rounded-2xl p-4 sm:p-6 w-full max-w-2xl min-w-0 space-y-4 shadow-2xl max-h-[92dvh] overflow-y-auto overflow-x-hidden">
+        <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 min-w-0">
           <h2 className="text-lg font-display font-bold text-slate-900">Edit Secondary Order</h2>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-700">
+          <button onClick={onClose} className="text-slate-400 hover:text-slate-700 shrink-0">
             <X size={18} />
           </button>
         </div>
@@ -4470,16 +4470,16 @@ function EditOrderModal({
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm bg-slate-50 rounded-xl p-3 border border-slate-200/80">
-              <div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm bg-slate-50 rounded-xl p-3 border border-slate-200/80 min-w-0">
+              <div className="min-w-0">
                 <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Chemist</p>
-                <p className="font-bold text-slate-900 mt-0.5">{chemistName}</p>
+                <p className="font-bold text-slate-900 mt-0.5 truncate">{chemistName}</p>
               </div>
-              <div>
+              <div className="min-w-0">
                 <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Distributor</p>
-                <p className="font-bold text-slate-900 mt-0.5">{distributorName}</p>
+                <p className="font-bold text-slate-900 mt-0.5 truncate">{distributorName}</p>
               </div>
-              <div>
+              <div className="min-w-0">
                 <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Order Status</p>
                 <SearchableSelect
                   value={orderStatus}

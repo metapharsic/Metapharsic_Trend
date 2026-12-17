@@ -343,7 +343,7 @@ export function SearchableSelect({
   return (
     <div
       ref={containerRef}
-      className={`relative inline-block w-full text-left font-sans ${className}`}
+      className={`relative block w-full min-w-0 text-left font-sans ${className}`}
       onKeyDown={handleKeyDown}
     >
       {/* Underlying Hidden Native Select for standard form serialization & automated tests */}
@@ -377,12 +377,12 @@ export function SearchableSelect({
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         data-testid={dataTestId ? `${dataTestId}-trigger` : undefined}
-        className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-xs sm:text-sm bg-white border border-slate-200 rounded-xl transition-all shadow-xs text-left cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed ${
+        className={`w-full min-w-0 flex items-center justify-between gap-2 px-3 py-2 text-xs sm:text-sm bg-white border border-slate-200 rounded-xl transition-all shadow-xs text-left cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed ${
           isOpen ? "ring-2 ring-emerald-500/20 border-emerald-500" : ""
         } ${buttonClassName}`}
       >
         <span
-          className={`truncate block font-medium ${
+          className={`truncate block min-w-0 flex-1 font-medium ${
             isSelectedActive ? "text-slate-800" : "text-slate-400"
           }`}
         >
@@ -415,7 +415,7 @@ export function SearchableSelect({
         <div
           role="listbox"
           tabIndex={-1}
-          className={`absolute z-50 mt-1.5 w-full min-w-[220px] bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden animate-in fade-in-50 zoom-in-95 duration-100 ${
+          className={`absolute z-50 mt-1.5 w-full min-w-0 sm:min-w-[220px] max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden animate-in fade-in-50 zoom-in-95 duration-100 ${
             align === "right" ? "right-0" : "left-0"
           } ${dropdownClassName}`}
         >
@@ -515,7 +515,7 @@ export function SearchableSelect({
                           {renderOption ? (
                             renderOption(opt, isSelected)
                           ) : (
-                            <div className="truncate flex-1">
+                            <div className="truncate flex-1 min-w-0">
                               <div className="flex items-center gap-1.5">
                                 <span className="truncate">{opt.label}</span>
                                 {opt.badge && (
@@ -567,7 +567,7 @@ export function SearchableSelect({
                       {renderOption ? (
                         renderOption(opt, isSelected)
                       ) : (
-                        <div className="truncate flex-1">
+                        <div className="truncate flex-1 min-w-0">
                           <div className="flex items-center gap-1.5">
                             <span className="truncate">{opt.label}</span>
                             {opt.badge && (
