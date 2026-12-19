@@ -201,13 +201,33 @@ export default function InventoryPage() {
   const [editStockSubmitting, setEditStockSubmitting] = useState(false);
   const [editStockError, setEditStockError] = useState("");
 
-  const fetchProducts = () => {
+  const fetchProducts = (roleOverride?: string | null) => {
     setLoading(true);
     setError("");
-    apiClient
-      .get("/api/products", { params: { limit: 500 } })
-      .then((res) => {
-        setProducts(res.data.data.products ?? []);
+    let effectiveRole = roleOverride ?? role;
+    if (!effectiveRole && typeof window !== "undefined") {
+      try {
+        const tok = localStorage.getItem("accessToken");
+        if (tok) effectiveRole = JSON.parse(atob(tok.split(".")[1])).role;
+      } catch {}
+    }
+    const includePcdForField = effectiveRole !== "ADMIN";
+    Promise.all([
+      apiClient.get("/api/products", { params: { limit: 500 } }),
+      includePcdForField
+        ? apiClient.get("/api/products", { params: { scope: "PCD", limit: 500 } }).catch(() => null)
+        : Promise.resolve(null),
+    ])
+      .then(([compRes, pcdRes]) => {
+        const compList = (compRes?.data?.data?.products ?? []).map((p: any) => ({
+          ...p,
+          inventoryScope: p.inventoryScope || "COMPANY",
+        }));
+        const pcdList = (pcdRes?.data?.data?.products ?? []).map((p: any) => ({
+          ...p,
+          inventoryScope: "PCD",
+        }));
+        setProducts([...compList, ...pcdList]);
       })
       .catch((err) => {
         console.error("Failed to fetch products", err);
