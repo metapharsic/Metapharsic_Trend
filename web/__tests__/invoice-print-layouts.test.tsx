@@ -31,22 +31,18 @@ const mockedGet = apiClient.get as jest.Mock;
 function buildSampleOrder(id: string, invoiceNo: string, chemistName: string) {
   return {
     id,
-    status: "APPROVED",
-    createdAt: "2026-12-20T10:00:00.000Z",
+    status: "PENDING",
+    createdAt: "2026-11-17T10:00:00.000Z",
     chemist: {
       name: chemistName,
-      address: "12 Main Road, Nacharam",
-      mobile: "9999988888",
-      gstNo: "36ABCDE1234F1Z5",
-      subArea: "Nacharam Main",
-      beatName: "HYD-BEAT-1",
-      territory: { id: "t-1", name: "Uppal & Nacharam" },
+      address: "Talab katta",
+      mobile: "7569501365",
+      gstNo: null,
+      subArea: "Talab Katta Main",
+      beatName: "HYD-BEAT-4: Talab Katta & Saidabad",
+      territory: { id: "t-1", name: "Talab Katta & Saidabad" },
     },
-    doctor: {
-      fullName: "Ravi Kumar",
-      clinicAddress: "Clinic 1",
-      mobile: "8888877777",
-    },
+    doctor: null,
     distributor: {
       name: "Hyderabad Distributor",
       address: "Hyderabad",
@@ -57,13 +53,13 @@ function buildSampleOrder(id: string, invoiceNo: string, chemistName: string) {
       {
         id: `${id}-it-1`,
         quantity: 10,
-        freeQty: 1,
+        freeQty: 10,
         price: "54.80",
-        hsnCode: "300490",
-        batchNo: "MP-2601",
+        hsnCode: "30049099",
+        batchNo: "T-2605075C",
         mfgDate: "2026-01-01",
-        expDate: "2028-01-31",
-        packSize: "10x10",
+        expDate: "2028-04-05",
+        packSize: "10X10 Blister",
         mrp: "68.50",
         discountPct: "0",
         gstPct: "5",
@@ -74,29 +70,29 @@ function buildSampleOrder(id: string, invoiceNo: string, chemistName: string) {
       invoiceNo,
       amount: "548.00",
       paid: false,
-      createdAt: "2026-12-20T10:05:00.000Z",
+      createdAt: "2026-11-17T10:05:00.000Z",
       partyName: chemistName,
-      partyGstNo: "36ABCDE1234F1Z5",
-      partyAddress: "12 Main Road, Nacharam",
-      partyDlNo: "DL-TS-20B-900",
-      partyPhone: "9999988888",
-      lrNo: "LR-45",
-      lrDate: "2026-12-20",
-      cases: 1,
-      dueDate: "2027-01-10",
-      transport: "Local Van",
-      vehicleNo: "TS09AB1234",
+      partyGstNo: null,
+      partyAddress: "Talab katta",
+      partyDlNo: null,
+      partyPhone: "7569501365",
+      lrNo: null,
+      lrDate: null,
+      cases: null,
+      dueDate: null,
+      transport: null,
+      vehicleNo: null,
       totalItems: 1,
       totalQty: 10,
       totalDiscount: "0",
       totalGst: "27.40",
-      roundOff: "0.40",
+      roundOff: "0.60",
       grandTotal: "576.00",
     },
   };
 }
 
-describe("Invoice Print Layouts — A4 Landscape (A5/A5 2-Up) & A5 Option", () => {
+describe("Invoice Print Layout — Full A4 Portrait Pattern Only", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     localStorage.clear();
@@ -110,80 +106,87 @@ describe("Invoice Print Layouts — A4 Landscape (A5/A5 2-Up) & A5 Option", () =
             data: {
               settings: {
                 name: "METAPHARSIC LIFESCIENCES",
-                address: "Nacharam, Hyderabad",
+                address: "H.No.4-9-147, Ground Floor, Street No-5, HMT Nagar, Nacharam Village, Uppal Mandal, Medchal Malkajgiri District, Telangana State, India - 500076",
+                phone: "9985589599",
                 gstin: "36ACHFM8773D1ZC",
                 panNo: "ACHFM7420L",
-                dlNo1: "20BTG/MDL/2026-147387",
-                upiId: "metapharsic@upi",
+                dlNo1: "TG/MDL/2026-147387",
+                bankName: "SBI",
+                bankBranch: "Nacharam",
+                accountNo: "45259232976",
+                ifscCode: "SBIN0007109",
+                upiId: "SBIBHIM.INSTANT90889373636766474@sbipay",
               },
             },
           },
         };
       }
       if (url === "/api/orders/ord-11112222") {
-        return { data: { data: { order: buildSampleOrder("ord-11112222", "INV-1001", "Health Point") } } };
+        return {
+          data: {
+            data: {
+              order: buildSampleOrder("ord-11112222", "INV-1794931499655-9352B8", "Fostar medical and general store"),
+            },
+          },
+        };
       }
       if (url === "/api/orders/ord-33334444") {
-        return { data: { data: { order: buildSampleOrder("ord-33334444", "INV-1002", "Apollo Care") } } };
+        return {
+          data: {
+            data: {
+              order: buildSampleOrder("ord-33334444", "INV-1002", "Apollo Care"),
+            },
+          },
+        };
       }
       return { data: { data: {} } };
     });
   });
 
-  it("defaults /invoices/[id] to A4 Landscape (A5 / A5), keeps only A5 as optional mode, and falls back from removed sizes", async () => {
-    localStorage.setItem("tmr_invoice_paper_size", "A4");
+  it("renders the exact full A4 portrait Tax Invoice template and hides all A5/A3/2-Up controls", async () => {
+    localStorage.setItem("tmr_invoice_paper_size", "A5_DUAL");
     const { container } = render(<InvoicePage />);
 
-    // Stale A4 preference falls back safely to A4 landscape (A5 / A5 2-Up)
-    expect((await screen.findAllByText("ORIGINAL FOR RECIPIENT")).length).toBe(1);
-    expect(screen.getByText("DUPLICATE FOR TRANSPORTER")).toBeInTheDocument();
-    expect(screen.getByText("CUT")).toBeInTheDocument();
-    expect(container.querySelector("style")?.textContent).toContain("size: A4 landscape;");
-    expect(container.querySelector("style")?.textContent).toContain("margin: 4mm 4mm;");
+    // Exact header, consignor/consignee, audit matrix, table, and 3-column footer
+    expect(await screen.findByText("ORIGINAL FOR RECIPIENT")).toBeInTheDocument();
+    expect(screen.getByText(/CONSIGNOR \/ SUPPLIER \(BILLED FROM\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/CONSIGNEE \/ RECIPIENT \(BILLED TO\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/REV CHARGE:/i)).toBeInTheDocument();
+    expect(screen.getByText(/Territory: Talab Katta & Saidabad/i)).toBeInTheDocument();
+    expect(screen.getByText(/Beat: HYD-BEAT-4: Talab Katta & Saidabad/i)).toBeInTheDocument();
+    expect(screen.getByText(/Product Description & Pack/i)).toBeInTheDocument();
+    expect(screen.getByText(/HSN\/SAC/i)).toBeInTheDocument();
+    expect(screen.getByText(/Statutory GST Tax Summary/i)).toBeInTheDocument();
+    expect(screen.getByText(/Bank Remittance \(NEFT \/ RTGS\):/i)).toBeInTheDocument();
+    expect(screen.getByText(/Statutory Pharma Warranty \(Sec 19\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Conditions of Sale:/i)).toBeInTheDocument();
+    expect(screen.getByText(/NET TOTAL:/i)).toBeInTheDocument();
+    expect(screen.getByText(/Receiver's Signature:/i)).toBeInTheDocument();
+    expect(screen.getByText(/Authorised Signatory/i)).toBeInTheDocument();
 
-    // Removed paper options are not offered
-    expect(screen.queryByRole("button", { name: "A5 Landscape" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "A4 Full Page" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "A3 Landscape" })).not.toBeInTheDocument();
+    // Strict A4 portrait CSS only; no A5/A3/2-Up buttons
+    expect(container.querySelector("style")?.textContent).toContain("size: A4 portrait;");
+    expect(screen.queryByRole("button", { name: /A5/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /A3/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /2-Up/i })).not.toBeInTheDocument();
+    expect(localStorage.getItem("tmr_invoice_paper_size")).toBeNull();
 
-    // Tagged doctor & territory appear in A4 Landscape slip
-    expect(screen.getAllByText(/Ravi Kumar/).length).toBe(2);
-    expect(screen.getAllByText("Uppal & Nacharam").length).toBe(2);
-
-    // Switch to A5 option -> 1 slip, ISO A5 portrait @page
-    fireEvent.click(screen.getByRole("button", { name: "A5" }));
-    await waitFor(() => {
-      expect(container.querySelector("style")?.textContent).toContain("size: A5 portrait;");
-    });
-    expect(screen.queryByText("DUPLICATE FOR TRANSPORTER")).not.toBeInTheDocument();
-    expect(localStorage.getItem("tmr_invoice_paper_size")).toBe("A5_PORTRAIT");
-
-    // Switch back to A4 Landscape (A5 / A5) and open All 3 Copies (Bundle)
-    fireEvent.click(screen.getByRole("button", { name: "A4 Landscape (A5 / A5)" }));
+    // Bundle renders 3 separate A4 portrait pages
     fireEvent.click(screen.getAllByRole("button", { name: "All 3 Copies (Bundle)" })[1]);
     await waitFor(() => {
+      expect(screen.getByText("DUPLICATE FOR TRANSPORTER")).toBeInTheDocument();
       expect(screen.getByText("TRIPLICATE FOR SUPPLIER")).toBeInTheDocument();
     });
-    expect(screen.getByText("BLANK HALF — A5 / A5 SHEET (2 OF 2)")).toBeInTheDocument();
-    expect(screen.getAllByText("Uppal & Nacharam").length).toBe(3);
-
-    // Verify Print invokes window.print()
-    const printSpy = jest.spyOn(window, "print").mockImplementation(() => {});
-    fireEvent.click(screen.getByRole("button", { name: /Print \/ Save PDF/i }));
-    await waitFor(() => expect(printSpy).toHaveBeenCalled());
-    printSpy.mockRestore();
   });
 
-  it("pairs two invoices side-by-side on A4 Landscape on /invoices/batch-print with only A5 as optional mode", async () => {
+  it("renders full A4 Tax Invoice sheets (1 per page) on /invoices/batch-print with no A5 controls", async () => {
     render(<BatchPrintInvoicesPage />);
 
-    expect(await screen.findByText(/INV-1001/)).toBeInTheDocument();
+    expect(await screen.findByText(/INV-1794931499655-9352B8/)).toBeInTheDocument();
     expect(screen.getByText(/INV-1002/)).toBeInTheDocument();
-    expect(screen.getByText(/2 invoices per A4 Landscape sheet \(1 sheet\)/i)).toBeInTheDocument();
-    expect(screen.getByText("CUT")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "A4 Full Page" })).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "A5" }));
-    expect(screen.getByText(/1 invoice per A5 Portrait page/i)).toBeInTheDocument();
+    expect(screen.getByText(/1 full Tax Invoice per A4 Portrait page/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Statutory Pharma Warranty \(Sec 19\)/i).length).toBe(2);
+    expect(screen.getAllByText(/Bank Remittance \(NEFT \/ RTGS\):/i).length).toBe(2);
+    expect(screen.queryByRole("button", { name: /A5/i })).not.toBeInTheDocument();
   });
 });
