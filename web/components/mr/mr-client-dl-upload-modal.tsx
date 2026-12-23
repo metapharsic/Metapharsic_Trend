@@ -87,7 +87,7 @@ export function MrClientDlUploadModal({ isOpen, onClose, preselectedChemistId, o
     if (isOpen) {
       setLoadingChemists(true);
       apiClient
-        .get("/api/mr/entities?type=CHEMIST&limit=100")
+        .get("/api/mr/entities?type=CHEMIST&limit=500")
         .then((res: any) => {
           const list =
             res?.data?.data?.entities ||

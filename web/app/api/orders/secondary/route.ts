@@ -82,6 +82,7 @@ async function getOrders(req: AuthedRequest) {
             OR: [
               { id: { contains: search, mode: "insensitive" as const } },
               { chemist: { name: { contains: search, mode: "insensitive" as const } } },
+              { chemist: { billingName: { contains: search, mode: "insensitive" as const } } },
               { chemist: { subArea: { contains: search, mode: "insensitive" as const } } },
               { chemist: { beatName: { contains: search, mode: "insensitive" as const } } },
               { distributor: { name: { contains: search, mode: "insensitive" as const } } },
@@ -110,6 +111,10 @@ async function getOrders(req: AuthedRequest) {
             select: {
               id: true,
               name: true,
+              billingName: true,
+              gstNo: true,
+              licenseNo: true,
+              mobile: true,
               creditLimit: true,
               address: true,
               subArea: true,

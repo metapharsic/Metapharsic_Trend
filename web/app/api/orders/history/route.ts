@@ -97,7 +97,7 @@ async function getLedgerHistory(req: AuthedRequest) {
                 : {}),
               ...dateWhere,
             },
-            include: { order: { include: { chemist: { select: { name: true } } } } },
+            include: { order: { include: { chemist: { select: { name: true, billingName: true } } } } },
             orderBy: { createdAt: "desc" },
           })
         : Promise.resolve([]),
@@ -154,7 +154,7 @@ async function getLedgerHistory(req: AuthedRequest) {
         type: "INVOICE",
         date: inv.createdAt.toISOString(),
         referenceNo: inv.invoiceNo,
-        partyName: inv.order?.chemist?.name || "Unknown Chemist",
+        partyName: inv.partyName || inv.order?.chemist?.billingName || inv.order?.chemist?.name || "Unknown Chemist",
         amount: amt,
         status: inv.paid ? "PAID" : "UNPAID",
         description: `Invoice Generated (${inv.paid ? "Paid" : "Unpaid"})`,

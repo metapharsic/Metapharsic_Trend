@@ -8,41 +8,58 @@ import { PaginationSchema } from "@/lib/validators";
 import { z } from "zod";
 import bcrypt from "bcrypt";
 
+const cleanOpt = (val?: string | null): string | null => {
+  if (val === undefined || val === null) return null;
+  const trimmed = val.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
 const CreateEntityBodySchema = z.object({
   name: z.string().min(1),
   type: z.enum(["DOCTOR", "CHEMIST", "DISTRIBUTOR", "HOSPITAL", "EMPLOYEE"]),
   address: z.string().optional().default(""),
+  subArea: z.string().nullable().optional(),
+  beatName: z.string().nullable().optional(),
+  subType: z.string().nullable().optional(),
   latitude: z.number().optional().default(0.0),
   longitude: z.number().optional().default(0.0),
   territoryId: z.string().uuid().optional(),
   // Doctor specific fields
-  primarySpecialty: z.string().optional(),
-  secondarySpecialty: z.string().optional(),
-  qualification: z.string().optional(),
-  registrationNo: z.string().optional(),
-  whatsApp: z.string().optional(),
-  mobile: z.string().optional(),
-  email: z.string().optional(),
+  primarySpecialty: z.string().nullable().optional(),
+  secondarySpecialty: z.string().nullable().optional(),
+  qualification: z.string().nullable().optional(),
+  registrationNo: z.string().nullable().optional(),
+  experienceYears: z.number().int().min(0).nullable().optional(),
+  whatsApp: z.string().nullable().optional(),
+  mobile: z.string().nullable().optional(),
+  email: z.string().nullable().optional(),
   // Chemist specific fields
-  contactPerson: z.string().optional(),
-  licenseNo: z.string().optional(),
-  dlCopyUrl: z.string().optional(),
-  dlExpiryDate: z.string().optional(),
-  dlStatus: z.string().optional(),
-  billingName: z.string().optional(),
-  creditLimit: z.number().min(0).optional(),
+  contactPerson: z.string().nullable().optional(),
+  licenseNo: z.string().nullable().optional(),
+  dlCopyUrl: z.string().nullable().optional(),
+  dlExpiryDate: z.string().nullable().optional(),
+  dlStatus: z.string().nullable().optional(),
+  billingName: z.string().nullable().optional(),
+  creditLimit: z.number().min(0).nullable().optional(),
   // Distributor specific fields
-  gstNo: z.string().optional(),
+  gstNo: z.string().nullable().optional(),
+  dlNo21B: z.string().nullable().optional(),
+  bankDetails: z.string().nullable().optional(),
+  bankName: z.string().nullable().optional(),
+  bankBranch: z.string().nullable().optional(),
+  accountNo: z.string().nullable().optional(),
+  ifscCode: z.string().nullable().optional(),
   // Hospital specific fields
-  departments: z.string().optional(),
-  bedStrength: z.number().int().min(0).optional(),
-  purchaseManager: z.string().optional(),
+  departments: z.string().nullable().optional(),
+  bedStrength: z.number().int().min(0).nullable().optional(),
+  purchaseManager: z.string().nullable().optional(),
+  medicalSuperintendent: z.string().nullable().optional(),
   confirmDuplicate: z.boolean().optional(),
   // Employee specific fields
   firstName: z.string().optional(),
   lastName: z.string().optional(),
   password: z.string().min(6).optional(),
-  phone: z.string().optional(),
+  phone: z.string().nullable().optional(),
   role: z.nativeEnum(Role).optional(),
 });
 
@@ -74,8 +91,24 @@ async function getEntities(req: AuthedRequest) {
     const subArea = searchParams.get("subArea") ?? undefined;
 
     if (type === "DOCTOR") {
+      const q = search.trim();
       const where: any = {
-        ...(search ? { fullName: { contains: search, mode: "insensitive" as const } } : {}),
+        ...(q
+          ? {
+              OR: [
+                { fullName: { contains: q, mode: "insensitive" as const } },
+                { primarySpecialty: { contains: q, mode: "insensitive" as const } },
+                { secondarySpecialty: { contains: q, mode: "insensitive" as const } },
+                { registrationNo: { contains: q, mode: "insensitive" as const } },
+                { mobile: { contains: q, mode: "insensitive" as const } },
+                { whatsApp: { contains: q, mode: "insensitive" as const } },
+                { email: { contains: q, mode: "insensitive" as const } },
+                { clinicAddress: { contains: q, mode: "insensitive" as const } },
+                { subArea: { contains: q, mode: "insensitive" as const } },
+                { beatName: { contains: q, mode: "insensitive" as const } },
+              ],
+            }
+          : {}),
         ...(territoryId ? { territoryId } : {}),
         ...(beatName ? { beatName: { contains: beatName, mode: "insensitive" as const } } : {}),
         ...(subArea ? { subArea: { contains: subArea, mode: "insensitive" as const } } : {}),
@@ -114,6 +147,7 @@ async function getEntities(req: AuthedRequest) {
         secondarySpecialty: d.secondarySpecialty,
         qualification: d.qualification,
         registrationNo: d.registrationNo,
+        experienceYears: d.experienceYears,
         whatsApp: d.whatsApp,
         mobile: d.mobile,
         email: d.email,
@@ -124,8 +158,24 @@ async function getEntities(req: AuthedRequest) {
       }));
       total = count;
     } else if (type === "CHEMIST") {
+      const q = search.trim();
       const where: any = {
-        ...(search ? { name: { contains: search, mode: "insensitive" as const } } : {}),
+        ...(q
+          ? {
+              OR: [
+                { name: { contains: q, mode: "insensitive" as const } },
+                { billingName: { contains: q, mode: "insensitive" as const } },
+                { contactPerson: { contains: q, mode: "insensitive" as const } },
+                { mobile: { contains: q, mode: "insensitive" as const } },
+                { email: { contains: q, mode: "insensitive" as const } },
+                { licenseNo: { contains: q, mode: "insensitive" as const } },
+                { gstNo: { contains: q, mode: "insensitive" as const } },
+                { address: { contains: q, mode: "insensitive" as const } },
+                { subArea: { contains: q, mode: "insensitive" as const } },
+                { beatName: { contains: q, mode: "insensitive" as const } },
+              ],
+            }
+          : {}),
         ...(territoryId ? { territoryId } : {}),
         ...(beatName ? { beatName: { contains: beatName, mode: "insensitive" as const } } : {}),
         ...(subArea ? { subArea: { contains: subArea, mode: "insensitive" as const } } : {}),
@@ -180,8 +230,21 @@ async function getEntities(req: AuthedRequest) {
       }));
       total = count;
     } else if (type === "DISTRIBUTOR") {
+      const q = search.trim();
       const where: any = {
-        ...(search ? { name: { contains: search, mode: "insensitive" as const } } : {}),
+        ...(q
+          ? {
+              OR: [
+                { name: { contains: q, mode: "insensitive" as const } },
+                { gstNo: { contains: q, mode: "insensitive" as const } },
+                { licenseNo: { contains: q, mode: "insensitive" as const } },
+                { dlNo21B: { contains: q, mode: "insensitive" as const } },
+                { phone: { contains: q, mode: "insensitive" as const } },
+                { email: { contains: q, mode: "insensitive" as const } },
+                { address: { contains: q, mode: "insensitive" as const } },
+              ],
+            }
+          : {}),
         ...(territoryId ? { territoryId } : {}),
       };
       const [distributors, count] = await Promise.all([
@@ -203,13 +266,31 @@ async function getEntities(req: AuthedRequest) {
         territoryName: dist.territory?.name ?? "—",
         gstNo: dist.gstNo,
         licenseNo: dist.licenseNo,
+        dlNo21B: dist.dlNo21B,
+        phone: dist.phone,
+        email: dist.email,
         creditLimit: dist.creditLimit !== null ? Number(dist.creditLimit) : null,
         bankDetails: dist.bankDetails,
+        bankName: dist.bankName,
+        bankBranch: dist.bankBranch,
+        accountNo: dist.accountNo,
+        ifscCode: dist.ifscCode,
       }));
       total = count;
     } else if (type === "HOSPITAL") {
+      const q = search.trim();
       const where: any = {
-        ...(search ? { name: { contains: search, mode: "insensitive" as const } } : {}),
+        ...(q
+          ? {
+              OR: [
+                { name: { contains: q, mode: "insensitive" as const } },
+                { address: { contains: q, mode: "insensitive" as const } },
+                { departments: { contains: q, mode: "insensitive" as const } },
+                { purchaseManager: { contains: q, mode: "insensitive" as const } },
+                { medicalSuperintendent: { contains: q, mode: "insensitive" as const } },
+              ],
+            }
+          : {}),
         ...(territoryId ? { territoryId } : {}),
         ...(filterValue ? { departments: { contains: filterValue, mode: "insensitive" as const } } : {}),
       };
@@ -227,12 +308,14 @@ async function getEntities(req: AuthedRequest) {
         id: h.id,
         name: h.name,
         type: "HOSPITAL",
+        subType: h.type,
         address: h.address,
         territoryId: h.territoryId,
         territoryName: h.territory?.name ?? "—",
         departments: h.departments,
         bedStrength: h.bedStrength,
         purchaseManager: h.purchaseManager,
+        medicalSuperintendent: h.medicalSuperintendent,
       }));
       total = count;
     } else if (type === "EMPLOYEE") {
@@ -300,7 +383,7 @@ async function getEntities(req: AuthedRequest) {
       db.distributor.count(),
       db.hospital.count(),
       db.employee.count(),
-      db.territory.count({ where: { employeeId: null } }),
+      db.territory.count({ where: { AND: [{ employeeId: null }, { employees: { none: {} } }] } }),
       db.chemist.count({ where: { dlCopyUrl: { not: null } } }),
     ]);
 
@@ -365,6 +448,9 @@ async function createEntity(req: AuthedRequest) {
       name,
       type,
       address,
+      subArea,
+      beatName,
+      subType,
       latitude,
       longitude,
       territoryId,
@@ -372,17 +458,28 @@ async function createEntity(req: AuthedRequest) {
       secondarySpecialty,
       qualification,
       registrationNo,
+      experienceYears,
       whatsApp,
       mobile,
       email,
       contactPerson,
       licenseNo,
+      dlCopyUrl,
+      dlExpiryDate,
+      dlStatus,
       billingName,
       creditLimit,
       gstNo,
+      dlNo21B,
+      bankDetails,
+      bankName,
+      bankBranch,
+      accountNo,
+      ifscCode,
       departments,
       bedStrength,
       purchaseManager,
+      medicalSuperintendent,
       confirmDuplicate,
       firstName,
       lastName,
@@ -539,18 +636,21 @@ async function createEntity(req: AuthedRequest) {
     if (type === "DOCTOR") {
       const doctor = await db.doctor.create({
         data: {
-          fullName: name,
-          primarySpecialty: primarySpecialty || "General Medicine",
-          secondarySpecialty: secondarySpecialty || null,
-          qualification: qualification || null,
-          registrationNo: registrationNo || null,
-          clinicAddress: address || "Clinic Address",
+          fullName: name.trim(),
+          primarySpecialty: cleanOpt(primarySpecialty) || "General Medicine",
+          secondarySpecialty: cleanOpt(secondarySpecialty),
+          qualification: cleanOpt(qualification),
+          registrationNo: cleanOpt(registrationNo),
+          experienceYears: experienceYears ?? null,
+          clinicAddress: address?.trim() || "Clinic Address",
+          subArea: cleanOpt(subArea),
+          beatName: cleanOpt(beatName),
           latitude,
           longitude,
           territoryId,
-          whatsApp: whatsApp || mobile || null,
-          mobile: mobile || whatsApp || null,
-          email: email || null,
+          whatsApp: cleanOpt(whatsApp) ?? cleanOpt(mobile),
+          mobile: cleanOpt(mobile) ?? cleanOpt(whatsApp),
+          email: cleanOpt(email),
           dpsScore: 50.0,
           dpsTier: "B",
           requiredMonthlyVisits: 2,
@@ -563,6 +663,7 @@ async function createEntity(req: AuthedRequest) {
             },
           },
         },
+        include: { territory: { select: { name: true } } },
       });
       return created({
         entity: {
@@ -570,89 +671,121 @@ async function createEntity(req: AuthedRequest) {
           name: doctor.fullName,
           type: "DOCTOR",
           address: doctor.clinicAddress,
+          subArea: doctor.subArea,
+          beatName: doctor.beatName,
           territoryId: doctor.territoryId,
+          territoryName: doctor.territory?.name ?? "—",
           primarySpecialty: doctor.primarySpecialty,
           secondarySpecialty: doctor.secondarySpecialty,
+          qualification: doctor.qualification,
+          registrationNo: doctor.registrationNo,
+          experienceYears: doctor.experienceYears,
           whatsApp: doctor.whatsApp,
           mobile: doctor.mobile,
           email: doctor.email,
         },
       });
     } else if (type === "CHEMIST") {
-      const dlCopyUrl = (body as any).dlCopyUrl || null;
-      const dlExpiryDate = (body as any).dlExpiryDate ? new Date((body as any).dlExpiryDate) : null;
-      const dlStatus = (body as any).dlStatus || (dlCopyUrl ? "VERIFIED" : "PENDING_VERIFICATION");
+      const resolvedDlUrl = cleanOpt(dlCopyUrl);
+      const parsedExpiry = cleanOpt(dlExpiryDate) ? new Date(String(dlExpiryDate)) : null;
+      const resolvedDlStatus = cleanOpt(dlStatus) || (resolvedDlUrl ? "VERIFIED" : "PENDING_VERIFICATION");
 
       const chemist = await db.chemist.create({
         data: {
-          name,
-          contactPerson: contactPerson || "Owner",
-          address: address || "Store Address",
+          name: name.trim(),
+          contactPerson: cleanOpt(contactPerson) || "Owner",
+          address: address?.trim() || "Store Address",
+          subArea: cleanOpt(subArea),
+          beatName: cleanOpt(beatName),
+          type: cleanOpt(subType) || "RETAIL",
           latitude,
           longitude,
           territoryId,
-          licenseNo: licenseNo || null,
-          dlCopyUrl,
-          dlExpiryDate,
-          dlStatus,
-          billingName: billingName || null,
-          gstNo: gstNo || null,
-          creditLimit: creditLimit !== undefined ? creditLimit : null,
-          mobile: mobile || null,
-          email: email || null,
+          licenseNo: cleanOpt(licenseNo),
+          dlCopyUrl: resolvedDlUrl,
+          dlExpiryDate: parsedExpiry && !Number.isNaN(parsedExpiry.getTime()) ? parsedExpiry : null,
+          dlStatus: resolvedDlStatus,
+          billingName: cleanOpt(billingName),
+          gstNo: cleanOpt(gstNo),
+          creditLimit: creditLimit ?? null,
+          mobile: cleanOpt(mobile) ?? cleanOpt(whatsApp),
+          email: cleanOpt(email),
         },
+        include: { territory: { select: { name: true } } },
       });
       return created({
         entity: {
           id: chemist.id,
           name: chemist.name,
           type: "CHEMIST",
+          subType: chemist.type,
           address: chemist.address,
+          subArea: chemist.subArea,
+          beatName: chemist.beatName,
           territoryId: chemist.territoryId,
+          territoryName: chemist.territory?.name ?? "—",
           contactPerson: chemist.contactPerson,
           licenseNo: chemist.licenseNo,
           dlCopyUrl: chemist.dlCopyUrl,
+          dlExpiryDate: chemist.dlExpiryDate,
           dlStatus: chemist.dlStatus,
           billingName: chemist.billingName,
           gstNo: chemist.gstNo,
           creditLimit: chemist.creditLimit !== null ? Number(chemist.creditLimit) : null,
+          mobile: chemist.mobile,
+          email: chemist.email,
         },
       });
     } else if (type === "HOSPITAL") {
       const hospital = await db.hospital.create({
         data: {
-          name,
-          address: address || "Hospital Address",
+          name: name.trim(),
+          address: address?.trim() || "Hospital Address",
+          type: cleanOpt(subType),
           latitude,
           longitude,
           territoryId,
-          departments: departments || null,
+          departments: cleanOpt(departments),
           bedStrength: bedStrength ?? 0,
-          purchaseManager: purchaseManager || null,
+          purchaseManager: cleanOpt(purchaseManager),
+          medicalSuperintendent: cleanOpt(medicalSuperintendent),
         },
+        include: { territory: { select: { name: true } } },
       });
       return created({
         entity: {
           id: hospital.id,
           name: hospital.name,
           type: "HOSPITAL",
+          subType: hospital.type,
           address: hospital.address,
           territoryId: hospital.territoryId,
+          territoryName: hospital.territory?.name ?? "—",
           departments: hospital.departments,
           bedStrength: hospital.bedStrength,
           purchaseManager: hospital.purchaseManager,
+          medicalSuperintendent: hospital.medicalSuperintendent,
         },
       });
     } else {
       const distributor = await db.distributor.create({
         data: {
-          name,
-          address: address || "Distributor Address",
+          name: name.trim(),
+          address: address?.trim() || "Distributor Address",
           territoryId,
-          gstNo: gstNo || null,
-          licenseNo: licenseNo || null,
-          creditLimit: creditLimit !== undefined ? creditLimit : null,
+          gstNo: cleanOpt(gstNo),
+          licenseNo: cleanOpt(licenseNo),
+          dlNo21B: cleanOpt(dlNo21B),
+          phone: cleanOpt(phone) ?? cleanOpt(mobile) ?? cleanOpt(whatsApp),
+          email: cleanOpt(email),
+          creditLimit: creditLimit ?? null,
+          bankDetails: cleanOpt(bankDetails),
+          bankName: cleanOpt(bankName),
+          bankBranch: cleanOpt(bankBranch),
+          accountNo: cleanOpt(accountNo),
+          ifscCode: cleanOpt(ifscCode),
         },
+        include: { territory: { select: { name: true } } },
       });
       return created({
         entity: {
@@ -661,14 +794,25 @@ async function createEntity(req: AuthedRequest) {
           type: "DISTRIBUTOR",
           address: distributor.address,
           territoryId: distributor.territoryId,
+          territoryName: distributor.territory?.name ?? "—",
           gstNo: distributor.gstNo,
           licenseNo: distributor.licenseNo,
+          dlNo21B: distributor.dlNo21B,
+          phone: distributor.phone,
+          email: distributor.email,
           creditLimit: distributor.creditLimit !== null ? Number(distributor.creditLimit) : null,
+          bankDetails: distributor.bankDetails,
+          bankName: distributor.bankName,
+          bankBranch: distributor.bankBranch,
+          accountNo: distributor.accountNo,
+          ifscCode: distributor.ifscCode,
         },
       });
     }
   } catch (err: any) {
-    if (err?.code === "P2002") return conflict("Entity already exists");
+    if (err?.code === "P2002") {
+      return conflict("A record with this unique value (e.g. Registration No or Email) already exists");
+    }
     console.error("[POST /api/manager/entities]", err);
     return apiError("INTERNAL_SERVER_ERROR", "Failed to create entity", 500);
   }

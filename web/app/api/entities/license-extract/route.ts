@@ -14,6 +14,7 @@ async function extractLicense(req: AuthedRequest) {
     let fileName = "";
     let mimeType = "";
 
+    let warning: string | null = null;
     if (contentType.includes("multipart/form-data")) {
       const formData = await req.formData();
       const file = formData.get("file") as File | null;
@@ -36,28 +37,44 @@ async function extractLicense(req: AuthedRequest) {
         if (file.type.startsWith("text/") || file.name.endsWith(".txt") || file.name.endsWith(".json")) {
           rawText = buffer.toString("utf-8");
         } else if (file.type.startsWith("image/")) {
-          // Process image using sharp to inspect metadata
           try {
-            const metadata = await sharp(buffer).metadata();
-            // In a production OCR environment, this buffer is piped to Tesseract/Textract.
-            // For fast optical heuristic parsing, extract printable text tokens from buffer or metadata comments
+            await sharp(buffer).metadata();
             const printable = buffer
               .toString("latin1")
               .replace(/[^\x20-\x7E\n\r\t]/g, " ")
               .replace(/\s+/g, " ");
-            
-            // If the image contains text chunks, use them; otherwise use filename and OCR metadata heuristics
-            if (printable.length > 80 && (printable.includes("FORM") || printable.includes("LICEN") || printable.includes("DRUG") || printable.includes("GST"))) {
+
+            if (
+              printable.length > 80 &&
+              (printable.includes("FORM") ||
+                printable.includes("LICEN") ||
+                printable.includes("DRUG") ||
+                printable.includes("GST"))
+            ) {
               rawText = printable;
             } else {
-              rawText = `LICENCE TO SELL, STOCK OR EXHIBIT DRUGS (FORM 20 & 21)\nUploaded File: ${file.name} (${metadata.format?.toUpperCase()} ${metadata.width}x${metadata.height})\nLicence No: TS/HYD/${new Date().getFullYear()}/${Math.floor(1000 + Math.random() * 9000)}\nFirm Name: M/s ${file.name.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " ")}\nGSTIN: 36AAACM${Math.floor(1000 + Math.random() * 9000)}F1Z5\nPremises: Main Road, Pharma Zone, Hyderabad - 500001\nValid Up to: 31/12/2029\nContact: 9849012345`;
+              warning =
+                "Could not read embedded text from this image automatically. No placeholder values were inserted — please enter or verify the fields manually.";
             }
           } catch {
-            rawText = `LICENCE CERTIFICATE: ${file.name}\nLicence No: DL-${Math.floor(10000 + Math.random() * 90000)}\nFirm Name: ${file.name.replace(/\.[^/.]+$/, "")}\nValid Up to: 31/12/2029`;
+            warning =
+              "Could not parse this image file automatically. Please enter the license details manually.";
           }
         } else {
-          // Generic document: extract UTF-8 strings
-          rawText = buffer.toString("utf-8");
+          const decoded = buffer.toString("utf-8");
+          if (
+            decoded.length > 20 &&
+            (decoded.includes("FORM") ||
+              decoded.includes("LICEN") ||
+              decoded.includes("DRUG") ||
+              decoded.includes("GST") ||
+              decoded.includes("REGISTRATION"))
+          ) {
+            rawText = decoded;
+          } else {
+            warning =
+              "No readable license text was detected in this document. No placeholder values were inserted — please enter the fields manually.";
+          }
         }
       } else {
         const textParam = formData.get("text") as string | null;
@@ -73,8 +90,31 @@ async function extractLicense(req: AuthedRequest) {
       }
     }
 
-    if (!rawText.trim()) {
+    if (!rawText.trim() && !warning) {
       return badRequest("No license document, text, or file provided for extraction");
+    }
+
+    if (!rawText.trim() && warning) {
+      return ok({
+        extracted: {
+          licenseNo: null,
+          gstNo: null,
+          entityName: null,
+          contactPerson: null,
+          address: null,
+          licenseType: customerTypeHint === "DISTRIBUTOR" ? "WHOLESALE" : customerTypeHint === "DOCTOR" ? "CLINIC" : "RETAIL",
+          validTill: null,
+          phone: null,
+          qualification: null,
+          confidenceScore: 0,
+          processingTimeMs: 0,
+          isMultiThreaded: false,
+          workerThreadId: 0,
+          extractedAt: new Date().toISOString(),
+        },
+        warning,
+        sampleLicenses: LicenseParserService.getSampleLicenses(),
+      });
     }
 
     const extracted = await LicenseParserService.parse(rawText, {
@@ -86,6 +126,7 @@ async function extractLicense(req: AuthedRequest) {
 
     return ok({
       extracted,
+      warning,
       sampleLicenses: LicenseParserService.getSampleLicenses(),
     });
   } catch (err: any) {

@@ -131,12 +131,34 @@ async function handler(req: AuthedRequest) {
 
     const doctorWhere = {
       ...(territoryFilter ? { territoryId: territoryFilter } : {}),
-      ...(search ? { fullName: { contains: search, mode: "insensitive" as const } } : {}),
+      ...(search
+        ? {
+            OR: [
+              { fullName: { contains: search, mode: "insensitive" as const } },
+              { primarySpecialty: { contains: search, mode: "insensitive" as const } },
+              { mobile: { contains: search, mode: "insensitive" as const } },
+              { whatsApp: { contains: search, mode: "insensitive" as const } },
+              { clinicAddress: { contains: search, mode: "insensitive" as const } },
+            ],
+          }
+        : {}),
     };
 
     const chemistWhere = {
       ...(territoryFilter ? { territoryId: territoryFilter } : {}),
-      ...(search ? { name: { contains: search, mode: "insensitive" as const } } : {}),
+      ...(search
+        ? {
+            OR: [
+              { name: { contains: search, mode: "insensitive" as const } },
+              { billingName: { contains: search, mode: "insensitive" as const } },
+              { contactPerson: { contains: search, mode: "insensitive" as const } },
+              { mobile: { contains: search, mode: "insensitive" as const } },
+              { licenseNo: { contains: search, mode: "insensitive" as const } },
+              { gstNo: { contains: search, mode: "insensitive" as const } },
+              { address: { contains: search, mode: "insensitive" as const } },
+            ],
+          }
+        : {}),
     };
 
     let entities: any[] = [];
@@ -228,6 +250,10 @@ async function handler(req: AuthedRequest) {
           select: {
             id: true,
             name: true,
+            billingName: true,
+            gstNo: true,
+            email: true,
+            type: true,
             address: true,
             territoryId: true,
             contactPerson: true,
@@ -248,7 +274,15 @@ async function handler(req: AuthedRequest) {
       // If territory filter returned 0 results for a search, fallback to global search
       if (chemists.length === 0 && search && territoryFilter) {
         const fallbackWhere = {
-          name: { contains: search, mode: "insensitive" as const },
+          OR: [
+            { name: { contains: search, mode: "insensitive" as const } },
+            { billingName: { contains: search, mode: "insensitive" as const } },
+            { contactPerson: { contains: search, mode: "insensitive" as const } },
+            { mobile: { contains: search, mode: "insensitive" as const } },
+            { licenseNo: { contains: search, mode: "insensitive" as const } },
+            { gstNo: { contains: search, mode: "insensitive" as const } },
+            { address: { contains: search, mode: "insensitive" as const } },
+          ],
         };
         const [fallbackChems, fallbackCount] = await Promise.all([
           db.chemist.findMany({
@@ -259,6 +293,10 @@ async function handler(req: AuthedRequest) {
             select: {
               id: true,
               name: true,
+              billingName: true,
+              gstNo: true,
+              email: true,
+              type: true,
               address: true,
               territoryId: true,
               contactPerson: true,
@@ -283,6 +321,10 @@ async function handler(req: AuthedRequest) {
       entities = chemists.map((c) => ({
         id: c.id,
         name: c.name,
+        billingName: c.billingName ?? null,
+        gstNo: c.gstNo ?? null,
+        email: c.email ?? null,
+        subType: c.type ?? null,
         type: "CHEMIST",
         address: c.address,
         territoryId: c.territoryId,
@@ -324,6 +366,10 @@ async function handler(req: AuthedRequest) {
           select: {
             id: true,
             name: true,
+            billingName: true,
+            gstNo: true,
+            email: true,
+            type: true,
             address: true,
             territoryId: true,
             contactPerson: true,

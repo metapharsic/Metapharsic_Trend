@@ -6,8 +6,15 @@ import { saveDrugLicenseFile } from "@/lib/upload";
 
 async function uploadDrugLicense(req: AuthedRequest) {
   try {
+    const isPrivileged =
+      req.user.role === Role.ADMIN ||
+      req.user.role === Role.MD ||
+      req.user.role === Role.NSM ||
+      req.user.role === Role.ZSM ||
+      req.user.role === Role.RM ||
+      req.user.role === Role.ASM;
     const employee = await db.employee.findUnique({ where: { userId: req.user.sub } });
-    if (!employee) return unauthorized("Employee record not found");
+    if (!employee && !isPrivileged) return unauthorized("Employee record not found");
 
     const formData = await req.formData();
     const chemistId = formData.get("chemistId") ? String(formData.get("chemistId")) : null;

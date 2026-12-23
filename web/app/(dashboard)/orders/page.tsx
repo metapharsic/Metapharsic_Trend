@@ -98,6 +98,7 @@ interface Order {
 interface Entity {
   id: string;
   name: string;
+  billingName?: string | null;
   address?: string | null;
   territoryId?: string | null;
   territoryName?: string | null;
@@ -4102,6 +4103,11 @@ function NewOrderModal({
                       </div>
                       <div className="min-w-0 text-left">
                         <p className="font-bold text-slate-900 text-sm truncate">{selectedChemist.name}</p>
+                        {selectedChemist.billingName && selectedChemist.billingName !== selectedChemist.name && (
+                          <p className="text-[11px] font-medium text-emerald-800 truncate">
+                            Billing: {selectedChemist.billingName}
+                          </p>
+                        )}
                         <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
                           {selectedChemist.address && (
                             <span className="text-xs text-slate-500 truncate">{selectedChemist.address}</span>
@@ -4136,9 +4142,11 @@ function NewOrderModal({
                 const q = chemistSearch.toLowerCase();
                 return (
                   c.name.toLowerCase().includes(q) ||
+                  (c.billingName && c.billingName.toLowerCase().includes(q)) ||
                   (c.address && c.address.toLowerCase().includes(q)) ||
                   (c.territoryName && c.territoryName.toLowerCase().includes(q)) ||
-                  (c.contactPerson && c.contactPerson.toLowerCase().includes(q))
+                  (c.contactPerson && c.contactPerson.toLowerCase().includes(q)) ||
+                  (c.mobile && c.mobile.toLowerCase().includes(q))
                 );
               });
 
@@ -4200,6 +4208,9 @@ function NewOrderModal({
                             >
                               <div className="min-w-0 pr-2">
                                 <p className="text-sm text-slate-900 font-medium truncate">{c.name}</p>
+                                {c.billingName && c.billingName !== c.name && (
+                                  <p className="text-[11px] text-emerald-700 truncate">Bill to: {c.billingName}</p>
+                                )}
                                 <div className="flex flex-wrap items-center gap-1 mt-0.5">
                                   {c.territoryName && c.territoryName !== "—" && (
                                     <span

@@ -68,17 +68,24 @@ function parseLicenseText(rawText, customerTypeHint) {
   }
 
   // 4. Entity Name Extraction
+  const stripNameLabel = (val) =>
+    String(val || "")
+      .replace(/^(?:Firm\s*Name|Trade\s*Name|Name\s*of\s*(?:Shop|Firm|Entity|Business)|Name)\s*[:\-]\s*/i, "")
+      .replace(/^[:\-\s]+/, "")
+      .trim();
+
   const namePatterns = [
-    /(?:M\/s\.?|Firm Name|Trade Name|Name of Shop|Hospital|Clinic)\s*[:\-]?\s*([A-Za-z0-9\s&.',\-]+)/i,
-    /(?:Dr\.?\s+[A-Za-z\s]+)/i,
+    /(?:Firm\s*Name|Trade\s*Name|Name\s*of\s*(?:Shop|Firm|Entity|Business))\s*[:\-]\s*([^\n\r]+)/i,
+    /\bM\/s\.?\s*([A-Za-z0-9\s&.',\-]+)/i,
+    /(?:Dr\.?\s+[A-Za-z\s.]+)/i,
   ];
 
   for (const pattern of namePatterns) {
     const match = text.match(pattern);
     if (match) {
       const candidate = match[1] || match[0];
-      const cleaned = candidate.split("\n")[0].trim().replace(/^[:\-\s]+/, "");
-      if (cleaned.length > 3 && cleaned.length < 80) {
+      const cleaned = stripNameLabel(candidate.split("\n")[0]);
+      if (cleaned.length > 3 && cleaned.length < 120) {
         entityName = cleaned;
         scores.push(20);
         break;
@@ -90,12 +97,15 @@ function parseLicenseText(rawText, customerTypeHint) {
   if (!entityName) {
     for (const line of lines) {
       if (
-        line.match(/\b(pharmacy|medicos|medical\s*store|druggists|healthcare|clinic|hospital)\b/i) &&
+        line.match(/\b(pharmacy|medicos|medical\s*store|medical|druggists|healthcare|clinic|hospital)\b/i) &&
         !line.match(/act|rules|government|form|licence|license|department/i)
       ) {
-        entityName = line.replace(/^(M\/s\.?|Name\s*[:\-])\s*/i, "").trim();
-        scores.push(15);
-        break;
+        const cleaned = stripNameLabel(line);
+        if (cleaned.length > 3 && cleaned.length < 120) {
+          entityName = cleaned;
+          scores.push(15);
+          break;
+        }
       }
     }
   }

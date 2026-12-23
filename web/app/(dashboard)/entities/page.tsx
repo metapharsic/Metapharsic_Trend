@@ -60,10 +60,12 @@ interface Row {
   secondarySpecialty?: string | null;
   qualification?: string | null;
   registrationNo?: string | null;
+  experienceYears?: number | null;
   contactPerson?: string;
   departments?: string;
   bedStrength?: number | null;
   purchaseManager?: string | null;
+  medicalSuperintendent?: string | null;
   role?: string;
   email?: string;
   phone?: string;
@@ -73,6 +75,12 @@ interface Row {
   billingName?: string | null;
   gstNo?: string | null;
   licenseNo?: string | null;
+  dlNo21B?: string | null;
+  bankDetails?: string | null;
+  bankName?: string | null;
+  bankBranch?: string | null;
+  accountNo?: string | null;
+  ifscCode?: string | null;
   dlCopyUrl?: string | null;
   dlExpiryDate?: string | null;
   dlStatus?: string | null;
@@ -184,6 +192,11 @@ export default function MasterProfiles() {
   const [selectedTerritory, setSelectedTerritory] = useState("");
   const [selectedBeat, setSelectedBeat] = useState("");
   const [selectedFilter, setSelectedFilter] = useState("");
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(100);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [saveNotice, setSaveNotice] = useState<{ message: string; searchName?: string } | null>(null);
   const [territories, setTerritories] = useState<Territory[]>([]);
   const [multiAgentAudit, setMultiAgentAudit] = useState<MultiAgentAudit | null>(null);
   const [role, setRole] = useState<string | null>(null);
@@ -224,9 +237,11 @@ export default function MasterProfiles() {
   const canManage = !role || ["ADMIN", "MD", "NSM", "ZSM", "RM", "ASM"].includes(role.toUpperCase());
   const canCreate = canManage || (role === "MR" && (activeTab === "DOCTOR" || activeTab === "CHEMIST"));
   const canEdit = canManage || (role === "MR" && (activeTab === "DOCTOR" || activeTab === "CHEMIST" || activeTab === "DISTRIBUTOR" || activeTab === "HOSPITAL"));
+  const canEditCreditLimit = Boolean(role && ["ADMIN", "MD", "FINANCE"].includes(role.toUpperCase()));
 
   // Fetch entity records
-  const loadEntities = () => {
+  const loadEntities = (pageOverride?: number) => {
+    const targetPage = pageOverride ?? page;
     setLoading(true);
     apiClient
       .get("/api/manager/entities", {
@@ -236,13 +251,17 @@ export default function MasterProfiles() {
           territoryId: selectedTerritory || undefined,
           beatName: selectedBeat || undefined,
           filter: selectedFilter || undefined,
-          limit: 100,
+          page: targetPage,
+          limit,
         },
       })
       .then((res) => {
-        setRows(res.data.data.entities || []);
-        if (res.data.data.multiAgentAudit) {
-          setMultiAgentAudit(res.data.data.multiAgentAudit);
+        const data = res.data.data;
+        setRows(data.entities || []);
+        setTotal(data.pagination?.total ?? (data.entities || []).length);
+        setTotalPages(Math.max(1, data.pagination?.totalPages ?? 1));
+        if (data.multiAgentAudit) {
+          setMultiAgentAudit(data.multiAgentAudit);
         }
       })
       .catch((err) => console.error("Failed to load entities:", err))
@@ -250,11 +269,15 @@ export default function MasterProfiles() {
   };
 
   useEffect(() => {
+    setPage(1);
+  }, [activeTab, search, selectedTerritory, selectedBeat, selectedFilter, limit]);
+
+  useEffect(() => {
     const timer = setTimeout(() => {
-      loadEntities();
+      loadEntities(page);
     }, 200);
     return () => clearTimeout(timer);
-  }, [activeTab, search, selectedTerritory, selectedBeat, selectedFilter]);
+  }, [activeTab, search, selectedTerritory, selectedBeat, selectedFilter, page, limit]);
 
   // View full 360 dossier
   const handleView = async (row: Row) => {
@@ -564,10 +587,61 @@ export default function MasterProfiles() {
             </button>
           )}
 
-          <div className="ml-auto text-xs text-slate-400 font-medium">
-            Showing <span className="font-bold text-slate-700">{rows.length}</span> {activeTab.toLowerCase()} profiles
+          <div className="ml-auto flex items-center gap-3 text-xs text-slate-400 font-medium">
+            <span>
+              Showing{" "}
+              <span className="font-bold text-slate-700">
+                {total === 0 ? 0 : `${(page - 1) * limit + 1}–${Math.min(page * limit, total)}`}
+              </span>{" "}
+              of <span className="font-bold text-slate-700">{total}</span> {activeTab.toLowerCase()} profiles
+            </span>
+            <select
+              value={limit}
+              onChange={(e) => setLimit(Number(e.target.value))}
+              className="border border-slate-200 rounded-lg bg-white px-2 py-1 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500"
+              aria-label="Profiles per page"
+            >
+              <option value={50}>50 / page</option>
+              <option value={100}>100 / page</option>
+              <option value={250}>250 / page</option>
+              <option value={500}>500 / page</option>
+            </select>
           </div>
         </div>
+
+        {/* Save confirmation banner */}
+        {saveNotice && (
+          <div className="mx-4 mt-3 px-4 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900">
+            <div className="flex items-center gap-2 font-semibold">
+              <CheckCircle2 size={15} className="text-emerald-600 shrink-0" />
+              <span>{saveNotice.message}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              {saveNotice.searchName && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch(saveNotice.searchName || "");
+                    setSelectedTerritory("");
+                    setSelectedBeat("");
+                    setSelectedFilter("");
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                >
+                  Find record
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSaveNotice(null)}
+                className="text-emerald-700 hover:text-emerald-900 p-0.5"
+                aria-label="Dismiss save notice"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Directory Table */}
         <div className="flex-1 overflow-x-auto">
@@ -619,6 +693,11 @@ export default function MasterProfiles() {
                           </span>
                         )}
                       </div>
+                      {row.type === "CHEMIST" && row.billingName && row.billingName !== row.name && (
+                        <p className="text-[11px] text-teal-700 font-medium mt-0.5">
+                          Billing: {row.billingName}
+                        </p>
+                      )}
                       <p className="text-xs text-slate-500 mt-0.5">
                         {row.type === "DOCTOR" && (row.primarySpecialty || "General Medicine")}
                         {row.type === "CHEMIST" && (row.contactPerson ? `Contact: ${row.contactPerson}` : "Retailer")}
@@ -804,6 +883,34 @@ export default function MasterProfiles() {
             </table>
           )}
         </div>
+
+        {/* Pagination Bar */}
+        {!loading && totalPages > 1 && (
+          <div className="px-6 py-3 border-t border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+            <span>
+              Page <strong className="text-slate-900">{page}</strong> of{" "}
+              <strong className="text-slate-900">{totalPages}</strong> ({total} total records)
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold hover:bg-slate-100 disabled:opacity-40"
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold hover:bg-slate-100 disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 1. Append (Add New) Modal */}
@@ -811,9 +918,16 @@ export default function MasterProfiles() {
         <AppendEntityModal
           type={activeTab}
           territories={territories}
+          canEditCreditLimit={canEditCreditLimit}
           onClose={() => setShowAdd(false)}
-          onCreated={() => {
+          onCreated={(createdName?: string) => {
             setShowAdd(false);
+            if (createdName) {
+              setSaveNotice({
+                message: `Saved "${createdName}" to ${activeTab.charAt(0) + activeTab.slice(1).toLowerCase()} Master Profiles.`,
+                searchName: createdName,
+              });
+            }
             loadEntities();
           }}
         />
@@ -846,9 +960,16 @@ export default function MasterProfiles() {
           row={editRow}
           territories={territories}
           canManageRole={role === "ADMIN" || role === "MD"}
+          canEditCreditLimit={canEditCreditLimit}
           onClose={() => setEditRow(null)}
-          onSaved={() => {
+          onSaved={(savedName?: string) => {
             setEditRow(null);
+            if (savedName) {
+              setSaveNotice({
+                message: `Updated "${savedName}" across Master Profiles & invoicing.`,
+                searchName: savedName,
+              });
+            }
             loadEntities();
           }}
         />
@@ -1317,30 +1438,46 @@ function ViewDossierModal({
 function AppendEntityModal({
   type,
   territories,
+  canEditCreditLimit,
   onClose,
   onCreated,
 }: {
   type: EntityType;
   territories: Territory[];
+  canEditCreditLimit: boolean;
   onClose: () => void;
-  onCreated: () => void;
+  onCreated: (createdName?: string) => void;
 }) {
   const [name, setName] = useState("");
   const [address, setAddress] = useState("");
+  const [subArea, setSubArea] = useState("");
+  const [beatName, setBeatName] = useState("");
+  const [subType, setSubType] = useState(type === "CHEMIST" ? "RETAIL" : "");
   const [territoryId, setTerritoryId] = useState(territories[0]?.id || "");
   const [primarySpecialty, setPrimarySpecialty] = useState("General Medicine");
   const [secondarySpecialty, setSecondarySpecialty] = useState("");
   const [qualification, setQualification] = useState("");
   const [registrationNo, setRegistrationNo] = useState("");
+  const [experienceYears, setExperienceYears] = useState("");
   const [whatsApp, setWhatsApp] = useState("");
+  const [contactEmail, setContactEmail] = useState("");
   const [contactPerson, setContactPerson] = useState("");
   const [billingName, setBillingName] = useState("");
   const [gstNo, setGstNo] = useState("");
   const [licenseNo, setLicenseNo] = useState("");
+  const [dlNo21B, setDlNo21B] = useState("");
+  const [dlExpiryDate, setDlExpiryDate] = useState("");
+  const [dlStatus, setDlStatus] = useState("VERIFIED");
   const [creditLimit, setCreditLimit] = useState("");
+  const [bankDetails, setBankDetails] = useState("");
+  const [bankName, setBankName] = useState("");
+  const [bankBranch, setBankBranch] = useState("");
+  const [accountNo, setAccountNo] = useState("");
+  const [ifscCode, setIfscCode] = useState("");
   const [departments, setDepartments] = useState("");
   const [bedStrength, setBedStrength] = useState("");
   const [purchaseManager, setPurchaseManager] = useState("");
+  const [medicalSuperintendent, setMedicalSuperintendent] = useState("");
   // Chemist DL Copy upload
   const [dlCopyFile, setDlCopyFile] = useState<File | null>(null);
   const [dlCopyPreview, setDlCopyPreview] = useState<string | null>(null);
@@ -1382,10 +1519,16 @@ function AppendEntityModal({
         uploadedDlUrl = upRes.data.data.dlCopyUrl;
       }
 
+      const entityDisplayName =
+        type === "EMPLOYEE" ? `${firstName.trim()} ${lastName.trim()}` : name.trim();
+
       await apiClient.post("/api/manager/entities", {
-        name: type === "EMPLOYEE" ? `${firstName.trim()} ${lastName.trim()}` : name.trim(),
+        name: entityDisplayName,
         type,
         address: address.trim(),
+        subArea: subArea.trim() || undefined,
+        beatName: beatName.trim() || undefined,
+        subType: subType.trim() || undefined,
         territoryId: territoryId || undefined,
         // Doctor
         ...(type === "DOCTOR"
@@ -1394,8 +1537,10 @@ function AppendEntityModal({
               secondarySpecialty: secondarySpecialty.trim() || undefined,
               qualification: qualification.trim() || undefined,
               registrationNo: registrationNo.trim() || undefined,
+              experienceYears: experienceYears.trim() ? Number(experienceYears) : undefined,
               whatsApp: whatsApp.trim() || undefined,
               mobile: whatsApp.trim() || undefined,
+              email: contactEmail.trim() || undefined,
             }
           : {}),
         // Chemist
@@ -1406,8 +1551,14 @@ function AppendEntityModal({
               gstNo: gstNo.trim() || undefined,
               licenseNo: licenseNo.trim() || undefined,
               dlCopyUrl: uploadedDlUrl || undefined,
-              creditLimit: creditLimit.trim() ? Number(creditLimit) : undefined,
+              dlExpiryDate: dlExpiryDate.trim() || undefined,
+              dlStatus: uploadedDlUrl ? "VERIFIED" : dlStatus || undefined,
+              ...(canEditCreditLimit && creditLimit.trim()
+                ? { creditLimit: Number(creditLimit) }
+                : {}),
+              mobile: whatsApp.trim() || undefined,
               whatsApp: whatsApp.trim() || undefined,
+              email: contactEmail.trim() || undefined,
             }
           : {}),
         // Distributor
@@ -1415,7 +1566,17 @@ function AppendEntityModal({
           ? {
               gstNo: gstNo.trim() || undefined,
               licenseNo: licenseNo.trim() || undefined,
-              creditLimit: creditLimit.trim() ? Number(creditLimit) : undefined,
+              dlNo21B: dlNo21B.trim() || undefined,
+              phone: whatsApp.trim() || undefined,
+              email: contactEmail.trim() || undefined,
+              ...(canEditCreditLimit && creditLimit.trim()
+                ? { creditLimit: Number(creditLimit) }
+                : {}),
+              bankName: bankName.trim() || undefined,
+              bankBranch: bankBranch.trim() || undefined,
+              accountNo: accountNo.trim() || undefined,
+              ifscCode: ifscCode.trim() || undefined,
+              bankDetails: bankDetails.trim() || undefined,
             }
           : {}),
         // Hospital
@@ -1424,6 +1585,7 @@ function AppendEntityModal({
               departments: departments.trim() || undefined,
               bedStrength: bedStrength.trim() ? Number(bedStrength) : undefined,
               purchaseManager: purchaseManager.trim() || undefined,
+              medicalSuperintendent: medicalSuperintendent.trim() || undefined,
             }
           : {}),
         // Employee
@@ -1438,7 +1600,7 @@ function AppendEntityModal({
             }
           : {}),
       });
-      onCreated();
+      onCreated(entityDisplayName);
     } catch (err: unknown) {
       const message =
         (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message ??
@@ -1574,6 +1736,8 @@ function AppendEntityModal({
             <>
               <LicenseAutoFill
                 customerType={type}
+                defaultOpen={false}
+                allowQuickFill={true}
                 onExtracted={(data) => {
                   if (data.entityName) setName(data.entityName);
                   if (data.address) setAddress(data.address);
@@ -1586,6 +1750,7 @@ function AppendEntityModal({
                   if (data.phone) setWhatsApp(data.phone);
                   if (data.qualification && type === "DOCTOR") setQualification(data.qualification);
                   if (data.entityName && type === "CHEMIST") setBillingName(data.entityName);
+                  if (data.licenseType && type === "CHEMIST") setSubType(String(data.licenseType));
                 }}
               />
 
@@ -1690,11 +1855,114 @@ function AppendEntityModal({
                       />
                     </div>
                   </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Email
+                      </label>
+                      <input
+                        type="email"
+                        value={contactEmail}
+                        onChange={(e) => setContactEmail(e.target.value)}
+                        placeholder="doctor@clinic.com"
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Experience (Years)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={experienceYears}
+                        onChange={(e) => setExperienceYears(e.target.value)}
+                        placeholder="e.g. 12"
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Sub-Area
+                      </label>
+                      <input
+                        value={subArea}
+                        onChange={(e) => setSubArea(e.target.value)}
+                        placeholder="e.g. Talab Katta Main"
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Beat Name
+                      </label>
+                      <input
+                        value={beatName}
+                        onChange={(e) => setBeatName(e.target.value)}
+                        placeholder="e.g. HYD-BEAT-4"
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
                 </>
               )}
 
               {type === "CHEMIST" && (
                 <>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Chemist Type
+                      </label>
+                      <select
+                        value={subType}
+                        onChange={(e) => setSubType(e.target.value)}
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                      >
+                        {CHEMIST_TYPE_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>{opt}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Email
+                      </label>
+                      <input
+                        type="email"
+                        value={contactEmail}
+                        onChange={(e) => setContactEmail(e.target.value)}
+                        placeholder="pharmacy@email.com"
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Sub-Area
+                      </label>
+                      <input
+                        value={subArea}
+                        onChange={(e) => setSubArea(e.target.value)}
+                        placeholder="e.g. Talab Katta Main"
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Beat Name
+                      </label>
+                      <input
+                        value={beatName}
+                        onChange={(e) => setBeatName(e.target.value)}
+                        placeholder="e.g. HYD-BEAT-4"
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
@@ -1709,7 +1977,7 @@ function AppendEntityModal({
                     </div>
                     <div>
                       <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
-                        Billing Name
+                        Billing / Legal Name (Invoices)
                       </label>
                       <input
                         value={billingName}
@@ -1742,6 +2010,35 @@ function AppendEntityModal({
                         placeholder="07AAAAA0000A1Z5"
                         className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none font-mono"
                       />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        DL Expiry Date
+                      </label>
+                      <input
+                        type="date"
+                        value={dlExpiryDate}
+                        onChange={(e) => setDlExpiryDate(e.target.value)}
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        DL Status
+                      </label>
+                      <select
+                        value={dlStatus}
+                        onChange={(e) => setDlStatus(e.target.value)}
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                      >
+                        <option value="VERIFIED">VERIFIED</option>
+                        <option value="PENDING_VERIFICATION">PENDING_VERIFICATION</option>
+                        <option value="EXPIRED">EXPIRED</option>
+                        <option value="MISSING">MISSING</option>
+                      </select>
                     </div>
                   </div>
 
@@ -1806,61 +2103,173 @@ function AppendEntityModal({
 
                   <div>
                     <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
-                      Credit Limit (₹)
+                      Credit Limit (₹) {!canEditCreditLimit && <span className="text-[10px] text-amber-600">(Admin / Finance only)</span>}
                     </label>
                     <input
                       type="number"
                       min="0"
+                      disabled={!canEditCreditLimit}
                       value={creditLimit}
                       onChange={(e) => setCreditLimit(e.target.value)}
                       placeholder="e.g. 100000"
-                      className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                      className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
                     />
                   </div>
                 </>
               )}
 
               {type === "DISTRIBUTOR" && (
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
-                      GSTIN
-                    </label>
-                    <input
-                      value={gstNo}
-                      onChange={(e) => setGstNo(e.target.value)}
-                      placeholder="07AAAAA0000A1Z5"
-                      className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none font-mono"
-                    />
+                <>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Email
+                      </label>
+                      <input
+                        type="email"
+                        value={contactEmail}
+                        onChange={(e) => setContactEmail(e.target.value)}
+                        placeholder="distributor@email.com"
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Credit Limit (₹) {!canEditCreditLimit && <span className="text-[10px] text-amber-600">(Admin / Finance only)</span>}
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        disabled={!canEditCreditLimit}
+                        value={creditLimit}
+                        onChange={(e) => setCreditLimit(e.target.value)}
+                        placeholder="Unrestricted"
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        GSTIN
+                      </label>
+                      <input
+                        value={gstNo}
+                        onChange={(e) => setGstNo(e.target.value)}
+                        placeholder="36AAAAA0000A1Z5"
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        DL 20B No
+                      </label>
+                      <input
+                        value={licenseNo}
+                        onChange={(e) => setLicenseNo(e.target.value)}
+                        placeholder="DL-20B-12345"
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        DL 21B No
+                      </label>
+                      <input
+                        value={dlNo21B}
+                        onChange={(e) => setDlNo21B(e.target.value)}
+                        placeholder="DL-21B-12345"
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none font-mono"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Bank Name
+                      </label>
+                      <input
+                        value={bankName}
+                        onChange={(e) => setBankName(e.target.value)}
+                        placeholder="e.g. HDFC Bank"
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Bank Branch
+                      </label>
+                      <input
+                        value={bankBranch}
+                        onChange={(e) => setBankBranch(e.target.value)}
+                        placeholder="Branch name"
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Account No
+                      </label>
+                      <input
+                        value={accountNo}
+                        onChange={(e) => setAccountNo(e.target.value)}
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm font-mono focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        IFSC Code
+                      </label>
+                      <input
+                        value={ifscCode}
+                        onChange={(e) => setIfscCode(e.target.value)}
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm font-mono focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                      />
+                    </div>
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
-                      License No
+                      Bank Details Notes
                     </label>
                     <input
-                      value={licenseNo}
-                      onChange={(e) => setLicenseNo(e.target.value)}
-                      placeholder="e.g. DL-20B-12345"
-                      className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none font-mono"
+                      value={bankDetails}
+                      onChange={(e) => setBankDetails(e.target.value)}
+                      placeholder="Optional bank summary shown on statements"
+                      className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
                     />
                   </div>
-                </div>
+                </>
               )}
 
               {type === "HOSPITAL" && (
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
-                      Bed Strength
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      value={bedStrength}
-                      onChange={(e) => setBedStrength(e.target.value)}
-                      placeholder="e.g. 150"
-                      className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
-                    />
+                <>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Hospital Type
+                      </label>
+                      <input
+                        value={subType}
+                        onChange={(e) => setSubType(e.target.value)}
+                        placeholder="e.g. Multi-Speciality"
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Bed Strength
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={bedStrength}
+                        onChange={(e) => setBedStrength(e.target.value)}
+                        placeholder="e.g. 150"
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                      />
+                    </div>
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
@@ -1873,7 +2282,29 @@ function AppendEntityModal({
                       className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
                     />
                   </div>
-                </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Purchase Manager
+                      </label>
+                      <input
+                        value={purchaseManager}
+                        onChange={(e) => setPurchaseManager(e.target.value)}
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                        Medical Superintendent
+                      </label>
+                      <input
+                        value={medicalSuperintendent}
+                        onChange={(e) => setMedicalSuperintendent(e.target.value)}
+                        className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </>
               )}
 
               <div>
@@ -1927,6 +2358,7 @@ function EditEntityModal({
   row,
   territories,
   canManageRole,
+  canEditCreditLimit,
   onClose,
   onSaved,
 }: {
@@ -1934,42 +2366,117 @@ function EditEntityModal({
   row: Row;
   territories: Territory[];
   canManageRole: boolean;
+  canEditCreditLimit: boolean;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (savedName?: string) => void;
 }) {
   const [name, setName] = useState(row.name || "");
   const [address, setAddress] = useState(row.address || "");
+  const [subArea, setSubArea] = useState(row.subArea || "");
+  const [beatName, setBeatName] = useState(row.beatName || "");
+  const [subType, setSubType] = useState(row.subType || (type === "CHEMIST" ? "RETAIL" : ""));
   const [territoryId, setTerritoryId] = useState(row.territoryId || "");
+  const [contactEmail, setContactEmail] = useState(row.email || "");
   // Doctor
   const [primarySpecialty, setPrimarySpecialty] = useState(row.primarySpecialty || "");
   const [secondarySpecialty, setSecondarySpecialty] = useState(row.secondarySpecialty || "");
   const [qualification, setQualification] = useState(row.qualification || "");
   const [registrationNo, setRegistrationNo] = useState(row.registrationNo || "");
-  const [whatsApp, setWhatsApp] = useState(row.whatsApp || row.mobile || "");
+  const [experienceYears, setExperienceYears] = useState(
+    row.experienceYears !== null && row.experienceYears !== undefined ? String(row.experienceYears) : ""
+  );
+  const [whatsApp, setWhatsApp] = useState(row.whatsApp || row.mobile || row.phone || "");
   // Chemist
   const [contactPerson, setContactPerson] = useState(row.contactPerson || "");
   const [billingName, setBillingName] = useState(row.billingName || "");
   const [gstNo, setGstNo] = useState(row.gstNo || "");
   const [licenseNo, setLicenseNo] = useState(row.licenseNo || "");
+  const [dlNo21B, setDlNo21B] = useState(row.dlNo21B || "");
+  const [dlExpiryDate, setDlExpiryDate] = useState(
+    row.dlExpiryDate ? new Date(row.dlExpiryDate).toISOString().slice(0, 10) : ""
+  );
+  const [dlStatus, setDlStatus] = useState(row.dlStatus || (row.dlCopyUrl ? "VERIFIED" : "MISSING"));
   const [dlCopyUrl, setDlCopyUrl] = useState<string | null>(row.dlCopyUrl || null);
   const [dlCopyFile, setDlCopyFile] = useState<File | null>(null);
   const [dlCopyPreview, setDlCopyPreview] = useState<string | null>(null);
   const [creditLimit, setCreditLimit] = useState(
     row.creditLimit !== null && row.creditLimit !== undefined ? String(row.creditLimit) : ""
   );
+  // Distributor
+  const [bankDetails, setBankDetails] = useState(row.bankDetails || "");
+  const [bankName, setBankName] = useState(row.bankName || "");
+  const [bankBranch, setBankBranch] = useState(row.bankBranch || "");
+  const [accountNo, setAccountNo] = useState(row.accountNo || "");
+  const [ifscCode, setIfscCode] = useState(row.ifscCode || "");
   // Hospital
   const [departments, setDepartments] = useState(row.departments || "");
   const [bedStrength, setBedStrength] = useState(
     row.bedStrength !== null && row.bedStrength !== undefined ? String(row.bedStrength) : ""
   );
   const [purchaseManager, setPurchaseManager] = useState(row.purchaseManager || "");
+  const [medicalSuperintendent, setMedicalSuperintendent] = useState(row.medicalSuperintendent || "");
   // Employee
   const [phone, setPhone] = useState(row.phone || "");
   const [empRole, setEmpRole] = useState(row.role || "MR");
   const [isActive, setIsActive] = useState(row.isActive !== false);
 
+  const [hydrating, setHydrating] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Hydrate full live record from API so every field is accurate on edit
+  useEffect(() => {
+    let cancelled = false;
+    setHydrating(true);
+    apiClient
+      .get(`/api/manager/entities/${row.id}`, { params: { type } })
+      .then((res) => {
+        if (cancelled) return;
+        const d = res.data?.data?.entity;
+        if (!d) return;
+        setName(d.name || "");
+        setAddress(d.address || d.clinicAddress || "");
+        setSubArea(d.subArea || "");
+        setBeatName(d.beatName || "");
+        setSubType(d.subType || (type === "CHEMIST" ? "RETAIL" : ""));
+        setTerritoryId(d.territoryId || "");
+        setContactEmail(d.email || "");
+        setPrimarySpecialty(d.primarySpecialty || "");
+        setSecondarySpecialty(d.secondarySpecialty || "");
+        setQualification(d.qualification || "");
+        setRegistrationNo(d.registrationNo || "");
+        setExperienceYears(d.experienceYears != null ? String(d.experienceYears) : "");
+        setWhatsApp(d.whatsApp || d.mobile || d.phone || "");
+        setContactPerson(d.contactPerson || "");
+        setBillingName(d.billingName || "");
+        setGstNo(d.gstNo || "");
+        setLicenseNo(d.licenseNo || "");
+        setDlNo21B(d.dlNo21B || "");
+        setDlExpiryDate(d.dlExpiryDate ? new Date(d.dlExpiryDate).toISOString().slice(0, 10) : "");
+        setDlStatus(d.dlStatus || (d.dlCopyUrl ? "VERIFIED" : "MISSING"));
+        setDlCopyUrl(d.dlCopyUrl || null);
+        setCreditLimit(d.creditLimit != null ? String(d.creditLimit) : "");
+        setBankDetails(d.bankDetails || "");
+        setBankName(d.bankName || "");
+        setBankBranch(d.bankBranch || "");
+        setAccountNo(d.accountNo || "");
+        setIfscCode(d.ifscCode || "");
+        setDepartments(d.departments || "");
+        setBedStrength(d.bedStrength != null ? String(d.bedStrength) : "");
+        setPurchaseManager(d.purchaseManager || "");
+        setMedicalSuperintendent(d.medicalSuperintendent || "");
+        setPhone(d.phone || "");
+        setEmpRole(d.role || "MR");
+        setIsActive(d.isActive !== false);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setHydrating(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [row.id, type]);
 
   const handleUpdate = async () => {
     setError(null);
@@ -1989,60 +2496,83 @@ function EditEntityModal({
         updatedDlUrl = upRes.data.data.dlCopyUrl;
       }
 
+      const trimmedName = name.trim();
       await apiClient.put(`/api/manager/entities/${row.id}`, {
         type,
-        name: name.trim(),
-        address: address.trim() || undefined,
-        territoryId: territoryId || undefined,
+        name: trimmedName,
+        address: address.trim() || null,
+        subArea: subArea.trim() || null,
+        beatName: beatName.trim() || null,
+        subType: subType.trim() || null,
+        territoryId: territoryId || null,
         // Doctor
         ...(type === "DOCTOR"
           ? {
-              primarySpecialty: primarySpecialty.trim(),
-              secondarySpecialty: secondarySpecialty.trim() || undefined,
-              qualification: qualification.trim() || undefined,
-              registrationNo: registrationNo.trim() || undefined,
-              whatsApp: whatsApp.trim() || undefined,
-              mobile: whatsApp.trim() || undefined,
+              primarySpecialty: primarySpecialty.trim() || null,
+              secondarySpecialty: secondarySpecialty.trim() || null,
+              qualification: qualification.trim() || null,
+              registrationNo: registrationNo.trim() || null,
+              experienceYears: experienceYears.trim() ? Number(experienceYears) : null,
+              whatsApp: whatsApp.trim() || null,
+              mobile: whatsApp.trim() || null,
+              email: contactEmail.trim() || null,
             }
           : {}),
         // Chemist
         ...(type === "CHEMIST"
           ? {
-              contactPerson: contactPerson.trim() || undefined,
-              billingName: billingName.trim() || undefined,
-              gstNo: gstNo.trim() || undefined,
-              licenseNo: licenseNo.trim() || undefined,
-              dlCopyUrl: updatedDlUrl || undefined,
-              creditLimit: creditLimit.trim() ? Number(creditLimit) : null,
-              whatsApp: whatsApp.trim() || undefined,
+              contactPerson: contactPerson.trim() || null,
+              billingName: billingName.trim() || null,
+              gstNo: gstNo.trim() || null,
+              licenseNo: licenseNo.trim() || null,
+              dlCopyUrl: updatedDlUrl || null,
+              dlExpiryDate: dlExpiryDate.trim() || null,
+              dlStatus: updatedDlUrl && dlStatus === "MISSING" ? "VERIFIED" : dlStatus || null,
+              ...(canEditCreditLimit
+                ? { creditLimit: creditLimit.trim() ? Number(creditLimit) : null }
+                : {}),
+              mobile: whatsApp.trim() || null,
+              whatsApp: whatsApp.trim() || null,
+              email: contactEmail.trim() || null,
             }
           : {}),
         // Distributor
         ...(type === "DISTRIBUTOR"
           ? {
-              gstNo: gstNo.trim() || undefined,
-              licenseNo: licenseNo.trim() || undefined,
-              creditLimit: creditLimit.trim() ? Number(creditLimit) : null,
+              gstNo: gstNo.trim() || null,
+              licenseNo: licenseNo.trim() || null,
+              dlNo21B: dlNo21B.trim() || null,
+              phone: whatsApp.trim() || null,
+              email: contactEmail.trim() || null,
+              ...(canEditCreditLimit
+                ? { creditLimit: creditLimit.trim() ? Number(creditLimit) : null }
+                : {}),
+              bankName: bankName.trim() || null,
+              bankBranch: bankBranch.trim() || null,
+              accountNo: accountNo.trim() || null,
+              ifscCode: ifscCode.trim() || null,
+              bankDetails: bankDetails.trim() || null,
             }
           : {}),
         // Hospital
         ...(type === "HOSPITAL"
           ? {
-              departments: departments.trim() || undefined,
-              bedStrength: bedStrength.trim() ? Number(bedStrength) : undefined,
-              purchaseManager: purchaseManager.trim() || undefined,
+              departments: departments.trim() || null,
+              bedStrength: bedStrength.trim() ? Number(bedStrength) : 0,
+              purchaseManager: purchaseManager.trim() || null,
+              medicalSuperintendent: medicalSuperintendent.trim() || null,
             }
           : {}),
         // Employee
         ...(type === "EMPLOYEE"
           ? {
-              phone: phone.trim() || undefined,
+              phone: phone.trim() || null,
               role: canManageRole ? (empRole as any) : undefined,
               isActive,
             }
           : {}),
       });
-      onSaved();
+      onSaved(trimmedName);
     } catch (err: unknown) {
       const message =
         (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message ??
@@ -2075,6 +2605,8 @@ function EditEntityModal({
 
           <LicenseAutoFill
             customerType={type}
+            defaultOpen={false}
+            allowQuickFill={false}
             onExtracted={(data) => {
               if (data.entityName) setName(data.entityName);
               if (data.address) setAddress(data.address);
@@ -2087,8 +2619,14 @@ function EditEntityModal({
               if (data.phone) setWhatsApp(data.phone);
               if (data.qualification && type === "DOCTOR") setQualification(data.qualification);
               if (data.entityName && type === "CHEMIST") setBillingName(data.entityName);
+              if (data.licenseType && type === "CHEMIST") setSubType(String(data.licenseType));
             }}
           />
+          {hydrating && (
+            <p className="text-[11px] text-slate-400 flex items-center gap-1.5">
+              <RefreshCw size={11} className="animate-spin" /> Loading latest profile fields…
+            </p>
+          )}
 
           <div>
             <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
@@ -2176,11 +2714,107 @@ function EditEntityModal({
                   />
                 </div>
               </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    Email
+                  </label>
+                  <input
+                    type="email"
+                    value={contactEmail}
+                    onChange={(e) => setContactEmail(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    Experience (Years)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={experienceYears}
+                    onChange={(e) => setExperienceYears(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    Sub-Area
+                  </label>
+                  <input
+                    value={subArea}
+                    onChange={(e) => setSubArea(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    Beat Name
+                  </label>
+                  <input
+                    value={beatName}
+                    onChange={(e) => setBeatName(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                  />
+                </div>
+              </div>
             </>
           )}
 
           {type === "CHEMIST" && (
             <>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    Chemist Type
+                  </label>
+                  <select
+                    value={subType}
+                    onChange={(e) => setSubType(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                  >
+                    {CHEMIST_TYPE_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>{opt}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    Email
+                  </label>
+                  <input
+                    type="email"
+                    value={contactEmail}
+                    onChange={(e) => setContactEmail(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    Sub-Area
+                  </label>
+                  <input
+                    value={subArea}
+                    onChange={(e) => setSubArea(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    Beat Name
+                  </label>
+                  <input
+                    value={beatName}
+                    onChange={(e) => setBeatName(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                  />
+                </div>
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
@@ -2194,11 +2828,12 @@ function EditEntityModal({
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
-                    Billing Name
+                    Billing / Legal Name (Invoices)
                   </label>
                   <input
                     value={billingName}
                     onChange={(e) => setBillingName(e.target.value)}
+                    placeholder="Defaults to shop name"
                     className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
                   />
                 </div>
@@ -2226,6 +2861,35 @@ function EditEntityModal({
                     placeholder="07AAAAA0000A1Z5"
                     className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none font-mono"
                   />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    DL Expiry Date
+                  </label>
+                  <input
+                    type="date"
+                    value={dlExpiryDate}
+                    onChange={(e) => setDlExpiryDate(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    DL Status
+                  </label>
+                  <select
+                    value={dlStatus}
+                    onChange={(e) => setDlStatus(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                  >
+                    <option value="VERIFIED">VERIFIED</option>
+                    <option value="PENDING_VERIFICATION">PENDING_VERIFICATION</option>
+                    <option value="EXPIRED">EXPIRED</option>
+                    <option value="MISSING">MISSING</option>
+                  </select>
                 </div>
               </div>
 
@@ -2322,58 +2986,164 @@ function EditEntityModal({
 
               <div>
                 <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
-                  Credit Limit (₹)
+                  Credit Limit (₹) {!canEditCreditLimit && <span className="text-[10px] text-amber-600">(Admin / Finance only)</span>}
                 </label>
                 <input
                   type="number"
                   min="0"
+                  disabled={!canEditCreditLimit}
                   value={creditLimit}
                   onChange={(e) => setCreditLimit(e.target.value)}
                   placeholder="Leave blank for none"
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                  className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
                 />
               </div>
             </>
           )}
 
           {type === "DISTRIBUTOR" && (
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
-                  GSTIN
-                </label>
-                <input
-                  value={gstNo}
-                  onChange={(e) => setGstNo(e.target.value)}
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none font-mono"
-                />
+            <>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    Email
+                  </label>
+                  <input
+                    type="email"
+                    value={contactEmail}
+                    onChange={(e) => setContactEmail(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    Credit Limit (₹) {!canEditCreditLimit && <span className="text-[10px] text-amber-600">(Admin / Finance only)</span>}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    disabled={!canEditCreditLimit}
+                    value={creditLimit}
+                    onChange={(e) => setCreditLimit(e.target.value)}
+                    placeholder="Unrestricted"
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    GSTIN
+                  </label>
+                  <input
+                    value={gstNo}
+                    onChange={(e) => setGstNo(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    DL 20B No
+                  </label>
+                  <input
+                    value={licenseNo}
+                    onChange={(e) => setLicenseNo(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    DL 21B No
+                  </label>
+                  <input
+                    value={dlNo21B}
+                    onChange={(e) => setDlNo21B(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none font-mono"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    Bank Name
+                  </label>
+                  <input
+                    value={bankName}
+                    onChange={(e) => setBankName(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    Bank Branch
+                  </label>
+                  <input
+                    value={bankBranch}
+                    onChange={(e) => setBankBranch(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    Account No
+                  </label>
+                  <input
+                    value={accountNo}
+                    onChange={(e) => setAccountNo(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm font-mono focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    IFSC Code
+                  </label>
+                  <input
+                    value={ifscCode}
+                    onChange={(e) => setIfscCode(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm font-mono focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                  />
+                </div>
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
-                  License No
+                  Bank Details Notes
                 </label>
                 <input
-                  value={licenseNo}
-                  onChange={(e) => setLicenseNo(e.target.value)}
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none font-mono"
+                  value={bankDetails}
+                  onChange={(e) => setBankDetails(e.target.value)}
+                  className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
                 />
               </div>
-            </div>
+            </>
           )}
 
           {type === "HOSPITAL" && (
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
-                  Bed Strength
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  value={bedStrength}
-                  onChange={(e) => setBedStrength(e.target.value)}
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
-                />
+            <>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    Hospital Type
+                  </label>
+                  <input
+                    value={subType}
+                    onChange={(e) => setSubType(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    Bed Strength
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={bedStrength}
+                    onChange={(e) => setBedStrength(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                  />
+                </div>
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
@@ -2385,7 +3155,29 @@ function EditEntityModal({
                   className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
                 />
               </div>
-            </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    Purchase Manager
+                  </label>
+                  <input
+                    value={purchaseManager}
+                    onChange={(e) => setPurchaseManager(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    Medical Superintendent
+                  </label>
+                  <input
+                    value={medicalSuperintendent}
+                    onChange={(e) => setMedicalSuperintendent(e.target.value)}
+                    className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+            </>
           )}
 
           {type === "EMPLOYEE" && canManageRole && (

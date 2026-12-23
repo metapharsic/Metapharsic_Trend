@@ -3,40 +3,55 @@ import { mergeEmployeeTerritories } from "@/lib/team-scope";
 import { db } from "@/lib/db";
 import { Role } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
-import { ok, badRequest, notFound, apiError, forbidden } from "@/lib/api-response";
+import { ok, badRequest, notFound, conflict, apiError, forbidden } from "@/lib/api-response";
 import { z } from "zod";
+
+const cleanNullable = (val?: string | null): string | null => {
+  if (val === undefined || val === null) return null;
+  const trimmed = val.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
 
 const UpdateEntityBodySchema = z.object({
   name: z.string().min(1).optional(),
   type: z.enum(["DOCTOR", "CHEMIST", "DISTRIBUTOR", "HOSPITAL", "EMPLOYEE"]),
-  address: z.string().min(1).optional(),
+  address: z.string().nullable().optional(),
+  subArea: z.string().nullable().optional(),
+  beatName: z.string().nullable().optional(),
+  subType: z.string().nullable().optional(),
   latitude: z.number().optional(),
   longitude: z.number().optional(),
   territoryId: z.string().uuid().nullable().optional(),
-  primarySpecialty: z.string().optional(),
-  secondarySpecialty: z.string().optional(),
-  whatsApp: z.string().optional(),
-  contactPerson: z.string().optional(),
-  licenseNo: z.string().optional(),
+  primarySpecialty: z.string().nullable().optional(),
+  secondarySpecialty: z.string().nullable().optional(),
+  whatsApp: z.string().nullable().optional(),
+  contactPerson: z.string().nullable().optional(),
+  licenseNo: z.string().nullable().optional(),
+  dlNo21B: z.string().nullable().optional(),
   dlCopyUrl: z.string().nullable().optional(),
   dlExpiryDate: z.string().nullable().optional(),
   dlStatus: z.string().nullable().optional(),
   billingName: z.string().nullable().optional(),
   gstNo: z.string().nullable().optional(),
   creditLimit: z.number().min(0).nullable().optional(),
-  departments: z.string().optional(),
-  bedStrength: z.number().int().min(0).optional(),
+  departments: z.string().nullable().optional(),
+  bedStrength: z.number().int().min(0).nullable().optional(),
   // Extended profile fields
-  qualification: z.string().optional(),
-  registrationNo: z.string().optional(),
-  experienceYears: z.number().int().min(0).optional(),
-  mobile: z.string().optional(),
-  email: z.string().optional(),
-  purchaseManager: z.string().optional(),
-  bankDetails: z.string().optional(),
-  firstName: z.string().optional(),
-  lastName: z.string().optional(),
-  phone: z.string().optional(),
+  qualification: z.string().nullable().optional(),
+  registrationNo: z.string().nullable().optional(),
+  experienceYears: z.number().int().min(0).nullable().optional(),
+  mobile: z.string().nullable().optional(),
+  email: z.string().nullable().optional(),
+  purchaseManager: z.string().nullable().optional(),
+  medicalSuperintendent: z.string().nullable().optional(),
+  bankDetails: z.string().nullable().optional(),
+  bankName: z.string().nullable().optional(),
+  bankBranch: z.string().nullable().optional(),
+  accountNo: z.string().nullable().optional(),
+  ifscCode: z.string().nullable().optional(),
+  firstName: z.string().nullable().optional(),
+  lastName: z.string().nullable().optional(),
+  phone: z.string().nullable().optional(),
   role: z.nativeEnum(Role).optional(),
   isActive: z.boolean().optional(),
 });
@@ -81,7 +96,10 @@ async function getEntityDetails(
           type: "DOCTOR",
           address: doctor.clinicAddress,
           clinicAddress: doctor.clinicAddress,
+          subArea: doctor.subArea,
+          beatName: doctor.beatName,
           territoryId: doctor.territoryId,
+          territoryName: doctor.territory?.name ?? "—",
           territory: doctor.territory,
           primarySpecialty: doctor.primarySpecialty,
           secondarySpecialty: doctor.secondarySpecialty,
@@ -131,8 +149,12 @@ async function getEntityDetails(
           id: chemist.id,
           name: chemist.name,
           type: "CHEMIST",
+          subType: chemist.type,
           address: chemist.address,
+          subArea: chemist.subArea,
+          beatName: chemist.beatName,
           territoryId: chemist.territoryId,
+          territoryName: chemist.territory?.name ?? "—",
           territory: chemist.territory,
           contactPerson: chemist.contactPerson,
           licenseNo: chemist.licenseNo,
@@ -177,11 +199,19 @@ async function getEntityDetails(
           type: "DISTRIBUTOR",
           address: distributor.address,
           territoryId: distributor.territoryId,
+          territoryName: distributor.territory?.name ?? "—",
           territory: distributor.territory,
           gstNo: distributor.gstNo,
           licenseNo: distributor.licenseNo,
+          dlNo21B: distributor.dlNo21B,
+          phone: distributor.phone,
+          email: distributor.email,
           creditLimit: distributor.creditLimit !== null ? Number(distributor.creditLimit) : null,
           bankDetails: distributor.bankDetails,
+          bankName: distributor.bankName,
+          bankBranch: distributor.bankBranch,
+          accountNo: distributor.accountNo,
+          ifscCode: distributor.ifscCode,
           recentOrders: distributor.orders,
           metrics: {
             totalOrders: distributor._count.orders,
@@ -216,12 +246,15 @@ async function getEntityDetails(
           id: hospital.id,
           name: hospital.name,
           type: "HOSPITAL",
+          subType: hospital.type,
           address: hospital.address,
           territoryId: hospital.territoryId,
+          territoryName: hospital.territory?.name ?? "—",
           territory: hospital.territory,
           departments: hospital.departments,
           bedStrength: hospital.bedStrength,
           purchaseManager: hospital.purchaseManager,
+          medicalSuperintendent: hospital.medicalSuperintendent,
           recentTenders: hospital.tenders,
           recentVisits: hospital.visits,
           metrics: {
@@ -310,6 +343,9 @@ async function updateEntity(
     const {
       name,
       address,
+      subArea,
+      beatName,
+      subType,
       latitude,
       longitude,
       territoryId,
@@ -318,6 +354,7 @@ async function updateEntity(
       whatsApp,
       contactPerson,
       licenseNo,
+      dlNo21B,
       dlCopyUrl,
       dlExpiryDate,
       dlStatus,
@@ -332,7 +369,12 @@ async function updateEntity(
       mobile,
       email,
       purchaseManager,
+      medicalSuperintendent,
       bankDetails,
+      bankName,
+      bankBranch,
+      accountNo,
+      ifscCode,
       firstName,
       lastName,
       phone,
@@ -347,20 +389,25 @@ async function updateEntity(
       const updated = await db.doctor.update({
         where: { id },
         data: {
-          ...(name ? { fullName: name } : {}),
-          ...(address ? { clinicAddress: address } : {}),
+          ...(name !== undefined && name.trim() ? { fullName: name.trim() } : {}),
+          ...(address !== undefined && address && address.trim() ? { clinicAddress: address.trim() } : {}),
+          ...(subArea !== undefined ? { subArea: cleanNullable(subArea) } : {}),
+          ...(beatName !== undefined ? { beatName: cleanNullable(beatName) } : {}),
           ...(latitude !== undefined ? { latitude } : {}),
           ...(longitude !== undefined ? { longitude } : {}),
           ...(territoryId ? { territoryId } : {}),
-          ...(primarySpecialty ? { primarySpecialty } : {}),
-          ...(secondarySpecialty ? { secondarySpecialty } : {}),
-          ...(whatsApp ? { whatsApp } : {}),
-          ...(qualification ? { qualification } : {}),
-          ...(registrationNo ? { registrationNo } : {}),
+          ...(primarySpecialty !== undefined && primarySpecialty && primarySpecialty.trim()
+            ? { primarySpecialty: primarySpecialty.trim() }
+            : {}),
+          ...(secondarySpecialty !== undefined ? { secondarySpecialty: cleanNullable(secondarySpecialty) } : {}),
+          ...(whatsApp !== undefined ? { whatsApp: cleanNullable(whatsApp) } : {}),
+          ...(qualification !== undefined ? { qualification: cleanNullable(qualification) } : {}),
+          ...(registrationNo !== undefined ? { registrationNo: cleanNullable(registrationNo) } : {}),
           ...(experienceYears !== undefined ? { experienceYears } : {}),
-          ...(mobile ? { mobile } : {}),
-          ...(email ? { email } : {}),
+          ...(mobile !== undefined ? { mobile: cleanNullable(mobile) } : {}),
+          ...(email !== undefined ? { email: cleanNullable(email) } : {}),
         },
+        include: { territory: { select: { name: true } } },
       });
       return ok({
         entity: {
@@ -368,9 +415,15 @@ async function updateEntity(
           name: updated.fullName,
           type: "DOCTOR",
           address: updated.clinicAddress,
+          subArea: updated.subArea,
+          beatName: updated.beatName,
           territoryId: updated.territoryId,
+          territoryName: updated.territory?.name ?? "—",
           primarySpecialty: updated.primarySpecialty,
           secondarySpecialty: updated.secondarySpecialty,
+          qualification: updated.qualification,
+          registrationNo: updated.registrationNo,
+          experienceYears: updated.experienceYears,
           whatsApp: updated.whatsApp,
           mobile: updated.mobile,
           email: updated.email,
@@ -380,33 +433,52 @@ async function updateEntity(
       const chemist = await db.chemist.findUnique({ where: { id } });
       if (!chemist) return notFound("Chemist not found");
 
+      const resolvedMobile =
+        mobile !== undefined ? cleanNullable(mobile) : whatsApp !== undefined ? cleanNullable(whatsApp) : undefined;
+      const parsedExpiry =
+        dlExpiryDate !== undefined
+          ? dlExpiryDate && dlExpiryDate.trim()
+            ? new Date(dlExpiryDate)
+            : null
+          : undefined;
+
       const updated = await db.chemist.update({
         where: { id },
         data: {
-          ...(name ? { name } : {}),
-          ...(address ? { address } : {}),
+          ...(name !== undefined && name.trim() ? { name: name.trim() } : {}),
+          ...(address !== undefined && address && address.trim() ? { address: address.trim() } : {}),
+          ...(subArea !== undefined ? { subArea: cleanNullable(subArea) } : {}),
+          ...(beatName !== undefined ? { beatName: cleanNullable(beatName) } : {}),
+          ...(subType !== undefined && subType && subType.trim() ? { type: subType.trim() } : {}),
           ...(latitude !== undefined ? { latitude } : {}),
           ...(longitude !== undefined ? { longitude } : {}),
           ...(territoryId ? { territoryId } : {}),
-          ...(contactPerson ? { contactPerson } : {}),
-          ...(licenseNo ? { licenseNo } : {}),
-          ...(dlCopyUrl !== undefined ? { dlCopyUrl } : {}),
-          ...(dlExpiryDate !== undefined ? { dlExpiryDate: dlExpiryDate ? new Date(dlExpiryDate) : null } : {}),
-          ...(dlStatus !== undefined ? { dlStatus } : {}),
-          ...(billingName !== undefined ? { billingName } : {}),
-          ...(gstNo !== undefined ? { gstNo } : {}),
+          ...(contactPerson !== undefined ? { contactPerson: cleanNullable(contactPerson) || "Owner" } : {}),
+          ...(licenseNo !== undefined ? { licenseNo: cleanNullable(licenseNo) } : {}),
+          ...(dlCopyUrl !== undefined ? { dlCopyUrl: cleanNullable(dlCopyUrl) } : {}),
+          ...(parsedExpiry !== undefined && (parsedExpiry === null || !Number.isNaN(parsedExpiry.getTime()))
+            ? { dlExpiryDate: parsedExpiry }
+            : {}),
+          ...(dlStatus !== undefined ? { dlStatus: cleanNullable(dlStatus) } : {}),
+          ...(billingName !== undefined ? { billingName: cleanNullable(billingName) } : {}),
+          ...(gstNo !== undefined ? { gstNo: cleanNullable(gstNo) } : {}),
           ...(creditLimit !== undefined ? { creditLimit } : {}),
-          ...(mobile ? { mobile } : {}),
-          ...(email ? { email } : {}),
+          ...(resolvedMobile !== undefined ? { mobile: resolvedMobile } : {}),
+          ...(email !== undefined ? { email: cleanNullable(email) } : {}),
         },
+        include: { territory: { select: { name: true } } },
       });
       return ok({
         entity: {
           id: updated.id,
           name: updated.name,
           type: "CHEMIST",
+          subType: updated.type,
           address: updated.address,
+          subArea: updated.subArea,
+          beatName: updated.beatName,
           territoryId: updated.territoryId,
+          territoryName: updated.territory?.name ?? "—",
           contactPerson: updated.contactPerson,
           licenseNo: updated.licenseNo,
           dlCopyUrl: updated.dlCopyUrl,
@@ -423,17 +495,34 @@ async function updateEntity(
       const distributor = await db.distributor.findUnique({ where: { id } });
       if (!distributor) return notFound("Distributor not found");
 
+      const resolvedPhone =
+        phone !== undefined
+          ? cleanNullable(phone)
+          : mobile !== undefined
+          ? cleanNullable(mobile)
+          : whatsApp !== undefined
+          ? cleanNullable(whatsApp)
+          : undefined;
+
       const updated = await db.distributor.update({
         where: { id },
         data: {
-          ...(name ? { name } : {}),
-          ...(address ? { address } : {}),
+          ...(name !== undefined && name.trim() ? { name: name.trim() } : {}),
+          ...(address !== undefined && address && address.trim() ? { address: address.trim() } : {}),
           ...(territoryId ? { territoryId } : {}),
-          ...(gstNo ? { gstNo } : {}),
-          ...(licenseNo ? { licenseNo } : {}),
+          ...(gstNo !== undefined ? { gstNo: cleanNullable(gstNo) } : {}),
+          ...(licenseNo !== undefined ? { licenseNo: cleanNullable(licenseNo) } : {}),
+          ...(dlNo21B !== undefined ? { dlNo21B: cleanNullable(dlNo21B) } : {}),
+          ...(resolvedPhone !== undefined ? { phone: resolvedPhone } : {}),
+          ...(email !== undefined ? { email: cleanNullable(email) } : {}),
           ...(creditLimit !== undefined ? { creditLimit } : {}),
-          ...(bankDetails ? { bankDetails } : {}),
+          ...(bankDetails !== undefined ? { bankDetails: cleanNullable(bankDetails) } : {}),
+          ...(bankName !== undefined ? { bankName: cleanNullable(bankName) } : {}),
+          ...(bankBranch !== undefined ? { bankBranch: cleanNullable(bankBranch) } : {}),
+          ...(accountNo !== undefined ? { accountNo: cleanNullable(accountNo) } : {}),
+          ...(ifscCode !== undefined ? { ifscCode: cleanNullable(ifscCode) } : {}),
         },
+        include: { territory: { select: { name: true } } },
       });
       return ok({
         entity: {
@@ -442,10 +531,18 @@ async function updateEntity(
           type: "DISTRIBUTOR",
           address: updated.address,
           territoryId: updated.territoryId,
+          territoryName: updated.territory?.name ?? "—",
           gstNo: updated.gstNo,
           licenseNo: updated.licenseNo,
+          dlNo21B: updated.dlNo21B,
+          phone: updated.phone,
+          email: updated.email,
           creditLimit: updated.creditLimit !== null ? Number(updated.creditLimit) : null,
           bankDetails: updated.bankDetails,
+          bankName: updated.bankName,
+          bankBranch: updated.bankBranch,
+          accountNo: updated.accountNo,
+          ifscCode: updated.ifscCode,
         },
       });
     } else if (type === "HOSPITAL") {
@@ -455,26 +552,32 @@ async function updateEntity(
       const updated = await db.hospital.update({
         where: { id },
         data: {
-          ...(name ? { name } : {}),
-          ...(address ? { address } : {}),
+          ...(name !== undefined && name.trim() ? { name: name.trim() } : {}),
+          ...(address !== undefined && address && address.trim() ? { address: address.trim() } : {}),
+          ...(subType !== undefined ? { type: cleanNullable(subType) } : {}),
           ...(latitude !== undefined ? { latitude } : {}),
           ...(longitude !== undefined ? { longitude } : {}),
           ...(territoryId ? { territoryId } : {}),
-          ...(departments !== undefined ? { departments } : {}),
-          ...(bedStrength !== undefined ? { bedStrength } : {}),
-          ...(purchaseManager ? { purchaseManager } : {}),
+          ...(departments !== undefined ? { departments: cleanNullable(departments) } : {}),
+          ...(bedStrength !== undefined ? { bedStrength: bedStrength ?? 0 } : {}),
+          ...(purchaseManager !== undefined ? { purchaseManager: cleanNullable(purchaseManager) } : {}),
+          ...(medicalSuperintendent !== undefined ? { medicalSuperintendent: cleanNullable(medicalSuperintendent) } : {}),
         },
+        include: { territory: { select: { name: true } } },
       });
       return ok({
         entity: {
           id: updated.id,
           name: updated.name,
           type: "HOSPITAL",
+          subType: updated.type,
           address: updated.address,
           territoryId: updated.territoryId,
+          territoryName: updated.territory?.name ?? "—",
           departments: updated.departments,
           bedStrength: updated.bedStrength,
           purchaseManager: updated.purchaseManager,
+          medicalSuperintendent: updated.medicalSuperintendent,
         },
       });
     } else if (type === "EMPLOYEE") {
@@ -552,7 +655,10 @@ async function updateEntity(
     } else {
       return badRequest("Invalid type parameter");
     }
-  } catch (err) {
+  } catch (err: any) {
+    if (err?.code === "P2002") {
+      return conflict("A record with this unique value (e.g. Registration No or Email) already exists");
+    }
     console.error("[PUT /api/manager/entities/[id]]", err);
     return apiError("INTERNAL_SERVER_ERROR", "Failed to update entity", 500);
   }

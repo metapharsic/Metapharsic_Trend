@@ -20,13 +20,21 @@ import { ExtractedLicenseData } from "@/services/license-parser.service";
 interface LicenseAutoFillProps {
   customerType: "CHEMIST" | "DOCTOR" | "DISTRIBUTOR" | "HOSPITAL" | "EMPLOYEE";
   onExtracted: (data: ExtractedLicenseData) => void;
+  defaultOpen?: boolean;
+  allowQuickFill?: boolean;
 }
 
-export function LicenseAutoFill({ customerType, onExtracted }: LicenseAutoFillProps) {
-  const [isOpen, setIsOpen] = useState(true);
+export function LicenseAutoFill({
+  customerType,
+  onExtracted,
+  defaultOpen = false,
+  allowQuickFill = true,
+}: LicenseAutoFillProps) {
+  const [isOpen, setIsOpen] = useState(defaultOpen);
   const [useMultiThread, setUseMultiThread] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
   const [result, setResult] = useState<ExtractedLicenseData | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -38,6 +46,7 @@ export function LicenseAutoFill({ customerType, onExtracted }: LicenseAutoFillPr
   const handleFileUpload = async (file: File) => {
     if (!file) return;
     setError(null);
+    setWarning(null);
     setLoading(true);
     setFileName(file.name);
 
@@ -52,8 +61,20 @@ export function LicenseAutoFill({ customerType, onExtracted }: LicenseAutoFillPr
       });
 
       const extracted: ExtractedLicenseData = res.data.data.extracted;
+      const warnMsg: string | null = res.data.data.warning ?? null;
+      setWarning(warnMsg);
       setResult(extracted);
-      onExtracted(extracted);
+      if (
+        extracted.entityName ||
+        extracted.licenseNo ||
+        extracted.gstNo ||
+        extracted.contactPerson ||
+        extracted.address ||
+        extracted.phone ||
+        extracted.qualification
+      ) {
+        onExtracted(extracted);
+      }
     } catch (err: any) {
       console.error("[LicenseAutoFill] Extraction error:", err);
       const msg = err.response?.data?.error?.message || err.message || "Failed to parse license document";
@@ -183,34 +204,44 @@ export function LicenseAutoFill({ customerType, onExtracted }: LicenseAutoFillPr
             </div>
           </div>
 
-          {/* Quick sample fillers for fast field testing */}
-          <div className="flex items-center gap-2 flex-wrap pt-1">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Quick Fill:</span>
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => handleSampleFill("CHEMIST")}
-              className="text-[11px] font-semibold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 disabled:opacity-50"
-            >
-              <FileCheck size={12} /> Chemist Form 20/21
-            </button>
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => handleSampleFill("DOCTOR")}
-              className="text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 disabled:opacity-50"
-            >
-              <FileCheck size={12} /> Doctor Medical Reg
-            </button>
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => handleSampleFill("DISTRIBUTOR")}
-              className="text-[11px] font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 disabled:opacity-50"
-            >
-              <FileCheck size={12} /> Wholesale Form 20B
-            </button>
-          </div>
+          {/* Quick sample fillers for new record testing only (hidden on Edit) */}
+          {allowQuickFill && (
+            <div className="flex items-center gap-2 flex-wrap pt-1">
+              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Demo Sample:</span>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => handleSampleFill("CHEMIST")}
+                className="text-[11px] font-semibold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 disabled:opacity-50"
+              >
+                <FileCheck size={12} /> Chemist Form 20/21
+              </button>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => handleSampleFill("DOCTOR")}
+                className="text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 disabled:opacity-50"
+              >
+                <FileCheck size={12} /> Doctor Medical Reg
+              </button>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => handleSampleFill("DISTRIBUTOR")}
+                className="text-[11px] font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 disabled:opacity-50"
+              >
+                <FileCheck size={12} /> Wholesale Form 20B
+              </button>
+            </div>
+          )}
+
+          {/* Warning notice */}
+          {warning && (
+            <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 flex items-center gap-2">
+              <AlertCircle size={14} className="shrink-0" />
+              <span>{warning}</span>
+            </div>
+          )}
 
           {/* Error notice */}
           {error && (
