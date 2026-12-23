@@ -64,6 +64,21 @@ async function getEntityDetails(
     const id = String(params.id ?? "");
     const { searchParams } = new URL(req.url);
     const type = searchParams.get("type"); // DOCTOR, CHEMIST, DISTRIBUTOR, HOSPITAL, EMPLOYEE
+    if (req.user.role === Role.MR && type === "EMPLOYEE") {
+      return forbidden("Representatives may not view employee dossiers");
+    }
+    const mrTerrIds =
+      req.user.role === Role.MR
+        ? mergeEmployeeTerritories(
+            await db.employee.findUnique({
+              where: { userId: req.user.sub },
+              include: {
+                territories: { select: { id: true } },
+                assignedTerritories: { select: { id: true } },
+              },
+            })
+          ).map((t) => t.id)
+        : null;
 
     if (type === "DOCTOR") {
       const doctor = await db.doctor.findUnique({
@@ -87,6 +102,9 @@ async function getEntityDetails(
         },
       });
       if (!doctor) return notFound("Doctor not found");
+      if (mrTerrIds && !mrTerrIds.includes(doctor.territoryId)) {
+        return forbidden("You may only view doctors in your assigned territories");
+      }
 
       return ok({
         entity: {
@@ -385,6 +403,19 @@ async function updateEntity(
     if (type === "DOCTOR") {
       const doctor = await db.doctor.findUnique({ where: { id } });
       if (!doctor) return notFound("Doctor not found");
+      if (req.user.role === Role.MR) {
+        const emp = await db.employee.findUnique({
+          where: { userId: req.user.sub },
+          include: {
+            territories: { select: { id: true } },
+            assignedTerritories: { select: { id: true } },
+          },
+        });
+        const mrTerrIds = mergeEmployeeTerritories(emp).map((t) => t.id);
+        if (!mrTerrIds.includes(doctor.territoryId)) {
+          return forbidden("You may only update doctors in your assigned territories");
+        }
+      }
 
       const updated = await db.doctor.update({
         where: { id },
@@ -596,48 +627,56 @@ async function updateEntity(
       const inferredFirst = firstName || (name ? fn : undefined);
       const inferredLast = lastName || (name ? (rest.join(" ") || "") : undefined);
 
-      if (territoryId) {
-        await db.employee.update({
+      const updatedEmployee = await db.$transaction(async (tx) => {
+        if (territoryId) {
+          await tx.employee.update({
+            where: { id },
+            data: { assignedTerritories: { connect: [{ id: territoryId }] } },
+          });
+          await tx.territory.updateMany({
+            where: { id: territoryId, employeeId: null },
+            data: { employeeId: id },
+          });
+        } else if (territoryId === null) {
+          await tx.employee.update({
+            where: { id },
+            data: { assignedTerritories: { set: [] } },
+          });
+          await tx.territory.updateMany({
+            where: { employeeId: id },
+            data: { employeeId: null },
+          });
+        }
+
+        const emp = await tx.employee.update({
           where: { id },
           data: {
-            assignedTerritories: { connect: [{ id: territoryId }] },
+            ...(inferredFirst ? { firstName: inferredFirst } : {}),
+            ...(inferredLast !== undefined ? { lastName: inferredLast } : {}),
+            ...(phone || mobile ? { phone: (phone || mobile)! } : {}),
+          },
+          include: {
+            user: { select: { email: true, role: true, isActive: true } },
+            territories: { select: { id: true, name: true } },
+            assignedTerritories: { select: { id: true, name: true } },
           },
         });
-        await db.territory.updateMany({
-          where: { id: territoryId, employeeId: null },
-          data: { employeeId: id },
-        });
-      }
 
-      const updatedEmployee = await db.employee.update({
-        where: { id },
-        data: {
-          ...(inferredFirst ? { firstName: inferredFirst } : {}),
-          ...(inferredLast !== undefined ? { lastName: inferredLast } : {}),
-          ...(phone || mobile ? { phone: (phone || mobile)! } : {}),
-        },
-        include: {
-          user: { select: { email: true, role: true, isActive: true } },
-          territories: { select: { id: true, name: true } },
-          assignedTerritories: { select: { id: true, name: true } },
-        },
+        if (role && isStaffAdmin) {
+          await tx.user.update({
+            where: { id: employee.userId },
+            data: { role, ...(isActive !== undefined ? { isActive } : {}) },
+          });
+        } else if (isActive !== undefined) {
+          await tx.user.update({
+            where: { id: employee.userId },
+            data: { isActive },
+          });
+        }
+
+        return emp;
       });
       const updatedTerritories = mergeEmployeeTerritories(updatedEmployee);
-
-      if (role && (req.user.role === Role.ADMIN || req.user.role === Role.MD)) {
-        await db.user.update({
-          where: { id: employee.userId },
-          data: {
-            role,
-            ...(isActive !== undefined ? { isActive } : {}),
-          },
-        });
-      } else if (isActive !== undefined) {
-        await db.user.update({
-          where: { id: employee.userId },
-          data: { isActive },
-        });
-      }
 
       return ok({
         entity: {
@@ -672,10 +711,38 @@ async function deactivateEntity(
     const id = String(params.id ?? "");
     const { searchParams } = new URL(req.url);
     const type = searchParams.get("type"); // DOCTOR, CHEMIST, DISTRIBUTOR, HOSPITAL, EMPLOYEE
+    if (req.user.role === Role.MR && type === "EMPLOYEE") {
+      return forbidden("Representatives may not view employee dossiers");
+    }
+    const mrTerrIds =
+      req.user.role === Role.MR
+        ? mergeEmployeeTerritories(
+            await db.employee.findUnique({
+              where: { userId: req.user.sub },
+              include: {
+                territories: { select: { id: true } },
+                assignedTerritories: { select: { id: true } },
+              },
+            })
+          ).map((t) => t.id)
+        : null;
 
     if (type === "DOCTOR") {
       const doctor = await db.doctor.findUnique({ where: { id } });
       if (!doctor) return notFound("Doctor not found");
+      if (req.user.role === Role.MR) {
+        const emp = await db.employee.findUnique({
+          where: { userId: req.user.sub },
+          include: {
+            territories: { select: { id: true } },
+            assignedTerritories: { select: { id: true } },
+          },
+        });
+        const mrTerrIds = mergeEmployeeTerritories(emp).map((t) => t.id);
+        if (!mrTerrIds.includes(doctor.territoryId)) {
+          return forbidden("You may only update doctors in your assigned territories");
+        }
+      }
       await db.doctor.delete({ where: { id } });
       return ok({ message: "Doctor deleted" });
     } else if (type === "CHEMIST") {
@@ -722,8 +789,10 @@ async function deactivateEntity(
         return ok({ message: "Employee deactivated (preserved field & order history)" });
       }
 
-      await db.employee.delete({ where: { id } });
-      await db.user.delete({ where: { id: employee.userId } });
+      await db.$transaction(async (tx) => {
+        await tx.employee.delete({ where: { id } });
+        await tx.user.delete({ where: { id: employee.userId } });
+      });
       return ok({ message: "Employee permanently deleted" });
     } else {
       return badRequest("Invalid type parameter");
@@ -739,7 +808,7 @@ async function deactivateEntity(
 
 const ALL_MANAGERS = [Role.ADMIN, Role.MD, Role.NSM, Role.ZSM, Role.RM, Role.ASM];
 
-export const GET = withAuth(getEntityDetails, [...ALL_MANAGERS, Role.MR]);
-export const PUT = withAuth(updateEntity, [...ALL_MANAGERS, Role.MR]);
+export const GET = withAuth(getEntityDetails, [...ALL_MANAGERS, Role.FINANCE, Role.MR]);
+export const PUT = withAuth(updateEntity, [...ALL_MANAGERS, Role.FINANCE, Role.MR]);
 export const DELETE = withAuth(deactivateEntity, ALL_MANAGERS);
 

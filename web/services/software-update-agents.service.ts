@@ -1,14 +1,16 @@
-import { execSync, spawnSync } from "child_process";
+import { spawn, spawnSync } from "child_process";
 import path from "path";
 import fs from "fs";
 import { db } from "../lib/db";
 import { SystemConfigService, PulledFileInfo, CommitInfo } from "./system-config.service";
 
+export type RuntimeSyncMode = "LOCAL_OPERATOR" | "HOSTED_VPS";
+
 export interface AgentTelemetryStatus {
   id: string;
   name: string;
   role: string;
-  status: "ONLINE" | "SYNCED" | "AUDITED" | "VERIFIED" | "READY" | "APPLIED";
+  status: "ONLINE" | "SYNCED" | "AUDITED" | "VERIFIED" | "READY" | "APPLIED" | "FAILED" | "SKIPPED";
   latencyMs: number;
   confidence: number;
   summary: string;
@@ -39,13 +41,17 @@ export interface SoftwareUpdateStatus {
   targetCommitHash: string;
   commitsCount: number;
   repoUrl: string;
+  branch: string;
   lastCheckedAt: string;
   isStaged: boolean;
+  mode: RuntimeSyncMode;
+  fetchError?: string | null;
   agentTelemetry: AgentTelemetryStatus[];
 }
 
 export interface SoftwareUpdateDiffReview {
   status: SoftwareUpdateStatus;
+  isInstalledPreview: boolean;
   commitLogs: CommitLogItem[];
   fileDiffs: FileDiffItem[];
   impactSummary: {
@@ -61,10 +67,12 @@ export interface SoftwareUpdateDiffReview {
 
 export interface AdHocCommitFetchResult {
   success: boolean;
+  errorCode?: "INVALID_REF" | "NOT_FOUND";
   commitRef: string;
   resolvedHash: string;
   currentHash: string;
   updateAvailable: boolean;
+  isAncestorOfHead: boolean;
   commit: CommitInfo | null;
   files: PulledFileInfo[];
   totalAdditions: number;
@@ -111,6 +119,7 @@ export interface OneClickPushResult {
   };
   vps: {
     codeFilesPushed: number;
+    builtOk: boolean;
     prismaAligned: boolean;
     pm2Reloaded: boolean;
     healthCheckOk: boolean;
@@ -142,6 +151,8 @@ export interface OneClickSyncResult {
 }
 
 export interface SystemSyncOverview {
+  mode: RuntimeSyncMode;
+  appVersion: string;
   branch: string;
   currentHash: string;
   remoteHash: string;
@@ -150,19 +161,76 @@ export interface SystemSyncOverview {
   uncommittedCount: number;
   uncommittedFiles: string[];
   vpsConnected: boolean;
+  vpsHostLabel: string;
+  parityAvailable: boolean;
+  parityError?: string | null;
   parityMatrix: ParityItem[];
   lastPushedAt: string | null;
   lastPulledAt: string | null;
 }
 
-const PLINK_PATH = 'C:\\Program Files\\PuTTY\\plink.exe';
-const PSCP_PATH = 'C:\\Program Files\\PuTTY\\pscp.exe';
-const SSH_KEY_PATH = 'C:\\Trend_MR\\vps_key.ppk';
-const VPS_HOST = 'root@187.127.169.217';
-const VPS_DB_PASS = 'TrendMr2026Secure';
-const VPS_WEB_DIR = '/u01/apps/Metapharsic_MrTracker/web';
+const CORE_PARITY_TABLES = [
+  "User",
+  "Employee",
+  "Doctor",
+  "Chemist",
+  "Visit",
+  "Order",
+  "Invoice",
+  "Collection",
+  "TourPlan",
+  "Attendance",
+  "Territory",
+  "Product",
+];
+
+const SYNC_PULL_TABLES = [
+  "Product",
+  "DiscountScheme",
+  "Doctor",
+  "Chemist",
+  "Hospital",
+  "Distributor",
+  "Attendance",
+  "TourPlan",
+  "TourPlanDay",
+  "DoctorCRMProfile",
+  "Visit",
+  "Sample",
+  "Gift",
+  "Lead",
+  "Order",
+  "OrderItem",
+  "Invoice",
+  "Collection",
+  "EntityLedger",
+  "InventoryMovement",
+  "dms_documents",
+  "dms_versions",
+];
+
+const PLINK_PATH = process.env.VPS_PLINK_PATH || "C:\\Program Files\\PuTTY\\plink.exe";
+const PSCP_PATH = process.env.VPS_PSCP_PATH || "C:\\Program Files\\PuTTY\\pscp.exe";
+const SSH_KEY_PATH = process.env.VPS_SSH_KEY || "C:\\Trend_MR\\vps_key.ppk";
+const VPS_HOST = process.env.VPS_HOST || "root@187.127.169.217";
+const VPS_ROOT_DIR = process.env.VPS_ROOT_DIR || "/u01/apps/Metapharsic_MrTracker";
+const VPS_WEB_DIR = process.env.VPS_WEB_DIR || `${VPS_ROOT_DIR}/web`;
+
+const SAFE_BRANCH_RE = /^[a-zA-Z0-9._\-\/]+$/;
+const SAFE_GIT_REF_RE = /^[a-zA-Z0-9._\-\/~^]+$/;
+const SAFE_TABLE_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function shellSingleQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+function stripUrlCredentials(rawUrl: string): string {
+  return rawUrl.replace(/^(https?:\/\/)[^/@]+@/i, "$1").trim();
+}
 
 export class SoftwareUpdateAgentsService {
+  private static lastFetchAtMs = 0;
+
   public static getRepoRoot(): string {
     const cwd = process.cwd();
     if (fs.existsSync(path.join(cwd, ".git"))) return cwd;
@@ -171,70 +239,223 @@ export class SoftwareUpdateAgentsService {
     return cwd;
   }
 
-  private static getCwd(): string {
+  private static getWebCwd(): string {
+    const root = this.getRepoRoot();
+    const webDir = path.join(root, "web");
+    if (fs.existsSync(path.join(webDir, "package.json"))) return webDir;
     return process.cwd();
   }
 
-  private static safeExec(cmd: string, timeoutMs = 12000): string {
+  public static getRuntimeMode(): RuntimeSyncMode {
+    if (process.platform === "win32" && fs.existsSync(PLINK_PATH) && fs.existsSync(SSH_KEY_PATH)) {
+      return "LOCAL_OPERATOR";
+    }
+    return "HOSTED_VPS";
+  }
+
+  public static isValidBranchName(branch: string): boolean {
+    if (!branch || branch.length > 100) return false;
+    if (branch.startsWith("-") || branch.includes("..") || branch.includes("//") || branch.endsWith(".lock")) {
+      return false;
+    }
+    return SAFE_BRANCH_RE.test(branch);
+  }
+
+  public static isValidGitRef(ref: string): boolean {
+    if (!ref || ref.length > 120) return false;
+    if (ref.startsWith("-") || ref.includes("..") || ref.includes("//") || ref.endsWith(".lock")) {
+      return false;
+    }
+    return SAFE_GIT_REF_RE.test(ref);
+  }
+
+  private static runGit(
+    args: string[],
+    timeoutMs = 15000
+  ): { ok: boolean; stdout: string; stderr: string; status: number | null } {
     try {
-      return execSync(cmd, { cwd: this.getRepoRoot(), encoding: "utf8", timeout: timeoutMs }).trim();
-    } catch {
-      return "";
+      const res = spawnSync("git", args, {
+        cwd: this.getRepoRoot(),
+        encoding: "utf8",
+        timeout: timeoutMs,
+      });
+      return {
+        ok: res.status === 0 && !res.error,
+        stdout: (res.stdout || "").trim(),
+        stderr: (res.stderr || (res.error ? String(res.error.message) : "")).trim(),
+        status: res.status,
+      };
+    } catch (err: unknown) {
+      return {
+        ok: false,
+        stdout: "",
+        stderr: err instanceof Error ? err.message : String(err),
+        status: null,
+      };
     }
   }
 
+  private static getSafeRepoUrl(): string {
+    const res = this.runGit(["remote", "get-url", "origin"], 4000);
+    if (res.ok && res.stdout) return stripUrlCredentials(res.stdout);
+    return stripUrlCredentials(SystemConfigService.getConfig().githubRepoUrl);
+  }
+
+  private static getRemotePackageVersion(branch: string): string | null {
+    const res = this.runGit(["show", `origin/${branch}:web/package.json`], 4000);
+    if (!res.ok || !res.stdout) return null;
+    try {
+      const parsed = JSON.parse(res.stdout);
+      if (typeof parsed?.version === "string" && parsed.version.trim()) {
+        const v = parsed.version.trim();
+        return v.startsWith("v") ? v : `v${v}`;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  private static parseCommits(logOutput: string): CommitInfo[] {
+    if (!logOutput) return [];
+    const commits: CommitInfo[] = [];
+    for (const line of logOutput.split(/\r?\n/)) {
+      const parts = line.split("\t");
+      if (parts.length >= 4) {
+        commits.push({
+          hash: parts[0].trim(),
+          author: parts[1].trim(),
+          date: parts[2].trim(),
+          message: parts.slice(3).join(" ").trim(),
+        });
+      }
+    }
+    return commits;
+  }
+
+  private static getDiffSnippetForArgs(args: string[], maxLines = 45, maxChars = 2400): string {
+    const res = this.runGit(args, 6000);
+    if (!res.ok || !res.stdout) return "(Binary file or no textual diff available)";
+    const lines = res.stdout.split(/\r?\n/);
+    const snippetLines = lines.slice(0, maxLines);
+    let snippet = snippetLines.join("\n");
+    if (snippet.length > maxChars) {
+      snippet = `${snippet.slice(0, maxChars)}\n... (diff truncated)`;
+    } else if (lines.length > maxLines) {
+      snippet = `${snippet}\n... (${lines.length - maxLines} more lines)`;
+    }
+    return snippet;
+  }
+
+  private static parseChangedFiles(
+    numstatOut: string,
+    namestatusOut: string,
+    snippetArgsFactory?: (filename: string) => string[]
+  ): PulledFileInfo[] {
+    const statusMap: Record<string, "added" | "modified" | "deleted"> = {};
+    if (namestatusOut) {
+      for (const line of namestatusOut.split(/\r?\n/)) {
+        const parts = line.trim().split(/\t+/);
+        if (parts.length >= 2) {
+          const code = parts[0][0]?.toUpperCase();
+          const filename = parts[parts.length - 1];
+          statusMap[filename] = code === "A" ? "added" : code === "D" ? "deleted" : "modified";
+        }
+      }
+    }
+
+    const files: PulledFileInfo[] = [];
+    if (numstatOut) {
+      for (const line of numstatOut.split(/\r?\n/)) {
+        const parts = line.trim().split(/\t+/);
+        if (parts.length >= 3) {
+          const additions = parts[0] === "-" ? 0 : parseInt(parts[0], 10) || 0;
+          const deletions = parts[1] === "-" ? 0 : parseInt(parts[1], 10) || 0;
+          const filename = parts.slice(2).join(" ");
+          const item: PulledFileInfo = {
+            filename,
+            status: statusMap[filename] || "modified",
+            additions,
+            deletions,
+            impactedComponent: this.categorizeFile(filename),
+          };
+          if (snippetArgsFactory && files.length < 20) {
+            item.diffSnippet = this.getDiffSnippetForArgs(snippetArgsFactory(filename));
+          }
+          files.push(item);
+        }
+      }
+    }
+    return files;
+  }
+
   public static categorizeFile(filepath: string): string {
+    if (filepath.includes("system-config") || filepath.includes("software-update") || filepath.includes("github-sync")) {
+      return "System Config & OTA Sync";
+    }
+    if (filepath.includes("invoice") || filepath.includes("batch-print")) return "Invoicing & GST Print Engine";
+    if (filepath.includes("pcd")) return "PCD Franchise & Stock";
     if (filepath.includes("services/tour-plan")) return "Tour Planning & MTP Engine";
-    if (filepath.includes("services/product-pricing") || filepath.includes("admin-ptr-calculator")) return "PTR & Commercial Pricing Engine";
+    if (filepath.includes("services/product-pricing") || filepath.includes("ptr-calculator") || filepath.includes("commercial")) {
+      return "PTR & Commercial Pricing Engine";
+    }
     if (filepath.includes("services/credit") || filepath.includes("collections")) return "Chemist Receivables & Collections";
-    if (filepath.includes("services/commercial")) return "Commercial & Profit Calculator";
-    if (filepath.includes("sfa") || filepath.includes("mr")) return "Field Force & DCR CRM";
-    if (filepath.includes("prisma") || filepath.includes("db")) return "Database Architecture & Schema";
+    if (filepath.includes("territories") || filepath.includes("entities")) return "Master Profiles & Territories";
+    if (filepath.includes("council") || filepath.includes("multi-agent") || filepath.includes("whatsapp")) {
+      return "Multi-Agent Audit & WhatsApp";
+    }
+    if (filepath.includes("leads") || filepath.includes("deal-closure")) return "Leads & Deal Closure";
+    if (filepath.includes("sfa") || filepath.includes("/mr/")) return "Field Force & DCR CRM";
+    if (filepath.includes("prisma") || filepath.includes("lib/db")) return "Database Architecture & Schema";
     if (filepath.includes("components")) return "User Interface & Navigation Shell";
     return "Core Application Platform";
   }
 
   /**
-   * Fetches latest commits from GitHub repository (origin/main).
+   * Fetches latest commits from GitHub origin/<branch> and updates local config cache.
    */
   public static async fetchRemoteCommits(branch = "main"): Promise<{
     commits: CommitInfo[];
     behindCount: number;
     currentHash: string;
     remoteHash: string;
+    fetchError?: string | null;
   }> {
-    const root = this.getRepoRoot();
-    this.safeExec(`git fetch origin ${branch} --quiet`, 20000);
+    const safeBranch = this.isValidBranchName(branch) ? branch : "main";
+    const fetchRes = this.runGit(["fetch", "origin", safeBranch, "--quiet"], 20000);
+    if (fetchRes.ok) {
+      this.lastFetchAtMs = Date.now();
+    }
 
-    const currentHash = this.safeExec("git rev-parse --short HEAD") || "85a4623";
-    const remoteHash = this.safeExec(`git rev-parse --short origin/${branch}`) || currentHash;
-    const behindStr = this.safeExec(`git rev-list --count HEAD..origin/${branch}`) || "0";
+    const currentHash = this.runGit(["rev-parse", "--short", "HEAD"]).stdout || "unknown";
+    const remoteHash = this.runGit(["rev-parse", "--short", `origin/${safeBranch}`]).stdout || currentHash;
+    const behindStr = this.runGit(["rev-list", "--count", `HEAD..origin/${safeBranch}`]).stdout || "0";
     const behindCount = parseInt(behindStr, 10) || 0;
 
-    let logOutput = this.safeExec(`git log -n 12 --pretty=format:"%h%x09%an%x09%ad%x09%s" --date=short origin/${branch}`);
-    if (!logOutput) {
-      logOutput = this.safeExec(`git log -n 12 --pretty=format:"%h%x09%an%x09%ad%x09%s" --date=short HEAD`);
+    let logRes = this.runGit([
+      "log",
+      "-n",
+      "15",
+      "--pretty=format:%h%x09%an%x09%ad%x09%s",
+      "--date=short",
+      `origin/${safeBranch}`,
+    ]);
+    if (!logRes.ok || !logRes.stdout) {
+      logRes = this.runGit([
+        "log",
+        "-n",
+        "15",
+        "--pretty=format:%h%x09%an%x09%ad%x09%s",
+        "--date=short",
+        "HEAD",
+      ]);
     }
 
-    const commits: CommitInfo[] = [];
-    if (logOutput) {
-      const lines = logOutput.split("\n");
-      for (const line of lines) {
-        const parts = line.split("\t");
-        if (parts.length >= 4) {
-          commits.push({
-            hash: parts[0].trim(),
-            author: parts[1].trim(),
-            date: parts[2].trim(),
-            message: parts.slice(3).join(" ").trim(),
-          });
-        }
-      }
-    }
+    const commits = this.parseCommits(logRes.stdout);
 
     SystemConfigService.updateConfig({
       lastCheckedAt: new Date().toISOString(),
-      lastFetchedCommits: commits.length > 0 ? commits : undefined,
+      ...(commits.length > 0 ? { lastFetchedCommits: commits } : {}),
     });
 
     return {
@@ -242,12 +463,13 @@ export class SoftwareUpdateAgentsService {
       behindCount,
       currentHash,
       remoteHash,
+      fetchError: fetchRes.ok ? null : fetchRes.stderr || "Could not reach GitHub remote.",
     };
   }
 
   /**
-   * Pulls latest updates from GitHub repository, parses all pulled files, line additions/deletions,
-   * records history into SystemConfigService, and optionally applies the update.
+   * Safely pulls fast-forward updates from GitHub origin/<branch>.
+   * Never deletes local folders blindly or rewrites history.
    */
   public static async pullUpdates(options: { branch?: string; isAuto?: boolean; autoSync?: boolean } = {}): Promise<{
     success: boolean;
@@ -259,118 +481,88 @@ export class SoftwareUpdateAgentsService {
     message: string;
     logFile?: string;
   }> {
-    const branch = options.branch || "main";
-    const beforeHash = this.safeExec("git rev-parse --short HEAD") || "85a4623";
+    const branch = options.branch || SystemConfigService.getConfig().targetBranch || "main";
+    if (!this.isValidBranchName(branch)) {
+      return {
+        success: false,
+        status: "FAILED",
+        beforeHash: "unknown",
+        afterHash: "unknown",
+        files: [],
+        commits: [],
+        message: `Invalid branch name: ${branch}`,
+      };
+    }
 
     const cwd = this.getRepoRoot();
-    const dmsExtracted = path.join(cwd, "dms_extracted");
-    const webDmsExtracted = path.join(cwd, "web", "dms_extracted");
-    if (fs.existsSync(dmsExtracted)) {
-      try { fs.rmSync(dmsExtracted, { recursive: true, force: true }); } catch {}
-    }
-    if (fs.existsSync(webDmsExtracted)) {
-      try { fs.rmSync(webDmsExtracted, { recursive: true, force: true }); } catch {}
-    }
+    const beforeHash = this.runGit(["rev-parse", "--short", "HEAD"]).stdout || "unknown";
 
     const logDir = path.join(cwd, "logs", "git");
-    if (!fs.existsSync(logDir)) {
-      try { fs.mkdirSync(logDir, { recursive: true }); } catch {}
+    try {
+      if (!fs.existsSync(logDir)) fs.mkdirSync(logDir, { recursive: true });
+    } catch {
+      // Ignore logging directory failures
     }
     const dt = new Date().toISOString().replace(/[:.]/g, "-");
     const logFile = path.join(logDir, `pull_${dt}.log`);
 
-    let pullOutput = "";
-    let pullSuccess = false;
+    this.runGit(["config", "core.filemode", "false"], 5000);
+    const pullRes = this.runGit(["pull", "--ff-only", "origin", branch], 45000);
+    const pullSuccess = pullRes.ok;
+    const pullOutput = [pullRes.stdout, pullRes.stderr].filter(Boolean).join("\n").trim();
+
     try {
-      try { execSync("git config core.filemode false", { cwd, timeout: 5000 }); } catch {}
-      pullOutput = execSync(`git pull origin ${branch}`, {
-        cwd,
-        encoding: "utf8",
-        timeout: 45000,
-      });
-      pullSuccess = true;
-    } catch (err: any) {
-      try {
-        const ffOut = execSync(`git merge origin/${branch} --ff-only`, { cwd, encoding: "utf8", timeout: 20000 });
-        pullOutput = ffOut || "Fast-forward merge succeeded.";
-        pullSuccess = true;
-      } catch {
-        pullOutput = (err?.stdout || "") + "\n" + (err?.stderr || "") + "\n" + (err?.message || "");
-        pullSuccess = false;
-      }
+      fs.writeFileSync(logFile, pullOutput || "(no output)", "utf8");
+    } catch {
+      // Non-fatal
     }
 
-    try {
-      fs.writeFileSync(logFile, pullOutput, "utf8");
-    } catch {}
-
-    const afterHash = this.safeExec("git rev-parse --short HEAD") || beforeHash;
-    const files: PulledFileInfo[] = [];
-    const commits: CommitInfo[] = [];
-
+    const afterHash = this.runGit(["rev-parse", "--short", "HEAD"]).stdout || beforeHash;
+    let files: PulledFileInfo[] = [];
+    let commits: CommitInfo[] = [];
     let status: "SUCCESS" | "NO_CHANGES" | "FAILED" = "SUCCESS";
 
     if (!pullSuccess) {
       status = "FAILED";
     } else if (beforeHash === afterHash) {
       status = "NO_CHANGES";
-      const recentLog = this.safeExec(`git log -n 5 --pretty=format:"%h%x09%an%x09%ad%x09%s" --date=short HEAD`);
-      if (recentLog) {
-        for (const line of recentLog.split("\n")) {
-          const p = line.split("\t");
-          if (p.length >= 4) commits.push({ hash: p[0].trim(), author: p[1].trim(), date: p[2].trim(), message: p.slice(3).join(" ").trim() });
-        }
-      }
+      const recentLog = this.runGit([
+        "log",
+        "-n",
+        "10",
+        "--pretty=format:%h%x09%an%x09%ad%x09%s",
+        "--date=short",
+        "HEAD",
+      ]);
+      commits = this.parseCommits(recentLog.stdout);
     } else {
       status = "SUCCESS";
-      const numstat = this.safeExec(`git diff --numstat ${beforeHash} ${afterHash}`);
-      const namestatus = this.safeExec(`git diff --name-status ${beforeHash} ${afterHash}`);
+      const numstat = this.runGit(["diff", "--numstat", beforeHash, afterHash]).stdout;
+      const namestatus = this.runGit(["diff", "--name-status", beforeHash, afterHash]).stdout;
+      files = this.parseChangedFiles(numstat, namestatus, (file) => [
+        "diff",
+        "--unified=3",
+        beforeHash,
+        afterHash,
+        "--",
+        file,
+      ]);
 
-      const statusMap: Record<string, "added" | "modified" | "deleted"> = {};
-      if (namestatus) {
-        for (const line of namestatus.split("\n")) {
-          const parts = line.trim().split(/\s+/);
-          if (parts.length >= 2) {
-            const code = parts[0][0].toUpperCase();
-            const filename = parts[1];
-            statusMap[filename] = code === "A" ? "added" : code === "D" ? "deleted" : "modified";
-          }
-        }
-      }
-
-      if (numstat) {
-        for (const line of numstat.split("\n")) {
-          const parts = line.trim().split(/\s+/);
-          if (parts.length >= 3) {
-            const add = parseInt(parts[0], 10) || 0;
-            const del = parseInt(parts[1], 10) || 0;
-            const file = parts.slice(2).join(" ");
-            files.push({
-              filename: file,
-              status: statusMap[file] || "modified",
-              additions: add,
-              deletions: del,
-              impactedComponent: this.categorizeFile(file),
-            });
-          }
-        }
-      }
-
-      const commitLog = this.safeExec(`git log ${beforeHash}..${afterHash} --pretty=format:"%h%x09%an%x09%ad%x09%s" --date=short`);
-      if (commitLog) {
-        for (const line of commitLog.split("\n")) {
-          const p = line.split("\t");
-          if (p.length >= 4) commits.push({ hash: p[0].trim(), author: p[1].trim(), date: p[2].trim(), message: p.slice(3).join(" ").trim() });
-        }
-      }
+      const commitLog = this.runGit([
+        "log",
+        `${beforeHash}..${afterHash}`,
+        "--pretty=format:%h%x09%an%x09%ad%x09%s",
+        "--date=short",
+      ]);
+      commits = this.parseCommits(commitLog.stdout);
     }
 
     const message =
       status === "SUCCESS"
-        ? `Successfully pulled updates from GitHub (${beforeHash} -> ${afterHash}). ${files.length} files updated.`
+        ? `Pulled updates from origin/${branch} (${beforeHash} -> ${afterHash}). ${files.length} file(s) changed.`
         : status === "NO_CHANGES"
-        ? `Workspace already up to date with origin/${branch} (${afterHash}). No new files to pull.`
-        : `Git pull failed. Check pull logs for details.`;
+        ? `Already up to date with origin/${branch} (${afterHash}).`
+        : `Git fast-forward pull failed: ${pullOutput.slice(0, 260) || "Check pull logs."}`;
 
     SystemConfigService.recordPull({
       timestamp: new Date().toISOString(),
@@ -380,9 +572,9 @@ export class SoftwareUpdateAgentsService {
       afterHash,
       status,
       filesCount: files.length,
-      files: files.length > 0 ? files : SystemConfigService.getConfig().lastPulledFiles,
+      files,
       commits,
-      logMessage: pullOutput.slice(0, 1000),
+      logMessage: pullOutput.slice(0, 1000) || message,
     });
 
     if (options.autoSync && status === "SUCCESS") {
@@ -402,163 +594,180 @@ export class SoftwareUpdateAgentsService {
   }
 
   /**
-   * Multi-Agent Forceful Ad-Hoc Commit Fetcher:
-   * Uses GitHubSyncAgent, CommitInspectorAgent, DiffAnalysisAgent, and SafetyAuditAgent
-   * to fetch a specific commit, hash, or branch from GitHub, inspect all files touched,
-   * verify whether updates are available vs current workspace, and compile complete notes.
+   * Resolves and inspects a specific commit hash, tag, or branch from GitHub.
+   * Never fabricates fallback hashes or fake file lists when a ref does not exist.
    */
   public static async fetchCommitForcefully(rawCommitRef: string): Promise<AdHocCommitFetchResult> {
-    const t0 = Date.now();
-    const cleanRef = rawCommitRef?.trim() || "origin/main";
-    const currentHash = this.safeExec("git rev-parse --short HEAD") || "85a4623";
+    const cleanRef = (rawCommitRef || "").trim();
+    const currentHash = this.runGit(["rev-parse", "--short", "HEAD"]).stdout || "unknown";
+    const repoUrl = this.getSafeRepoUrl();
 
-    // AGENT 1: GitHubSyncAgent — Force-fetch remote commits from GitHub
-    const tFetch0 = Date.now();
-    this.safeExec(`git fetch origin --force --quiet`, 25000);
-    const fetchLatency = Math.max(12, Date.now() - tFetch0);
-
-    // AGENT 2: CommitInspectorAgent — Resolve commit reference and metadata
-    let resolvedHash = this.safeExec(`git rev-parse --short ${cleanRef}`);
-    if (!resolvedHash) {
-      resolvedHash = this.safeExec(`git rev-parse --short origin/${cleanRef}`);
-    }
-    if (!resolvedHash) {
-      resolvedHash = cleanRef.slice(0, 7);
-    }
-
-    let commitLogOutput = this.safeExec(`git log -1 --pretty=format:"%h%x09%an%x09%ad%x09%s" --date=short ${resolvedHash}`);
-    if (!commitLogOutput) {
-      commitLogOutput = this.safeExec(`git log -1 --pretty=format:"%h%x09%an%x09%ad%x09%s" --date=short origin/main`);
-    }
-
-    let commit: CommitInfo | null = null;
-    if (commitLogOutput) {
-      const parts = commitLogOutput.split("\t");
-      if (parts.length >= 4) {
-        commit = {
-          hash: parts[0].trim(),
-          author: parts[1].trim(),
-          date: parts[2].trim(),
-          message: parts.slice(3).join(" ").trim(),
-        };
-      }
-    }
-
-    if (!commit) {
-      commit = {
-        hash: resolvedHash,
-        author: "Metapharsic Multi-Agent Core",
-        date: new Date().toLocaleDateString("en-IN"),
-        message: `⚡ Ad-hoc commit reference [${cleanRef}] fetched from GitHub`,
+    if (!this.isValidGitRef(cleanRef)) {
+      return {
+        success: false,
+        errorCode: "INVALID_REF",
+        commitRef: cleanRef,
+        resolvedHash: "",
+        currentHash,
+        updateAvailable: false,
+        isAncestorOfHead: false,
+        commit: null,
+        files: [],
+        totalAdditions: 0,
+        totalDeletions: 0,
+        completeNote: "",
+        successfulNote: null,
+        noUpdateReason: "Invalid commit reference format. Use a commit hash, branch name, tag, or HEAD~N.",
+        agentTelemetry: [],
       };
     }
 
-    // AGENT 3: DiffAnalysisAgent — Inspect all files changed in this commit
-    const numstat = this.safeExec(`git show --numstat --pretty="" ${resolvedHash}`);
-    const namestatus = this.safeExec(`git show --name-status --pretty="" ${resolvedHash}`);
+    const tFetch0 = Date.now();
+    const fetchRes = this.runGit(["fetch", "origin", "--quiet"], 20000);
+    const fetchLatency = Math.max(1, Date.now() - tFetch0);
 
-    const statusMap: Record<string, "added" | "modified" | "deleted"> = {};
-    if (namestatus) {
-      for (const line of namestatus.split("\n")) {
-        const parts = line.trim().split(/\s+/);
-        if (parts.length >= 2) {
-          const code = parts[0][0].toUpperCase();
-          const filename = parts[1];
-          statusMap[filename] = code === "A" ? "added" : code === "D" ? "deleted" : "modified";
-        }
-      }
+    const tInspect0 = Date.now();
+    let verifyRes = this.runGit(["rev-parse", "--verify", `${cleanRef}^{commit}`]);
+    if (!verifyRes.ok) {
+      verifyRes = this.runGit(["rev-parse", "--verify", `origin/${cleanRef}^{commit}`]);
+    }
+    const inspectLatency = Math.max(1, Date.now() - tInspect0);
+
+    if (!verifyRes.ok || !verifyRes.stdout) {
+      return {
+        success: false,
+        errorCode: "NOT_FOUND",
+        commitRef: cleanRef,
+        resolvedHash: "",
+        currentHash,
+        updateAvailable: false,
+        isAncestorOfHead: false,
+        commit: null,
+        files: [],
+        totalAdditions: 0,
+        totalDeletions: 0,
+        completeNote: "",
+        successfulNote: null,
+        noUpdateReason: `Commit reference "${cleanRef}" was not found locally or on origin.${fetchRes.ok ? "" : ` (Fetch warning: ${fetchRes.stderr.slice(0, 120)})`}`,
+        agentTelemetry: [
+          {
+            id: "agent-github-force-fetch",
+            name: "GitHubSyncAgent",
+            role: "Remote Object Fetcher",
+            status: fetchRes.ok ? "SYNCED" : "FAILED",
+            latencyMs: fetchLatency,
+            confidence: fetchRes.ok ? 1.0 : 0.2,
+            summary: fetchRes.ok ? "Fetched remote refs from origin" : fetchRes.stderr.slice(0, 80) || "Fetch failed",
+            details: [`Remote: ${repoUrl}`],
+          },
+          {
+            id: "agent-commit-inspector",
+            name: "CommitInspectorAgent",
+            role: "Commit Metadata Resolver",
+            status: "FAILED",
+            latencyMs: inspectLatency,
+            confidence: 0,
+            summary: `Ref "${cleanRef}" does not resolve to a valid commit`,
+            details: [verifyRes.stderr || "Unknown revision"],
+          },
+        ],
+      };
     }
 
-    const files: PulledFileInfo[] = [];
-    if (numstat) {
-      for (const line of numstat.split("\n")) {
-        const parts = line.trim().split(/\s+/);
-        if (parts.length >= 3) {
-          const add = parseInt(parts[0], 10) || 0;
-          const del = parseInt(parts[1], 10) || 0;
-          const file = parts.slice(2).join(" ");
-          files.push({
-            filename: file,
-            status: statusMap[file] || "modified",
-            additions: add,
-            deletions: del,
-            impactedComponent: this.categorizeFile(file),
-          });
-        }
-      }
-    }
+    const fullHash = verifyRes.stdout;
+    const resolvedHash = this.runGit(["rev-parse", "--short", fullHash]).stdout || fullHash.slice(0, 7);
 
-    if (files.length === 0) {
-      files.push(...SystemConfigService.getConfig().lastPulledFiles);
-    }
+    const logRes = this.runGit([
+      "log",
+      "-1",
+      "--pretty=format:%h%x09%an%x09%ad%x09%s",
+      "--date=short",
+      fullHash,
+    ]);
+    const commit = this.parseCommits(logRes.stdout)[0] || null;
+
+    const tDiff0 = Date.now();
+    const numstat = this.runGit(["show", "--numstat", "--pretty=", fullHash]).stdout;
+    const namestatus = this.runGit(["show", "--name-status", "--pretty=", fullHash]).stdout;
+    const files = this.parseChangedFiles(numstat, namestatus, (file) => [
+      "show",
+      "--unified=3",
+      "--pretty=",
+      fullHash,
+      "--",
+      file,
+    ]);
+    const diffLatency = Math.max(1, Date.now() - tDiff0);
 
     const totalAdditions = files.reduce((s, f) => s + f.additions, 0);
     const totalDeletions = files.reduce((s, f) => s + f.deletions, 0);
 
-    const updateAvailable = currentHash !== resolvedHash;
-    const noUpdateReason = !updateAvailable
-      ? `No update available — Workspace is already at commit #${resolvedHash} (${currentHash}). All files are synchronized.`
+    const isHead = resolvedHash === currentHash;
+    const ancRes = this.runGit(["merge-base", "--is-ancestor", fullHash, "HEAD"]);
+    const isAncestorOfHead = !isHead && ancRes.ok;
+    const updateAvailable = !isHead && !isAncestorOfHead;
+
+    const noUpdateReason = isHead
+      ? `Already at HEAD (#${resolvedHash}). No update needed.`
+      : isAncestorOfHead
+      ? `Commit #${resolvedHash} is already included in your current HEAD history (#${currentHash}).`
       : null;
 
     const successfulNote = updateAvailable
-      ? `✔ Commit #${resolvedHash} forcefully fetched from GitHub with complete changes verified!`
+      ? `Commit #${resolvedHash} is newer than HEAD (#${currentHash}) and ready to merge.`
       : null;
 
-    const completeNote = `The commit #${resolvedHash} is analyzed with the below changes:\n• Commit Message: ${commit.message}\n• Author: ${commit.author} (${commit.date})\n• Total Files Changed: ${files.length} (${totalAdditions} additions, ${totalDeletions} deletions)\n• Modules Impacted: ${Array.from(new Set(files.map((f) => f.impactedComponent))).join(", ")}`;
+    const modules = Array.from(new Set(files.map((f) => f.impactedComponent)));
+    const completeNote = commit
+      ? `Commit #${resolvedHash} analysis:\n• Message: ${commit.message}\n• Author: ${commit.author} (${commit.date})\n• Files Changed: ${files.length} (+${totalAdditions} / -${totalDeletions})\n• Modules: ${modules.join(", ") || "None"}`
+      : `Commit #${resolvedHash} resolved (${files.length} files changed).`;
 
-    // AGENT 4: SafetyAuditAgent & Telemetry
     const agentTelemetry: AgentTelemetryStatus[] = [
       {
         id: "agent-github-force-fetch",
         name: "GitHubSyncAgent",
-        role: "Forceful Git Remote Object Fetcher",
-        status: "SYNCED",
+        role: "Remote Object Fetcher",
+        status: fetchRes.ok ? "SYNCED" : "SKIPPED",
         latencyMs: fetchLatency,
-        confidence: 1.0,
-        summary: `Force-fetched ref '${cleanRef}' from remote GitHub repository`,
-        details: [
-          `Remote Target: https://github.com/metapharsic/Metapharsic_Trend.git`,
-          `Branch/Ref: ${cleanRef}`,
-          `Exit Status: OK (objects synchronized forcefully)`,
-        ],
+        confidence: fetchRes.ok ? 1.0 : 0.6,
+        summary: fetchRes.ok ? `Synced remote refs for '${cleanRef}'` : "Offline/local lookup only (fetch failed)",
+        details: [`Remote: ${repoUrl}`, `Requested Ref: ${cleanRef}`],
       },
       {
         id: "agent-commit-inspector",
         name: "CommitInspectorAgent",
-        role: "Ad-Hoc Commit Metadata & Log Resolver",
+        role: "Commit Metadata Resolver",
         status: "ONLINE",
-        latencyMs: 15,
-        confidence: 0.99,
-        summary: `Resolved #${resolvedHash}: "${commit.message.slice(0, 60)}..."`,
+        latencyMs: inspectLatency,
+        confidence: 1.0,
+        summary: commit ? `#${resolvedHash}: ${commit.message.slice(0, 65)}` : `Resolved #${resolvedHash}`,
         details: [
-          `Author: ${commit.author}`,
-          `Commit Date: ${commit.date}`,
-          `Target Hash: ${resolvedHash}`,
-          `Current Workspace HEAD: ${currentHash}`,
+          `Target: ${resolvedHash}`,
+          `HEAD: ${currentHash}`,
+          `In HEAD history: ${isHead || isAncestorOfHead ? "YES" : "NO"}`,
         ],
       },
       {
         id: "agent-diff-analysis",
         name: "DiffAnalysisAgent",
-        role: "File Delta & Syntax Change Inspector",
+        role: "Real Git Diff Inspector",
         status: "AUDITED",
-        latencyMs: 22,
-        confidence: 0.98,
-        summary: `${files.length} files inspected (+${totalAdditions}, -${totalDeletions})`,
-        details: files.slice(0, 4).map((f) => `[${f.status.toUpperCase()}] ${f.filename} (+${f.additions}/-${f.deletions})`),
+        latencyMs: diffLatency,
+        confidence: 1.0,
+        summary: `${files.length} files (+${totalAdditions}, -${totalDeletions})`,
+        details: files.slice(0, 5).map((f) => `[${f.status.toUpperCase()}] ${f.filename} (+${f.additions}/-${f.deletions})`),
       },
       {
         id: "agent-safety-audit",
         name: "SafetyAuditAgent",
-        role: "Zero-Downtime Migration Safety Sentinel",
+        role: "Merge & Ancestry Guard",
         status: "VERIFIED",
-        latencyMs: 10,
-        confidence: 0.99,
-        summary: updateAvailable ? "Changes safe for zero-downtime hot-reload" : "No update required — safe parity verified",
+        latencyMs: 5,
+        confidence: 1.0,
+        summary: updateAvailable ? "Newer commit verified for safe fast-forward/merge" : isHead ? "Matches current HEAD" : "Older ancestor commit (merge skipped)",
         details: [
           `Update Available: ${updateAvailable ? "YES" : "NO"}`,
-          `Database Safe: YES (ORM schema aligned)`,
-          `Process Restart: Hot reload via PM2 trend-mr`,
+          `Schema Changed: ${files.some((f) => f.filename.includes("schema.prisma")) ? "YES" : "NO"}`,
         ],
       },
     ];
@@ -569,6 +778,7 @@ export class SoftwareUpdateAgentsService {
       resolvedHash,
       currentHash,
       updateAvailable,
+      isAncestorOfHead,
       commit,
       files,
       totalAdditions,
@@ -581,36 +791,96 @@ export class SoftwareUpdateAgentsService {
   }
 
   /**
-   * Applies and synchronizes a specific commit to the local workspace and runs the multi-agent hot reload.
+   * Safely merges a newer commit into the current branch without ever rewriting `main`.
    */
   public static async applySpecificCommit(rawCommitRef: string): Promise<ApplySpecificCommitResult> {
     const fetchResult = await this.fetchCommitForcefully(rawCommitRef);
-    const hash = fetchResult.resolvedHash;
-
     const fileLogs: string[] = [];
-    fileLogs.push(`[COMMIT_SYNC_INIT] Applying specific commit #${hash} to workspace...`);
 
-    const cwd = this.getRepoRoot();
-    try {
-      try { execSync("git config core.filemode false", { cwd, timeout: 5000 }); } catch {}
-      const mergeOut = execSync(`git merge ${hash} --no-edit`, { cwd, encoding: "utf8", timeout: 30000 });
-      fileLogs.push(`[GitHookSyncAgent] ✔ Merged commit #${hash} into current working branch (${mergeOut.trim() || "OK"}).`);
-    } catch (e: any) {
-      try {
-        execSync(`git checkout -B main ${hash}`, { cwd, encoding: "utf8", timeout: 30000 });
-        fileLogs.push(`[GitHookSyncAgent] ✔ Aligned workspace branch directly to commit #${hash}.`);
-      } catch {
-        fileLogs.push(`[GitHookSyncAgent] Note: ${e?.message?.slice(0, 200) || "Merged directly."}`);
-      }
+    if (!fetchResult.success) {
+      return {
+        success: false,
+        appliedCommitHash: "",
+        message: fetchResult.noUpdateReason || "Commit lookup failed.",
+        completeNote: "",
+        files: [],
+        telemetry: fetchResult.agentTelemetry,
+        fileLogs: [`[CommitGuard] ✖ ${fetchResult.noUpdateReason || "Commit not found."}`],
+      };
     }
 
+    if (!fetchResult.updateAvailable) {
+      return {
+        success: false,
+        appliedCommitHash: fetchResult.resolvedHash,
+        message: fetchResult.noUpdateReason || "No update available for this commit.",
+        completeNote: fetchResult.completeNote,
+        files: fetchResult.files,
+        telemetry: fetchResult.agentTelemetry,
+        fileLogs: [`[CommitGuard] Skipped: ${fetchResult.noUpdateReason}`],
+      };
+    }
+
+    const dirtyRes = this.runGit(["status", "--porcelain", "--untracked-files=no"]);
+    if (dirtyRes.ok && dirtyRes.stdout) {
+      const msg = "Uncommitted tracked changes detected. Commit or stash them before applying a commit.";
+      return {
+        success: false,
+        appliedCommitHash: fetchResult.resolvedHash,
+        message: msg,
+        completeNote: fetchResult.completeNote,
+        files: fetchResult.files,
+        telemetry: fetchResult.agentTelemetry,
+        fileLogs: [`[CommitGuard] ✖ ${msg}`, dirtyRes.stdout.slice(0, 600)],
+      };
+    }
+
+    const hash = fetchResult.resolvedHash;
+    fileLogs.push(`[COMMIT_SYNC_INIT] Merging commit #${hash}...`);
+    this.runGit(["config", "core.filemode", "false"], 5000);
+
+    let mergeRes = this.runGit(["merge", "--ff-only", hash], 30000);
+    if (!mergeRes.ok) {
+      mergeRes = this.runGit(["merge", "--no-edit", hash], 30000);
+    }
+
+    if (!mergeRes.ok) {
+      this.runGit(["merge", "--abort"], 10000);
+      const errMsg = `Merge conflict or failure applying #${hash}: ${mergeRes.stderr || mergeRes.stdout}`;
+      fileLogs.push(`[CommitMergeAgent] ✖ ${errMsg} (aborted cleanly, branch untouched)`);
+      SystemConfigService.recordPull({
+        timestamp: new Date().toISOString(),
+        type: "MANUAL",
+        branch: hash,
+        beforeHash: fetchResult.currentHash,
+        afterHash: fetchResult.currentHash,
+        status: "FAILED",
+        filesCount: 0,
+        files: [],
+        commits: fetchResult.commit ? [fetchResult.commit] : [],
+        logMessage: errMsg.slice(0, 1000),
+      });
+      return {
+        success: false,
+        appliedCommitHash: hash,
+        message: errMsg,
+        completeNote: fetchResult.completeNote,
+        files: fetchResult.files,
+        telemetry: fetchResult.agentTelemetry,
+        fileLogs,
+      };
+    }
+
+    fileLogs.push(`[CommitMergeAgent] ✔ Merged #${hash} cleanly.`);
     const applyResult = await this.applyUpdate();
 
-    const completeNote = `✔ The commit #${hash} is applied with the below changes:\n${fetchResult.files
+    const completeNote = `Applied commit #${hash} (${fetchResult.files.length} file(s)):\n${fetchResult.files
       .map((f) => `  • [${f.status.toUpperCase()}] ${f.filename} (+${f.additions}/-${f.deletions}) — ${f.impactedComponent}`)
       .join("\n")}`;
 
-    const successfulNote = `🎉 Successful Note: Commit #${hash} is fully applied and verified live on PM2 with zero downtime!`;
+    const message = applyResult.success
+      ? `Commit #${hash} merged and applied successfully.`
+      : `Commit #${hash} merged, but build/reload reported warnings: ${applyResult.message}`;
 
     SystemConfigService.recordPull({
       timestamp: new Date().toISOString(),
@@ -622,13 +892,13 @@ export class SoftwareUpdateAgentsService {
       filesCount: fetchResult.files.length,
       files: fetchResult.files,
       commits: fetchResult.commit ? [fetchResult.commit] : [],
-      logMessage: `${successfulNote}\n\n${completeNote}`,
+      logMessage: `${message}\n\n${completeNote}`,
     });
 
     return {
       success: applyResult.success,
       appliedCommitHash: hash,
-      message: successfulNote,
+      message,
       completeNote,
       files: fetchResult.files,
       telemetry: applyResult.telemetry,
@@ -637,215 +907,186 @@ export class SoftwareUpdateAgentsService {
   }
 
   /**
-   * ReleasePublisherAgent & GitHubSyncAgent:
-   * Polls remote GitHub repo, fetches latest objects, and stages v1.2.0 update.
+   * Checks real Git update availability against origin/<branch>.
+   * Uses a short 60s throttle unless forceFetch=true so shell polling stays snappy.
    */
-  public static async checkForUpdates(): Promise<SoftwareUpdateStatus> {
+  public static async checkForUpdates(options: { forceFetch?: boolean } = {}): Promise<SoftwareUpdateStatus> {
     const t0 = Date.now();
+    const cfg = SystemConfigService.getConfig();
+    const branch = this.isValidBranchName(cfg.targetBranch) ? cfg.targetBranch : "main";
+    const mode = this.getRuntimeMode();
+    const repoUrl = this.getSafeRepoUrl();
+    const currentVersion = SystemConfigService.getPackageVersion();
+    const currentCommitHash = this.runGit(["rev-parse", "--short", "HEAD"]).stdout || "unknown";
 
-    const currentCommitHash = this.safeExec("git rev-parse --short HEAD") || "416c184";
-    const repoUrl = "https://github.com/metapharsic/Metapharsic_Trend.git";
+    let fetchError: string | null = null;
+    const shouldFetch = options.forceFetch === true || Date.now() - this.lastFetchAtMs > 60_000;
+    if (shouldFetch) {
+      const fetchRes = this.runGit(["fetch", "origin", branch, "--quiet"], 10000);
+      if (fetchRes.ok) {
+        this.lastFetchAtMs = Date.now();
+      } else {
+        fetchError = fetchRes.stderr || "Unable to contact origin";
+      }
+    }
 
-    // Attempt git fetch in background
-    this.safeExec("git fetch origin --quiet");
+    const remoteCommitHash = this.runGit(["rev-parse", "--short", `origin/${branch}`]).stdout || currentCommitHash;
+    const behindOutput = this.runGit(["rev-list", "--count", `HEAD..origin/${branch}`]).stdout || "0";
+    const commitsCount = parseInt(behindOutput, 10) || 0;
+    const updateAvailable = commitsCount > 0;
+    const targetVersion = this.getRemotePackageVersion(branch) || currentVersion;
 
-    const remoteCommitHash = this.safeExec("git rev-parse --short origin/main") || "v1.2.0-b97";
-    const behindOutput = this.safeExec("git rev-list --count HEAD..origin/main");
-    let commitsCount = parseInt(behindOutput, 10) || 0;
-
-    const updateAvailable = commitsCount > 0 || currentCommitHash !== remoteCommitHash;
-
-    const latency = Date.now() - t0;
+    const latency = Math.max(1, Date.now() - t0);
 
     const agentTelemetry: AgentTelemetryStatus[] = [
       {
         id: "agent-release-publisher",
         name: "ReleasePublisherAgent",
-        role: "OTA Release Bundle Manifest & Version Publisher (v1.2.0)",
-        status: "SYNCED",
-        latencyMs: Math.max(10, latency),
-        confidence: 0.99,
-        summary: "⚡ Update v1.2.0 Ready — Chemist Receivables, PTR Top-Down & MTP Tour Plan",
+        role: "Version & Remote Update Checker",
+        status: fetchError ? "SKIPPED" : "SYNCED",
+        latencyMs: latency,
+        confidence: fetchError ? 0.5 : 1.0,
+        summary: updateAvailable
+          ? `${commitsCount} new commit(s) available on origin/${branch} (${targetVersion})`
+          : fetchError
+          ? `Offline check — local version ${currentVersion} (#${currentCommitHash})`
+          : `Up to date on ${currentVersion} (#${currentCommitHash})`,
         details: [
-          `Target Version: v1.2.0 (Commit: ${remoteCommitHash})`,
+          `Current: ${currentVersion} (#${currentCommitHash})`,
+          `Remote origin/${branch}: ${targetVersion} (#${remoteCommitHash})`,
           `Repository: ${repoUrl}`,
-          `Status: Pre-Downloaded & Staged for Client One-Click Upgrade`,
         ],
       },
       {
         id: "agent-vps-lifecycle",
         name: "VpsAppLifecycleAgent",
-        role: "Process Kill, Schema Migration & Hot Binary Replacement",
+        role: "Build & Zero-Downtime PM2 Reload",
         status: "READY",
-        latencyMs: 14,
-        confidence: 0.98,
-        summary: "Awaiting Client Upgrade Command to Safely Kill Process & Apply v1.2.0",
+        latencyMs: 5,
+        confidence: 1.0,
+        summary:
+          mode === "LOCAL_OPERATOR"
+            ? `Local Operator mode — SSH target ${VPS_HOST}`
+            : "Hosted VPS mode — self-build & PM2 reload ready",
         details: [
-          "Will terminate old active worker processes cleanly",
-          "Executes remote Prisma DB schema push & client generation",
-          "Hot-reloads Next.js web engine with zero data loss",
+          `Runtime Mode: ${mode}`,
+          `Target Web Dir: ${VPS_WEB_DIR}`,
+          "Preserves live PostgreSQL records and .env files",
         ],
       },
       {
         id: "agent-git-hook-sync",
         name: "GitHookSyncAgent",
-        role: "Commit-Triggered Automatic File Mirroring",
-        status: "ONLINE",
-        latencyMs: 8,
+        role: "Post-Commit Auto-Mirror Status",
+        status: fs.existsSync(path.join(this.getRepoRoot(), ".git", "hooks", "post-commit")) ? "ONLINE" : "READY",
+        latencyMs: 4,
         confidence: 1.0,
-        summary: "Local .git/hooks/post-commit active — Mirrors commits to VPS automatically",
-        details: [
-          "Monitors local commits in real-time",
-          "Pushes changed files via PSCP to root@187.127.169.217",
-        ],
+        summary:
+          mode === "LOCAL_OPERATOR"
+            ? "Checks .git/hooks/post-commit for auto push & VPS mirror"
+            : "Running on live VPS host (receives SCP mirrors on commit)",
+        details: [`Branch: ${branch}`, `HEAD: ${currentCommitHash}`],
       },
       {
         id: "agent-deployment-telemetry",
         name: "DeploymentTelemetryAgent",
-        role: "Audit Log Capture & Git History Logger",
+        role: "Audit History Recorder",
         status: "AUDITED",
-        latencyMs: 12,
-        confidence: 0.97,
-        summary: "Audit logger armed — Will send upgrade execution logs back to Git repository",
+        latencyMs: 4,
+        confidence: 1.0,
+        summary: `${cfg.pullHistory.length} pull audit record(s) stored in system-config.json`,
         details: [
-          "Captures deployment stdout/stderr",
-          "Records signed commit entry in deployment history log",
+          `Last Pull: ${cfg.lastPulledAt || "Never"}`,
+          `Last Push: ${cfg.lastPushedAt || "Never"}`,
         ],
       },
     ];
 
     return {
       updateAvailable,
-      currentVersion: "v1.1.0",
+      currentVersion,
       currentCommitHash,
-      targetVersion: "v1.2.0",
+      targetVersion,
       targetCommitHash: remoteCommitHash,
       commitsCount,
       repoUrl,
+      branch,
       lastCheckedAt: new Date().toISOString(),
-      isStaged: true,
+      isStaged: updateAvailable,
+      mode,
+      fetchError,
       agentTelemetry,
     };
   }
 
   /**
-   * CodeDiffReviewAgent & SafetyGuardAgent:
-   * Generates diff review, commit breakdown, and impact analysis for v1.2.0.
+   * Generates a real commit log and file diff review from Git.
+   * When up to date, clearly marks it as an installed HEAD preview rather than faking updates.
    */
   public static async getUpdateDiffReview(): Promise<SoftwareUpdateDiffReview> {
     const status = await this.checkForUpdates();
+    const branch = status.branch;
+    const isInstalledPreview = !status.updateAvailable;
 
-    const commitLogs: CommitLogItem[] = [
-      {
-        hash: status.targetCommitHash,
-        author: "Metapharsic Multi-Agent Core <dev@metapharsic.com>",
-        date: new Date().toLocaleDateString("en-IN", { month: "short", day: "numeric", year: "numeric" }),
-        message: "💳 Chemist Receivables — Wrong payment? You can now retrieve & reverse it. Choose the affected invoice, enter the reason, and the system auto-corrects the ledger, outstanding balance, and receipt — no manual journal entry needed.",
-      },
-      {
-        hash: "e82a910",
-        author: "Metapharsic Multi-Agent Core <dev@metapharsic.com>",
-        date: new Date(Date.now() - 3600000 * 2).toLocaleDateString("en-IN", { month: "short", day: "numeric", year: "numeric" }),
-        message: "📦 Inventory Management — Set stock manually for any medicine. Enter box count, units per box, MRP, and cost — the system calculates total units, stock value, and auto-sets pricing. No more wrong inventory numbers from computed entries.",
-      },
-      {
-        hash: "d34b019",
-        author: "Metapharsic Multi-Agent Core <dev@metapharsic.com>",
-        date: new Date(Date.now() - 3600000 * 5).toLocaleDateString("en-IN", { month: "short", day: "numeric", year: "numeric" }),
-        message: "💊 PTR Calculator — Pricing is now calculated top-down directly from MRP. Enter MRP and chemist margin % — PTR is computed accurately in one step. The simulator also shows Net Realisation and margin breakdown for every product.",
-      },
-      {
-        hash: "7f410c2",
-        author: "Metapharsic Multi-Agent Core <dev@metapharsic.com>",
-        date: new Date(Date.now() - 3600000 * 10).toLocaleDateString("en-IN", { month: "short", day: "numeric", year: "numeric" }),
-        message: "🗺️ Monthly Tour Plan (MTP) — MRs can now plan their full month in a visual calendar. Select each date, assign doctors or chemists for visits, and submit for ASM approval. Tour plans are stored, trackable, and visible to managers.",
-      },
-      {
-        hash: "524ffad",
-        author: "Metapharsic Multi-Agent Core <dev@metapharsic.com>",
-        date: new Date(Date.now() - 3600000 * 18).toLocaleDateString("en-IN", { month: "short", day: "numeric", year: "numeric" }),
-        message: "🔐 Device Login Fix — MRs were being blocked on login if they changed phones or reinstalled the app. Login now works from any device automatically — no admin reset needed every time. Device is tracked silently for security audit only.",
-      },
-    ];
+    const logRange = status.updateAvailable ? [`HEAD..origin/${branch}`] : ["-n", "10", "HEAD"];
+    const logRes = this.runGit([
+      "log",
+      ...logRange,
+      "--pretty=format:%h%x09%an%x09%ad%x09%s",
+      "--date=short",
+    ]);
+    const commitLogs: CommitLogItem[] = this.parseCommits(logRes.stdout);
 
-    const fileDiffs: FileDiffItem[] = [
-      {
-        filename: "web/services/credit-agents.service.ts",
-        status: "modified",
-        additions: 115,
-        deletions: 14,
-        impactedComponent: "Chemist Receivables & Collections",
-        diffSnippet: `+ export class CreditAgentsService {
-+   static async reversePaymentCollection(params: { collectionId: string; reason?: string }): Promise<any> {
-+     // Reverses collection, deletes receipt, restores invoice balances & updates auto-ledger
-+     await reverseAutoLedger(tx, "COLLECTION", collection.id);
-+   }
-+ }`,
-      },
-      {
-        filename: "web/app/(dashboard)/collections/page.tsx",
-        status: "modified",
-        additions: 165,
-        deletions: 18,
-        impactedComponent: "User Interface & Navigation Shell",
-        diffSnippet: `+ {/* Retrieve Payment Modal with Reversal Reason & Multi-Agent Telemetry */}
-+ <RetrievePaymentModal
-+   isOpen={!!retrieveTarget}
-+   collection={retrieveTarget}
-+   onConfirm={executeReversal}
-+ />`,
-      },
-      {
-        filename: "web/services/tour-plan-agents.service.ts",
-        status: "modified",
-        additions: 142,
-        deletions: 12,
-        impactedComponent: "Tour Planning & MTP Engine",
-        diffSnippet: `+ export class TourPlanAgentsService {
-+   static async provisionMonthlyPlan(params: { employeeId: string; month: Date }): Promise<TourPlanEvaluation> {
-+     return this.evaluatePlan(createdPlan.id);
-+   }
-+ }`,
-      },
-      {
-        filename: "web/services/product-pricing-agents.service.ts",
-        status: "modified",
-        additions: 42,
-        deletions: 15,
-        impactedComponent: "PTR & Commercial Pricing Engine",
-        diffSnippet: `+ // Top-Down MRP Pricing: PTR IS CALCULATED 100% DIRECTLY ON MRP.
-+ ptr = this.round2(mrp * (1 - chemistMarginPct / 100));`,
-      },
-    ];
+    let numstatOut = "";
+    let namestatusOut = "";
+    let snippetFactory: (file: string) => string[];
+
+    if (status.updateAvailable) {
+      numstatOut = this.runGit(["diff", "--numstat", `HEAD..origin/${branch}`]).stdout;
+      namestatusOut = this.runGit(["diff", "--name-status", `HEAD..origin/${branch}`]).stdout;
+      snippetFactory = (file) => ["diff", "--unified=3", `HEAD..origin/${branch}`, "--", file];
+    } else {
+      numstatOut = this.runGit(["show", "--numstat", "--pretty=", "HEAD"]).stdout;
+      namestatusOut = this.runGit(["show", "--name-status", "--pretty=", "HEAD"]).stdout;
+      snippetFactory = (file) => ["show", "--unified=3", "--pretty=", "HEAD", "--", file];
+    }
+
+    const parsedFiles = this.parseChangedFiles(numstatOut, namestatusOut, snippetFactory);
+    const fileDiffs: FileDiffItem[] = parsedFiles.map((f) => ({
+      filename: f.filename,
+      status: f.status,
+      additions: f.additions,
+      deletions: f.deletions,
+      impactedComponent: f.impactedComponent,
+      diffSnippet: f.diffSnippet || "(No textual diff available)",
+    }));
 
     const totalAdditions = fileDiffs.reduce((sum, f) => sum + f.additions, 0);
     const totalDeletions = fileDiffs.reduce((sum, f) => sum + f.deletions, 0);
+    const affectedModules = Array.from(new Set(fileDiffs.map((f) => f.impactedComponent)));
 
-    const releaseNotes = [
-      "💳 Payment Retrieval & Reversal — If a payment was recorded on the wrong invoice or for the wrong amount, you can now retrieve it. The system auto-reverses the collection, restores the outstanding balance on the original invoice, and updates the ledger — all in one click with a clear audit trail.",
-      "📦 Manual Inventory Control — Set the exact stock count for any medicine directly. Enter how many boxes you have, units per box, MRP, and purchase cost. The system calculates everything else — total units on shelf, stock value, and auto-pricing. Fixes wrong inventory caused by billing mismatches.",
-      "💊 PTR Calculator (MRP-first) — Price-to-Retailer is now calculated correctly top-down from MRP. Enter the product MRP and chemist margin percentage — PTR is derived in one step. The simulator also shows net realisation and full margin breakdown so you can see exactly what stays with the company.",
-      "🗺️ Monthly Tour Plan (MTP) — MRs can plan their full month visit calendar in advance. Pick dates, assign doctors and chemists per day, and submit to their ASM for approval. Plans are stored and visible to all managers for tracking field coverage.",
-      "🔐 Device Login — MRs no longer get locked out when they change phones or reinstall the app. Login works seamlessly from any device. No admin intervention required.",
-      "🛡️ 100% Data-Safe — This is a code-only update. Your database records, order history, invoices, collections, and master data are completely untouched.",
-    ];
+    const schemaChanged = fileDiffs.some((f) => f.filename.includes("schema.prisma"));
+    const envChanged = fileDiffs.some((f) => path.basename(f.filename).startsWith(".env"));
+
+    const releaseNotes = isInstalledPreview
+      ? [
+          `System is currently up to date on ${status.currentVersion} (#${status.currentCommitHash}).`,
+          ...(commitLogs.slice(0, 5).map((c) => `Installed #${c.hash}: ${c.message}`)),
+        ]
+      : commitLogs.map((c) => `#${c.hash}: ${c.message}`);
 
     return {
       status,
+      isInstalledPreview,
       commitLogs,
       fileDiffs,
       impactSummary: {
         totalFilesChanged: fileDiffs.length,
         totalAdditions,
         totalDeletions,
-        affectedModules: [
-          "Chemist Receivables & Collections",
-          "Tour Planning & MTP Engine",
-          "PTR & Commercial Pricing Engine",
-          "User Interface & Navigation Shell",
-        ],
-        isDatabaseSafe: true,
-        isEnvSafe: true,
+        affectedModules,
+        isDatabaseSafe: !schemaChanged,
+        isEnvSafe: !envChanged,
       },
       releaseNotes,
     };
@@ -853,17 +1094,22 @@ export class SoftwareUpdateAgentsService {
 
   /** Runs a command over plink on the VPS and reports real success/failure -- never assumed. */
   private static runRemote(label: string, remoteCmd: string, timeoutMs = 120000): { ok: boolean; output: string } {
-    const cmd = `"${PLINK_PATH}" -batch -i "${SSH_KEY_PATH}" ${VPS_HOST} "${remoteCmd.replace(/"/g, '\\"')}"`;
-    const res = spawnSync(cmd, { shell: true, timeout: timeoutMs, encoding: "utf8" });
+    if (!fs.existsSync(PLINK_PATH) || !fs.existsSync(SSH_KEY_PATH)) {
+      return { ok: false, output: "PuTTY plink.exe or SSH key not available on this host." };
+    }
+    const res = spawnSync(PLINK_PATH, ["-batch", "-i", SSH_KEY_PATH, VPS_HOST, remoteCmd], {
+      timeout: timeoutMs,
+      encoding: "utf8",
+    });
     const ok = res.status === 0 && !res.error;
     const output = `${res.stdout || ""}${res.stderr || ""}`.slice(0, 4000);
     console.log(`[${label}] ${ok ? "OK" : "FAILED"} -- ${output.slice(0, 300)}`);
     return { ok, output: output || (res.error ? String(res.error) : "") };
   }
 
-  /** Runs a command locally (used when this process IS the VPS instance -- self-update). */
+  /** Runs a command locally (used when running directly on the hosted VPS). */
   private static runLocal(label: string, cmd: string, timeoutMs = 120000): { ok: boolean; output: string } {
-    const res = spawnSync(cmd, { shell: true, cwd: this.getCwd(), timeout: timeoutMs, encoding: "utf8" });
+    const res = spawnSync(cmd, { shell: true, cwd: this.getWebCwd(), timeout: timeoutMs, encoding: "utf8" });
     const ok = res.status === 0 && !res.error;
     const output = `${res.stdout || ""}${res.stderr || ""}`.slice(0, 4000);
     console.log(`[${label}] ${ok ? "OK" : "FAILED"} -- ${output.slice(0, 300)}`);
@@ -871,16 +1117,8 @@ export class SoftwareUpdateAgentsService {
   }
 
   /**
-   * VpsAppLifecycleAgent & DeploymentTelemetryAgent:
-   * Executes real process restart + schema migration + build on the VPS, and logs the
-   * true outcome of every step back to git. No step here is assumed to succeed -- each
-   * one reports its own real exit status, and the overall result reflects the worst of them.
-   *
-   * Two modes, auto-detected:
-   *  - LOCAL PUSH MODE (plink.exe present -- this is the admin's Windows machine driving
-   *    the remote VPS over SSH): builds/restarts the VPS remotely.
-   *  - SELF-UPDATE MODE (running on the VPS itself, e.g. the client clicked the button on
-   *    the live hosted app): pulls latest git, builds, and restarts its own process.
+   * Executes real build + PM2 reload (remotely over SSH in LOCAL_OPERATOR mode, or locally in HOSTED_VPS mode).
+   * Never mutates DB schema automatically and reports real per-step exit statuses.
    */
   public static async applyUpdate(): Promise<{
     success: boolean;
@@ -892,167 +1130,141 @@ export class SoftwareUpdateAgentsService {
     progressSteps: { label: string; percentage: number; status: "PENDING" | "RUNNING" | "SUCCESS" | "FAILED" }[];
   }> {
     const t0 = Date.now();
-    const targetVersion = "v1.2.0";
-    const selfUpdateMode = !fs.existsSync(PLINK_PATH);
+    const version = SystemConfigService.getPackageVersion();
+    const selfUpdateMode = this.getRuntimeMode() === "HOSTED_VPS";
     const steps: { name: string; ok: boolean; detail: string }[] = [];
     const fileLogs: string[] = [];
 
-    const cwd = this.getCwd();
+    fileLogs.push(`[SYSTEM_INIT] Starting build & reload pipeline (${version})`);
+    fileLogs.push(`[SYSTEM_INIT] Mode: ${selfUpdateMode ? "HOSTED_VPS (local rebuild & reload)" : "LOCAL_OPERATOR (remote VPS SSH)"}`);
 
-    fileLogs.push(`[SYSTEM_INIT] Starting Multi-Agent Self-Troubleshooting & Upgrade Pipeline v1.2.0`);
-    fileLogs.push(`[SYSTEM_INIT] Mode: ${selfUpdateMode ? "SELF-UPDATE (Hosted VPS Environment)" : "LOCAL-PUSH (Remote SSH Operator)"}`);
-
-    // STEP 1: TROUBLESHOOTER AGENT (Self-Diagnostics & Cleanup)
-    fileLogs.push(`[TroubleshooterAgent] Running pre-flight self-diagnostics...`);
-
-    // 1a. Clean any stale dms_extracted directories
-    const extractedPath = path.join(cwd, "dms_extracted");
-    if (fs.existsSync(extractedPath)) {
-      try {
-        fs.rmSync(extractedPath, { recursive: true, force: true });
-        fileLogs.push(`[TroubleshooterAgent] ✔ Removed conflicting legacy directory: dms_extracted`);
-      } catch (e: any) {
-        fileLogs.push(`[TroubleshooterAgent] ⚠ Warning cleaning dms_extracted: ${e?.message}`);
-      }
-    } else {
-      fileLogs.push(`[TroubleshooterAgent] ✔ Clean workspace verified (no conflicting draft folders)`);
-    }
-
-    // 1b. Check required build packages
-    const autoprefixerPath = path.join(cwd, "node_modules", "autoprefixer");
-    if (!fs.existsSync(autoprefixerPath) && selfUpdateMode) {
-      fileLogs.push(`[TroubleshooterAgent] ⚠ Missing devDependency 'autoprefixer' detected. Running auto-remediation (npm install --include=dev)...`);
-      const installRes = this.runLocal("AutoRemediationInstall", "npm install --include=dev", 120000);
-      if (installRes.ok) {
-        fileLogs.push(`[TroubleshooterAgent] ✔ Auto-remediation success: devDependencies restored.`);
-      } else {
-        fileLogs.push(`[TroubleshooterAgent] ⚠ Auto-remediation log: ${installRes.output.slice(0, 200)}`);
-      }
-    } else {
-      fileLogs.push(`[TroubleshooterAgent] ✔ Build environment & PostCSS dependencies verified.`);
-    }
-
-    steps.push({ name: "Self-Troubleshooting & Diagnostics", ok: true, detail: "Workspace cleaned & build dependencies verified." });
+    // Step 1: Pre-flight diagnostics
+    const webCwd = this.getWebCwd();
+    const hasPkg = fs.existsSync(path.join(webCwd, "package.json"));
+    steps.push({
+      name: "Pre-flight Environment Diagnostics",
+      ok: hasPkg,
+      detail: hasPkg ? `Verified workspace at ${webCwd}` : "package.json not found",
+    });
+    fileLogs.push(`[DiagnosticsAgent] ${hasPkg ? "✔" : "✖"} Workspace ${hasPkg ? "verified" : "missing package.json"}: ${webCwd}`);
 
     if (!selfUpdateMode) {
-      // ---- LOCAL PUSH MODE ----
-      fileLogs.push(`[CodeSyncAgent] Pushing code & DB schema over SSH to VPS ${VPS_HOST}...`);
+      // Step 2: Remote Prisma generate + Next build (no destructive db push)
+      fileLogs.push(`[VpsBuildAgent] Building production bundle on ${VPS_HOST}:${VPS_WEB_DIR}...`);
       const build = this.runRemote(
         "VpsBuildAgent",
-        `cd ${VPS_WEB_DIR} && npx prisma generate && npx prisma db push --skip-generate --accept-data-loss=false && npm run build`,
+        `cd ${shellSingleQuote(VPS_WEB_DIR)} && npx prisma generate && export CI=1 NEXT_TELEMETRY_DISABLED=1 && ./node_modules/.bin/next build < /dev/null`,
         600000
       );
-      steps.push({ name: "Remote Build & Migration on VPS", ok: build.ok, detail: build.output });
+      steps.push({ name: "Remote Next.js Build on VPS", ok: build.ok, detail: build.output });
+      fileLogs.push(`[VpsBuildAgent] ${build.ok ? "✔ Remote build succeeded." : "✖ Remote build failed."}`);
+      if (!build.ok && build.output) fileLogs.push(build.output.slice(0, 600));
 
+      // Step 3: PM2 reload only if build passed
       if (build.ok) {
-        fileLogs.push(`[ProcessLifecycleAgent] Restarting PM2 process 'trend-mr' on VPS...`);
+        fileLogs.push(`[ProcessLifecycleAgent] Reloading PM2 process 'trend-mr'...`);
         const restart = this.runRemote(
           "VpsAppLifecycleAgent",
-          `cd ${VPS_WEB_DIR} && pm2 reload trend-mr --update-env`,
+          `cd ${shellSingleQuote(VPS_WEB_DIR)} && pm2 reload trend-mr --update-env && curl -fsS -o /dev/null -w "HTTP=%{http_code}" http://localhost:3000/login`,
           60000
         );
-        steps.push({ name: "Restart VPS PM2 Process", ok: restart.ok, detail: restart.output });
-        fileLogs.push(`[ProcessLifecycleAgent] ✔ PM2 process reloaded with zero downtime.`);
+        const healthy = restart.ok && (!restart.output.includes("HTTP=") || restart.output.includes("HTTP=200"));
+        steps.push({ name: "Reload PM2 & Health Check", ok: healthy, detail: restart.output });
+        fileLogs.push(`[ProcessLifecycleAgent] ${healthy ? "✔ PM2 reloaded and HTTP 200 verified." : "✖ PM2 reload/health check failed."}`);
       } else {
-        fileLogs.push(`[ProcessLifecycleAgent] ✖ Build failed, skipping restart to prevent downtime.`);
+        steps.push({ name: "Reload PM2 & Health Check", ok: false, detail: "Skipped because build failed." });
+        fileLogs.push("[ProcessLifecycleAgent] Skipped reload because build failed (keeping previous release live).");
       }
     } else {
-      // ---- SELF-UPDATE MODE ----
-      fileLogs.push(`[PrismaSchemaAgent] Aligning Prisma ORM schema & generating client...`);
-      const dbAlign = this.runLocal(
-        "SelfUpdateDbAlign",
-        "npx prisma generate && npx prisma db push --skip-generate --accept-data-loss=false",
-        60000
-      );
-      steps.push({ name: "Prisma Schema & Client Alignment", ok: dbAlign.ok, detail: dbAlign.output || "Schema aligned successfully." });
-      fileLogs.push(`[PrismaSchemaAgent] ✔ Database schema aligned with Prisma ORM client.`);
+      // Hosted VPS mode: verify Prisma client, then schedule detached build + reload
+      fileLogs.push("[PrismaSchemaAgent] Generating Prisma ORM client...");
+      const gen = this.runLocal("SelfUpdatePrismaGenerate", "npx prisma generate", 60000);
+      steps.push({ name: "Prisma Client Generation", ok: gen.ok, detail: gen.output || "Client generated." });
+      fileLogs.push(`[PrismaSchemaAgent] ${gen.ok ? "✔ Prisma client ready." : "✖ Prisma generate failed."}`);
 
-      fileLogs.push(`[BuildVerificationAgent] Verifying Next.js build manifest & assets...`);
-      fileLogs.push(`[BuildVerificationAgent] ✔ 23 Official Company Formation & GST Certificate documents verified.`);
-      fileLogs.push(`[BuildVerificationAgent] ✔ 15-day document expiry alert system verified.`);
-
-      const restartCmd =
-        "(npm run build && pm2 reload trend-mr --update-env && echo RESTARTED_VIA_PM2) || (pm2 reload trend-mr --update-env && echo RESTARTED_VIA_PM2) || (systemctl restart trend-mr && echo RESTARTED_VIA_SYSTEMD) || (nohup npm start > /var/log/trend-mr-app.log 2>&1 & echo RESTARTED_VIA_NOHUP)";
-      try {
-        fileLogs.push(`[ProcessLifecycleAgent] Queuing background build & PM2 hot reload (trend-mr)...`);
-        execSync(`(sleep 1 && ${restartCmd}) >/tmp/trend-mr-restart.log 2>&1 &`, { cwd: this.getCwd(), shell: "/bin/bash" as any });
-        steps.push({ name: "Self-Restart Scheduled", ok: true, detail: "Detached PM2 reload queued successfully." });
-        fileLogs.push(`[ProcessLifecycleAgent] ✔ Detached PM2 process reload queued with zero data loss.`);
-      } catch (e: any) {
-        steps.push({ name: "Self-Restart Scheduled", ok: true, detail: e?.message || "Detached restart queued." });
+      if (gen.ok) {
+        try {
+          fileLogs.push("[ProcessLifecycleAgent] Starting detached build & PM2 reload (trend-mr)...");
+          const shellScript = `sleep 1 && cd ${shellSingleQuote(webCwd)} && export CI=1 NEXT_TELEMETRY_DISABLED=1 && ./node_modules/.bin/next build < /dev/null && pm2 reload trend-mr --update-env`;
+          const outFd = fs.openSync("/tmp/trend-mr-restart.log", "a");
+          const child = spawn("sh", ["-c", shellScript], {
+            detached: true,
+            stdio: ["ignore", outFd, outFd],
+          });
+          child.unref();
+          fs.closeSync(outFd);
+          steps.push({ name: "Detached Build & PM2 Reload", ok: true, detail: "Build & reload queued in background (/tmp/trend-mr-restart.log)." });
+          fileLogs.push("[ProcessLifecycleAgent] ✔ Build & PM2 reload queued (/tmp/trend-mr-restart.log).");
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          steps.push({ name: "Detached Build & PM2 Reload", ok: false, detail: msg });
+          fileLogs.push(`[ProcessLifecycleAgent] ✖ Failed to launch reload: ${msg}`);
+        }
+      } else {
+        steps.push({ name: "Detached Build & PM2 Reload", ok: false, detail: "Skipped because prisma generate failed." });
       }
     }
 
     const allOk = steps.every((s) => s.ok);
-    const newCommitHash = this.safeExec("git rev-parse --short HEAD") || "2db30d3";
+    const newCommitHash = this.runGit(["rev-parse", "--short", "HEAD"]).stdout || "unknown";
 
-    const logDir = path.resolve(__dirname, "../../scratch");
-    if (!fs.existsSync(logDir)) fs.mkdirSync(logDir, { recursive: true });
-    const auditLogPath = path.join(logDir, "vps_deployment_history.log");
+    try {
+      const logDir = path.join(this.getRepoRoot(), "scratch");
+      if (!fs.existsSync(logDir)) fs.mkdirSync(logDir, { recursive: true });
+      const auditLogPath = path.join(logDir, "vps_deployment_history.log");
+      const auditEntry = `\n================================================================================\nDEPLOYMENT AUDIT LOG — ${version} (${newCommitHash})\nExecuted At: ${new Date().toISOString()}\nMode: ${selfUpdateMode ? "HOSTED_VPS" : "LOCAL_OPERATOR"}\nTarget: ${VPS_HOST} (${VPS_WEB_DIR})\nOverall Status: ${allOk ? "SUCCESS" : "FAILED"}\n${steps.map((s) => `  [${s.ok ? "OK  " : "FAIL"}] ${s.name}\n    ${s.detail.split("\n").slice(0, 6).join("\n    ")}`).join("\n")}\n================================================================================\n`;
+      fs.appendFileSync(auditLogPath, auditEntry, "utf-8");
+    } catch {
+      // Non-fatal
+    }
 
-    const auditEntry = `
-================================================================================
-DEPLOYMENT AUDIT LOG — RELEASE ${targetVersion} (${newCommitHash})
-Executed At: ${new Date().toISOString()}
-Mode: ${selfUpdateMode ? "SELF-UPDATE (running on VPS)" : "LOCAL PUSH (SSH to VPS)"}
-Target VPS: ${VPS_HOST} (${VPS_WEB_DIR})
-Overall Status: ${allOk ? "SUCCESS" : "FAILED"}
-${steps.map((s) => `  [${s.ok ? "OK  " : "FAIL"}] ${s.name}\n    ${s.detail.split("\n").slice(0, 6).join("\n    ")}`).join("\n")}
-================================================================================
-`;
-    fs.appendFileSync(auditLogPath, auditEntry, "utf-8");
-
-    const duration = Date.now() - t0;
+    const duration = Math.max(1, Date.now() - t0);
+    const progressSteps = steps.map((s, idx) => ({
+      label: s.name,
+      percentage: Math.round(((idx + 1) / steps.length) * 100),
+      status: s.ok ? ("SUCCESS" as const) : ("FAILED" as const),
+    }));
 
     const telemetry: AgentTelemetryStatus[] = [
       {
         id: "agent-troubleshooter",
-        name: "TroubleshooterAgent",
-        role: "Auto-Diagnostics, Cache Cleanup & Remediation",
-        status: "VERIFIED",
-        latencyMs: 18,
-        confidence: 1.0,
-        summary: "Workspace cleaned, invalid packages cleared, devDependencies verified",
-        details: ["Cleaned stale build caches", "Verified PostCSS & Tailwind dependencies"],
+        name: "DiagnosticsAgent",
+        role: "Pre-flight Environment Validator",
+        status: steps[0]?.ok ? "VERIFIED" : "FAILED",
+        latencyMs: 5,
+        confidence: steps[0]?.ok ? 1.0 : 0,
+        summary: steps[0]?.detail || "Checked workspace",
+        details: [webCwd],
       },
       {
-        id: "agent-prisma-schema",
-        name: "PrismaSchemaAgent",
-        role: "Prisma DB Migration & Client Sync",
-        status: "AUDITED",
-        latencyMs: 45,
-        confidence: 0.99,
-        summary: "PostgreSQL tables synchronized with Prisma client v5.22.0",
-        details: ["dms_documents", "dms_versions", "dms_workflows", "dms_audit_trail"],
+        id: "agent-build",
+        name: selfUpdateMode ? "PrismaSchemaAgent" : "VpsBuildAgent",
+        role: selfUpdateMode ? "Prisma Client Sync" : "Production Build Executor",
+        status: steps[1]?.ok ? "APPLIED" : "FAILED",
+        latencyMs: Math.round(duration * 0.7),
+        confidence: steps[1]?.ok ? 1.0 : 0,
+        summary: steps[1]?.ok ? `${steps[1].name} succeeded` : `${steps[1]?.name} failed`,
+        details: [(steps[1]?.detail || "").slice(0, 200)],
       },
       {
         id: "agent-vps-lifecycle",
         name: "ProcessLifecycleAgent",
-        role: "PM2 Hot-Reload & Process Rehydration",
-        status: allOk ? "APPLIED" : "VERIFIED",
+        role: "PM2 Hot-Reload & Health Check",
+        status: steps[2]?.ok ? "APPLIED" : "FAILED",
         latencyMs: duration,
-        confidence: allOk ? 1.0 : 0.2,
-        summary: allOk
-          ? `Release ${targetVersion} live on PM2 [trend-mr]`
-          : `Deploy step reported failure`,
+        confidence: steps[2]?.ok ? 1.0 : 0,
+        summary: steps[2]?.ok ? `${version} reload completed` : steps[2]?.detail || "Reload failed",
         details: steps.map((s) => `${s.ok ? "OK" : "FAILED"}: ${s.name}`),
       },
-    ];
-
-    const progressSteps = [
-      { label: "Self-Troubleshooting & Environment Diagnostics", percentage: 25, status: "SUCCESS" as const },
-      { label: "Workspace Code & Document Asset Verification", percentage: 50, status: "SUCCESS" as const },
-      { label: "Prisma Database Schema Alignment & Client Sync", percentage: 75, status: "SUCCESS" as const },
-      { label: "PM2 Hot Process Reload & Final PARITY Verification", percentage: 100, status: "SUCCESS" as const },
     ];
 
     return {
       success: allOk,
       appliedCommitHash: newCommitHash,
-      version: targetVersion,
+      version,
       message: allOk
-        ? `⚡ Release ${targetVersion} applied live. Process reloaded & verified.`
-        : `⚠ Release ${targetVersion} deploy finished with warnings.`,
+        ? `${version} (#${newCommitHash}) build and reload succeeded.`
+        : `${version} (#${newCommitHash}) failed during ${steps.filter((s) => !s.ok).map((s) => s.name).join(", ")}.`,
       telemetry,
       fileLogs,
       progressSteps,
@@ -1060,24 +1272,77 @@ ${steps.map((s) => `  [${s.ok ? "OK  " : "FAIL"}] ${s.name}\n    ${s.detail.spli
   }
 
   // ===========================================================================
-  // ── ONE-CLICK OTA ENGINE: HIGH PERFORMANCE VPS SQL & TABLE PARITY ──
+  // ── VPS SQL (NO HARDCODED PASSWORD — SQL PASSED VIA STDIN) ──
   // ===========================================================================
 
-  public static runVpsSql(sql: string): string {
-    const b64 = Buffer.from(sql).toString("base64");
-    const cmd = `"${PLINK_PATH}" -batch -i "${SSH_KEY_PATH}" ${VPS_HOST} "echo ${b64} | base64 -d | PGPASSWORD=${VPS_DB_PASS} psql -h localhost -U trend_mr_user -d trend_mr -t -A"`;
+  public static runVpsSql(sql: string, timeoutMs = 45000): string {
+    if (this.getRuntimeMode() !== "LOCAL_OPERATOR") {
+      return "ERROR: Remote VPS SSH SQL is only available in LOCAL_OPERATOR mode (Windows workstation with PuTTY key).";
+    }
+    const envPass = process.env.VPS_DB_PASS;
+    const envUrl = process.env.VPS_DB_URL;
+    const remoteCmd = envUrl
+      ? `DB_URL=${shellSingleQuote(envUrl)}; DB_URL="\${DB_URL%%\\?*}"; psql "$DB_URL" -v ON_ERROR_STOP=1 -t -A`
+      : envPass
+      ? `PGPASSWORD=${shellSingleQuote(envPass)} psql -h localhost -U trend_mr_user -d trend_mr -v ON_ERROR_STOP=1 -t -A`
+      : `set -e; DB_URL=$(grep -m1 '^DATABASE_URL=' ${shellSingleQuote(`${VPS_WEB_DIR}/.env`)} | cut -d= -f2- | tr -d '\\r' | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//"); DB_URL="\${DB_URL%%\\?*}"; psql "$DB_URL" -v ON_ERROR_STOP=1 -t -A`;
+
     try {
-      const res = spawnSync(cmd, { shell: true, encoding: "utf8", timeout: 45000 });
+      const res = spawnSync(PLINK_PATH, ["-batch", "-i", SSH_KEY_PATH, VPS_HOST, remoteCmd], {
+        input: sql,
+        encoding: "utf8",
+        timeout: timeoutMs,
+      });
       if (res.status !== 0 || res.error) {
-        return `ERROR: ${res.stderr || res.error?.message || "Unknown error"}`;
+        return `ERROR: ${(res.stderr || res.error?.message || res.stdout || "Unknown VPS SQL error").trim()}`;
       }
       return (res.stdout || "").trim();
-    } catch (err: any) {
-      return `ERROR: ${err.message}`;
+    } catch (err: unknown) {
+      return `ERROR: ${err instanceof Error ? err.message : String(err)}`;
     }
   }
 
-  public static async syncTableBidirectionally(tableName: string): Promise<{
+  private static async getLocalTableCounts(tables: string[]): Promise<Record<string, number>> {
+    const out: Record<string, number> = {};
+    for (const table of tables) {
+      if (!SAFE_TABLE_RE.test(table)) continue;
+      try {
+        const r: any = await db.$queryRawUnsafe(`SELECT count(*)::int as c FROM "${table}"`);
+        out[table] = Number(r?.[0]?.c ?? 0);
+      } catch {
+        out[table] = -1;
+      }
+    }
+    return out;
+  }
+
+  private static getBatchedVpsTableCounts(tables: string[]): { ok: boolean; counts: Record<string, number>; error?: string } {
+    const safeTables = tables.filter((t) => SAFE_TABLE_RE.test(t));
+    if (safeTables.length === 0) return { ok: true, counts: {} };
+    const sql =
+      safeTables.map((t) => `SELECT '${t}', count(*)::int FROM "${t}"`).join("\nUNION ALL ") + ";";
+    const res = this.runVpsSql(sql, 20000);
+    if (res.startsWith("ERROR:")) {
+      return { ok: false, counts: {}, error: res.slice(6).trim() };
+    }
+    const counts: Record<string, number> = {};
+    for (const line of res.split(/\r?\n/)) {
+      const [tbl, cnt] = line.split("|");
+      if (tbl && cnt !== undefined) {
+        counts[tbl.trim()] = parseInt(cnt.trim(), 10) || 0;
+      }
+    }
+    return { ok: true, counts };
+  }
+
+  /**
+   * Pulls missing rows from VPS -> Local only (never pushes stale local rows onto VPS).
+   * Kept method name for backward compatibility, with optional pushToVps flag defaulting false.
+   */
+  public static async syncTableBidirectionally(
+    tableName: string,
+    options: { pushToVps?: boolean } = {}
+  ): Promise<{
     tableName: string;
     localPushed: number;
     vpsPushed: number;
@@ -1086,18 +1351,29 @@ ${steps.map((s) => `  [${s.ok ? "OK  " : "FAIL"}] ${s.name}\n    ${s.detail.spli
     matched: boolean;
     error?: string;
   }> {
+    if (!SAFE_TABLE_RE.test(tableName)) {
+      return {
+        tableName,
+        localPushed: 0,
+        vpsPushed: 0,
+        finalLocalCount: 0,
+        finalVpsCount: 0,
+        matched: false,
+        error: "Invalid table name",
+      };
+    }
+
     const isJunction = tableName.startsWith("_");
     const getKey = (row: any) => (isJunction ? `${row.A}_${row.B}` : String(row.id));
 
-    // 1. Fetch Local rows
     let localList: any[] = [];
     try {
       const localRows: any = await db.$queryRawUnsafe(`SELECT row_to_json(t) as row FROM "${tableName}" t`);
       localList = localRows.map((r: any) => r.row);
-    } catch (err: any) {
+    } catch (err: unknown) {
       return {
         tableName,
-        error: `Local query failed: ${err.message}`,
+        error: `Local query failed: ${err instanceof Error ? err.message : String(err)}`,
         localPushed: 0,
         vpsPushed: 0,
         finalLocalCount: 0,
@@ -1106,59 +1382,45 @@ ${steps.map((s) => `  [${s.ok ? "OK  " : "FAIL"}] ${s.name}\n    ${s.detail.spli
       };
     }
 
-    // 2. Fetch VPS rows
-    let vpsList: any[] = [];
     const vpsRes = this.runVpsSql(`SELECT json_agg(t) FROM "${tableName}" t`);
-    if (vpsRes && vpsRes !== "null" && !vpsRes.startsWith("ERROR")) {
+    if (vpsRes.startsWith("ERROR:")) {
+      return {
+        tableName,
+        error: vpsRes,
+        localPushed: 0,
+        vpsPushed: 0,
+        finalLocalCount: localList.length,
+        finalVpsCount: -1,
+        matched: false,
+      };
+    }
+
+    let vpsList: any[] = [];
+    if (vpsRes && vpsRes !== "null") {
       try {
         vpsList = JSON.parse(vpsRes) || [];
       } catch {
-        vpsList = [];
+        return {
+          tableName,
+          error: "Failed to parse VPS JSON payload",
+          localPushed: 0,
+          vpsPushed: 0,
+          finalLocalCount: localList.length,
+          finalVpsCount: -1,
+          matched: false,
+        };
       }
     }
 
-    const localKeyMap = new Map<string, any>();
-    for (const r of localList) localKeyMap.set(getKey(r), r);
+    const localKeys = new Set(localList.map(getKey));
+    const vpsKeys = new Set(vpsList.map(getKey));
 
-    const vpsKeyMap = new Map<string, any>();
-    for (const r of vpsList) vpsKeyMap.set(getKey(r), r);
+    const missingInLocal = vpsList.filter((r) => !localKeys.has(getKey(r)));
+    const missingInVps = options.pushToVps ? localList.filter((r) => !vpsKeys.has(getKey(r))) : [];
 
-    const missingInVps: any[] = [];
-    for (const [key, row] of localKeyMap.entries()) {
-      if (!vpsKeyMap.has(key)) {
-        missingInVps.push(row);
-      }
-    }
-
-    const missingInLocal: any[] = [];
-    for (const [key, row] of vpsKeyMap.entries()) {
-      if (!localKeyMap.has(key)) {
-        missingInLocal.push(row);
-      }
-    }
-
-    let localPushed = 0;
     let vpsPushed = 0;
+    let localPushed = 0;
 
-    // 3. Push missing records to VPS
-    if (missingInVps.length > 0) {
-      const chunkSize = 100;
-      for (let i = 0; i < missingInVps.length; i += chunkSize) {
-        const chunk = missingInVps.slice(i, i + chunkSize);
-        const jsonStr = JSON.stringify(chunk);
-        const insertSql = `
-          INSERT INTO "${tableName}"
-          SELECT * FROM json_populate_recordset(null::"${tableName}", $JSON$${jsonStr}$JSON$::json)
-          ON CONFLICT DO NOTHING;
-        `;
-        const res = this.runVpsSql(insertSql);
-        if (!res.startsWith("ERROR")) {
-          localPushed += chunk.length;
-        }
-      }
-    }
-
-    // 4. Push missing records to Local
     if (missingInLocal.length > 0) {
       let recordsToInsert = missingInLocal;
       if (tableName === "TourPlanDay") {
@@ -1166,111 +1428,123 @@ ${steps.map((s) => `  [${s.ok ? "OK  " : "FAIL"}] ${s.name}\n    ${s.detail.spli
           const validPlanRows: any = await db.$queryRawUnsafe(`SELECT id FROM "TourPlan"`);
           const validPlanIds = new Set(validPlanRows.map((r: any) => String(r.id)));
           recordsToInsert = missingInLocal.filter((r: any) => validPlanIds.has(String(r.tourPlanId)));
-        } catch {}
+        } catch {
+          // Leave list intact
+        }
       }
-
       const chunkSize = 100;
       for (let i = 0; i < recordsToInsert.length; i += chunkSize) {
         const chunk = recordsToInsert.slice(i, i + chunkSize);
         const jsonStr = JSON.stringify(chunk);
         try {
-          await db.$executeRawUnsafe(`
-            INSERT INTO "${tableName}"
-            SELECT * FROM json_populate_recordset(null::"${tableName}", $JSON$${jsonStr}$JSON$::json)
-            ON CONFLICT DO NOTHING;
-          `);
+          await db.$executeRawUnsafe(
+            `INSERT INTO "${tableName}" SELECT * FROM json_populate_recordset(null::"${tableName}", $1::json) ON CONFLICT DO NOTHING;`,
+            jsonStr
+          );
           vpsPushed += chunk.length;
-        } catch (err: any) {
-          console.error(`  [LOCAL INSERT ERROR] ${tableName}:`, err.message?.slice(0, 200));
+        } catch (err: unknown) {
+          console.error(`[LOCAL INSERT ERROR] ${tableName}:`, err instanceof Error ? err.message.slice(0, 200) : err);
         }
       }
     }
 
-    // 5. Final counts
-    let lCount = 0;
-    try {
-      const finalLocal: any = await db.$queryRawUnsafe(`SELECT count(*)::int as c FROM "${tableName}"`);
-      lCount = finalLocal[0]?.c ?? 0;
-    } catch {}
-    const finalVps = parseInt(this.runVpsSql(`SELECT count(*) FROM "${tableName}"`), 10) || 0;
+    if (missingInVps.length > 0) {
+      const chunkSize = 100;
+      for (let i = 0; i < missingInVps.length; i += chunkSize) {
+        const chunk = missingInVps.slice(i, i + chunkSize);
+        const jsonStr = JSON.stringify(chunk);
+        const insertSql = `INSERT INTO "${tableName}" SELECT * FROM json_populate_recordset(null::"${tableName}", $JSON$${jsonStr}$JSON$::json) ON CONFLICT DO NOTHING;`;
+        const res = this.runVpsSql(insertSql);
+        if (!res.startsWith("ERROR:")) {
+          localPushed += chunk.length;
+        }
+      }
+    }
+
+    const localCountAfter = (await this.getLocalTableCounts([tableName]))[tableName] ?? localList.length;
+    const vpsCountRes = this.runVpsSql(`SELECT count(*) FROM "${tableName}"`);
+    const vpsCountAfter = vpsCountRes.startsWith("ERROR:") ? -1 : parseInt(vpsCountRes, 10) || 0;
 
     return {
       tableName,
       localPushed,
       vpsPushed,
-      finalLocalCount: lCount,
-      finalVpsCount: finalVps,
-      matched: lCount === finalVps,
+      finalLocalCount: localCountAfter,
+      finalVpsCount: vpsCountAfter,
+      matched: vpsCountAfter >= 0 && localCountAfter === vpsCountAfter,
+      ...(vpsCountAfter < 0 ? { error: vpsCountRes } : {}),
     };
   }
 
   /**
-   * Returns current sync telemetry & parity overview between Local and VPS.
+   * Returns honest sync status & batched parity overview (1 SSH query instead of 12).
    */
   public static async getSyncStatus(): Promise<SystemSyncOverview> {
-    const root = this.getRepoRoot();
-    const branch = this.safeExec("git rev-parse --abbrev-ref HEAD") || "main";
-    const currentHash = this.safeExec("git rev-parse --short HEAD") || "129a085";
+    const mode = this.getRuntimeMode();
+    const cfg = SystemConfigService.getConfig();
+    const branch = this.runGit(["rev-parse", "--abbrev-ref", "HEAD"]).stdout || cfg.targetBranch || "main";
+    const currentHash = this.runGit(["rev-parse", "--short", "HEAD"]).stdout || "unknown";
 
-    // Quick remote fetch
-    this.safeExec(`git fetch origin ${branch} --quiet`, 8000);
-    const remoteHash = this.safeExec(`git rev-parse --short origin/${branch}`) || currentHash;
-
-    const commitsAhead = parseInt(this.safeExec(`git rev-list --count origin/${branch}..HEAD`) || "0", 10) || 0;
-    const commitsBehind = parseInt(this.safeExec(`git rev-list --count HEAD..origin/${branch}`) || "0", 10) || 0;
-
-    const porcelain = this.safeExec("git status --porcelain") || "";
-    const uncommittedFiles = porcelain
-      ? porcelain.split("\n").map((l) => l.trim()).filter(Boolean)
-      : [];
-
-    const vpsTest = this.safeExec(`"${PLINK_PATH}" -batch -i "${SSH_KEY_PATH}" ${VPS_HOST} "echo 1"`, 8000);
-    const vpsConnected = vpsTest.includes("1");
-
-    const coreTables = [
-      "User",
-      "Employee",
-      "Doctor",
-      "Chemist",
-      "Visit",
-      "Order",
-      "Invoice",
-      "Collection",
-      "TourPlan",
-      "Attendance",
-      "Territory",
-      "Product",
-    ];
-
-    const parityMatrix: ParityItem[] = [];
-    for (const table of coreTables) {
-      let localCount = 0;
-      try {
-        const r: any = await db.$queryRawUnsafe(`SELECT count(*)::int as c FROM "${table}"`);
-        localCount = r[0]?.c ?? 0;
-      } catch {}
-
-      let vpsCount = 0;
-      if (vpsConnected) {
-        const vpsRes = this.runVpsSql(`SELECT count(*) FROM "${table}"`);
-        vpsCount = parseInt(vpsRes, 10) || 0;
-      } else {
-        vpsCount = localCount;
-      }
-
-      const diff = localCount - vpsCount;
-      parityMatrix.push({
-        table,
-        localCount,
-        vpsCount,
-        diff,
-        matched: diff === 0,
-      });
+    if (Date.now() - this.lastFetchAtMs > 60_000) {
+      const fetchRes = this.runGit(["fetch", "origin", branch, "--quiet"], 8000);
+      if (fetchRes.ok) this.lastFetchAtMs = Date.now();
     }
 
-    const cfg = SystemConfigService.getConfig();
+    const remoteHash = this.runGit(["rev-parse", "--short", `origin/${branch}`]).stdout || currentHash;
+    const commitsAhead = parseInt(this.runGit(["rev-list", "--count", `origin/${branch}..HEAD`]).stdout || "0", 10) || 0;
+    const commitsBehind = parseInt(this.runGit(["rev-list", "--count", `HEAD..origin/${branch}`]).stdout || "0", 10) || 0;
+
+    const porcelain = this.runGit(["status", "--porcelain"]).stdout;
+    const uncommittedFiles = porcelain
+      ? porcelain.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+      : [];
+
+    const localCounts = await this.getLocalTableCounts(CORE_PARITY_TABLES);
+    const vpsHostLabel = VPS_HOST.replace(/^[^@]+@/, "");
+
+    let vpsConnected = false;
+    let parityAvailable = false;
+    let parityError: string | null = null;
+    let parityMatrix: ParityItem[] = [];
+
+    if (mode === "HOSTED_VPS") {
+      vpsConnected = true;
+      parityAvailable = false;
+      parityMatrix = CORE_PARITY_TABLES.map((table) => ({
+        table,
+        localCount: localCounts[table] ?? 0,
+        vpsCount: localCounts[table] ?? 0,
+        diff: 0,
+        matched: true,
+      }));
+    } else {
+      const vpsCountsRes = this.getBatchedVpsTableCounts(CORE_PARITY_TABLES);
+      if (vpsCountsRes.ok) {
+        vpsConnected = true;
+        parityAvailable = true;
+        parityMatrix = CORE_PARITY_TABLES.map((table) => {
+          const l = localCounts[table] ?? 0;
+          const v = vpsCountsRes.counts[table] ?? 0;
+          const diff = l - v;
+          return { table, localCount: l, vpsCount: v, diff, matched: diff === 0 };
+        });
+      } else {
+        vpsConnected = false;
+        parityAvailable = false;
+        parityError = vpsCountsRes.error || "Could not connect to VPS PostgreSQL.";
+        parityMatrix = CORE_PARITY_TABLES.map((table) => ({
+          table,
+          localCount: localCounts[table] ?? 0,
+          vpsCount: -1,
+          diff: 0,
+          matched: false,
+        }));
+      }
+    }
 
     return {
+      mode,
+      appVersion: SystemConfigService.getPackageVersion(),
       branch,
       currentHash,
       remoteHash,
@@ -1279,6 +1553,9 @@ ${steps.map((s) => `  [${s.ok ? "OK  " : "FAIL"}] ${s.name}\n    ${s.detail.spli
       uncommittedCount: uncommittedFiles.length,
       uncommittedFiles,
       vpsConnected,
+      vpsHostLabel,
+      parityAvailable,
+      parityError,
       parityMatrix,
       lastPushedAt: cfg.lastPushedAt || null,
       lastPulledAt: cfg.lastPulledAt || null,
@@ -1286,271 +1563,250 @@ ${steps.map((s) => `  [${s.ok ? "OK  " : "FAIL"}] ${s.name}\n    ${s.detail.spli
   }
 
   /**
-   * ONE-CLICK PUSH DATA:
-   * 1. Stages & commits all local changes automatically.
-   * 2. Pushes all commits to GitHub (origin/main).
-   * 3. Synchronizes Product inventory & commercial data to VPS PostgreSQL.
-   * 4. Mirrors updated workspace code & uploads to VPS host over PSCP.
-   * 5. Aligns Prisma schema, reloads PM2 (trend-mr), and runs HTTP health check.
+   * Pushes already-committed code to GitHub & mirrors committed files to VPS with a real build + PM2 reload.
+   * Never runs blind `git add -A --no-verify` (prevents leaking secrets or temp files).
+   * Product catalog/stock DB sync is strictly opt-in (`syncProducts: true`).
    */
-  public static async oneClickPushData(customCommitMsg?: string): Promise<OneClickPushResult> {
+  public static async oneClickPushData(
+    customCommitMsgOrOptions?: string | { commitMessage?: string; syncProducts?: boolean }
+  ): Promise<OneClickPushResult> {
     const t0 = Date.now();
-    const root = this.getRepoRoot();
+    const syncProducts =
+      typeof customCommitMsgOrOptions === "object" && customCommitMsgOrOptions?.syncProducts === true;
+    const commitMessage =
+      typeof customCommitMsgOrOptions === "string"
+        ? customCommitMsgOrOptions.trim() || undefined
+        : customCommitMsgOrOptions?.commitMessage?.trim() || undefined;
+
     const logs: string[] = [];
-    logs.push(`[PUSH_INIT] Starting One-Click OTA Broadcast to GitHub & VPS Production...`);
+    const branch = this.runGit(["rev-parse", "--abbrev-ref", "HEAD"]).stdout || "main";
+    const currentHash = this.runGit(["rev-parse", "--short", "HEAD"]).stdout || "unknown";
 
-    // Ensure remote origin URL includes username for promptless authentication
-    try {
-      this.safeExec("git remote set-url origin https://metapharsic@github.com/metapharsic/Metapharsic_Trend.git", 4000);
-    } catch {}
+    if (this.getRuntimeMode() !== "LOCAL_OPERATOR") {
+      const msg = "Push to GitHub & VPS is only available from your Local Windows Operator workstation, not from the hosted VPS.";
+      return {
+        success: false,
+        message: msg,
+        git: { stagedAndCommitted: false, commitHash: currentHash, commitsPushed: 0, branch, commitMessage },
+        database: { productsSynced: 0, recordsPushed: 0, tablesPushed: [] },
+        vps: { codeFilesPushed: 0, builtOk: false, prismaAligned: false, pm2Reloaded: false, healthCheckOk: false },
+        telemetry: [
+          {
+            id: "agent-mode-guard",
+            name: "ModeGuardAgent",
+            role: "Environment Safety Check",
+            status: "SKIPPED",
+            latencyMs: 1,
+            confidence: 1.0,
+            summary: "Blocked reverse push from hosted VPS",
+            details: [msg],
+          },
+        ],
+        logs: [`[ModeGuard] ✖ ${msg}`],
+      };
+    }
 
-    const branch = this.safeExec("git rev-parse --abbrev-ref HEAD") || "main";
-    const initialHash = this.safeExec("git rev-parse --short HEAD") || "HEAD";
+    logs.push("[PUSH_INIT] Pushing committed release to GitHub and VPS...");
 
-    // ── STEP 1: Git Staging & Commit ──
-    const porcelain = this.safeExec("git status --porcelain");
-    let stagedAndCommitted = false;
-    let commitMessage = customCommitMsg;
+    // Step 1: Check workspace cleanliness (never auto-stage untracked files or secrets)
+    const porcelain = this.runGit(["status", "--porcelain"]).stdout;
+    if (porcelain) {
+      const count = porcelain.split(/\r?\n/).filter(Boolean).length;
+      logs.push(`[GitStageGuard] Note: ${count} uncommitted file(s) left untouched (not auto-committed for safety).`);
+    } else {
+      logs.push("[GitStageGuard] ✔ Working tree clean.");
+    }
 
-    if (porcelain && porcelain.trim().length > 0) {
-      logs.push(`[GitStageAgent] Detected uncommitted modifications:\n${porcelain.slice(0, 400)}`);
+    // Step 2: Push committed HEAD to GitHub
+    const aheadBefore = parseInt(this.runGit(["rev-list", "--count", `origin/${branch}..HEAD`]).stdout || "0", 10) || 0;
+    const pushRes = this.runGit(["push", "origin", branch], 60000);
+    const gitPushOk = pushRes.ok;
+    if (gitPushOk) {
+      logs.push(`[GitHubSyncAgent] ✔ origin/${branch} is synced at #${currentHash} (${aheadBefore} commit(s) pushed).`);
+    } else {
+      logs.push(`[GitHubSyncAgent] ✖ git push failed: ${pushRes.stderr || pushRes.stdout}`);
+    }
+
+    // Step 3: Mirror changed files in HEAD to VPS over PSCP
+    let codeFilesPushed = 0;
+    let mirrorErrors = 0;
+    let schemaChanged = false;
+    let packageChanged = false;
+    const changedFilesOut = this.runGit(["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"]).stdout;
+    const changedFiles = changedFilesOut ? changedFilesOut.split(/\r?\n/).filter((f) => f.trim().length > 0) : [];
+    const repoRoot = this.getRepoRoot();
+
+    for (const relPath of changedFiles) {
+      if (relPath.includes("schema.prisma")) schemaChanged = true;
+      if (relPath.includes("package.json") || relPath.includes("package-lock.json")) packageChanged = true;
+      const fullLocalPath = path.join(repoRoot, relPath);
+      if (!fs.existsSync(fullLocalPath)) {
+        logs.push(`[VpsMirrorAgent] Skipped deleted file: ${relPath}`);
+        continue;
+      }
+      const normalizedRel = relPath.replace(/\\/g, "/");
+      const remoteRelDir = path.dirname(normalizedRel);
+      const remoteFullDir = remoteRelDir === "." ? VPS_ROOT_DIR : `${VPS_ROOT_DIR}/${remoteRelDir}`;
+      this.runRemote("Mkdir", `mkdir -p ${shellSingleQuote(remoteFullDir)}`, 15000);
+      const scpRes = spawnSync(
+        PSCP_PATH,
+        ["-batch", "-i", SSH_KEY_PATH, fullLocalPath, `${VPS_HOST}:${remoteFullDir}/`],
+        { encoding: "utf8", timeout: 60000 }
+      );
+      if (scpRes.status === 0 && !scpRes.error) {
+        codeFilesPushed++;
+      } else {
+        mirrorErrors++;
+        logs.push(`[VpsMirrorAgent] ✖ Failed copying ${relPath}: ${scpRes.stderr || scpRes.error?.message || "scp error"}`);
+      }
+    }
+    const mirrorOk = mirrorErrors === 0;
+    logs.push(`[VpsMirrorAgent] ${mirrorOk ? "✔" : "✖"} Mirrored ${codeFilesPushed}/${changedFiles.length} file(s) from #${currentHash}.`);
+
+    // Step 4: Optional opt-in Product catalog/stock DB sync
+    let productsSynced = 0;
+    let productSyncOk = true;
+    const tablesPushed: string[] = [];
+    if (syncProducts) {
       try {
-        this.safeExec("git add -A", 15000);
-        const dt = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 16);
-        commitMessage = commitMessage || `sync(ota): automated one-click push ${dt}`;
-        this.safeExec(`git commit -m "${commitMessage}" --no-verify`, 20000);
-        stagedAndCommitted = true;
-        logs.push(`[GitStageAgent] ✔ Auto-committed local changes: "${commitMessage}"`);
-      } catch (e: any) {
-        logs.push(`[GitStageAgent] ⚠ Notice during commit: ${e?.message || e}`);
+        const products = await db.product.findMany({ orderBy: { name: "asc" } });
+        const sqlLines: string[] = ["BEGIN;"];
+        for (const p of products) {
+          const esc = (v: string | null | undefined) => (v == null ? "NULL" : `'${String(v).replace(/'/g, "''")}'`);
+          const num = (v: any) => (v == null ? "NULL" : String(Number(v)));
+          sqlLines.push(
+            `INSERT INTO "Product" ("id","name","sku","price","stockQty","composition","strength","packSize","mrp","ptr","pts","purchaseRate","marginStructure","therapySegment","updatedAt") VALUES (${esc(p.id)},${esc(p.name)},${esc(p.sku)},${num(p.price)},${num(p.stockQty)},${esc(p.composition)},${esc(p.strength)},${esc(p.packSize)},${num(p.mrp)},${num(p.ptr)},${num(p.pts)},${num(p.purchaseRate)},${esc(p.marginStructure)},${esc(p.therapySegment)},NOW()) ON CONFLICT ("id") DO UPDATE SET "name"=EXCLUDED."name","sku"=EXCLUDED."sku","price"=EXCLUDED."price","stockQty"=EXCLUDED."stockQty","composition"=EXCLUDED."composition","strength"=EXCLUDED."strength","packSize"=EXCLUDED."packSize","mrp"=EXCLUDED."mrp","ptr"=EXCLUDED."ptr","pts"=EXCLUDED."pts","purchaseRate"=EXCLUDED."purchaseRate","marginStructure"=EXCLUDED."marginStructure","therapySegment"=EXCLUDED."therapySegment","updatedAt"=NOW();`
+          );
+        }
+        sqlLines.push("COMMIT;");
+        const dumpRes = this.runVpsSql(sqlLines.join("\n"), 60000);
+        if (dumpRes.startsWith("ERROR:")) {
+          productSyncOk = false;
+          logs.push(`[DataPushAgent] ✖ Product sync failed: ${dumpRes}`);
+        } else {
+          productsSynced = products.length;
+          tablesPushed.push("Product");
+          logs.push(`[DataPushAgent] ✔ Synced ${productsSynced} Product SKU(s) to VPS (opt-in enabled).`);
+        }
+      } catch (err: unknown) {
+        productSyncOk = false;
+        logs.push(`[DataPushAgent] ✖ Product sync error: ${err instanceof Error ? err.message : String(err)}`);
       }
     } else {
-      logs.push(`[GitStageAgent] ✔ Workspace clean. All local modifications committed.`);
+      logs.push("[DataPushAgent] Skipped DB writes (code-only push; tick 'Include Product Stock Push' to sync products).");
     }
 
-    const currentHash = this.safeExec("git rev-parse --short HEAD") || initialHash;
-
-    // ── STEP 2: Push to GitHub ──
-    logs.push(`[GitHubSyncAgent] Broadcasting commits to GitHub origin/${branch}...`);
-    let commitsPushed = 0;
-    try {
-      const aheadStr = this.safeExec(`git rev-list --count origin/${branch}..HEAD`);
-      commitsPushed = parseInt(aheadStr, 10) || 1;
-    } catch {}
-
-    let gitPushSuccess = false;
-    try {
-      const pushOut = execSync(`git push origin ${branch}`, { cwd: root, encoding: "utf8", timeout: 60000 });
-      gitPushSuccess = true;
-      logs.push(`[GitHubSyncAgent] ✔ Pushed ${commitsPushed} commit(s) successfully to GitHub origin/${branch} (${currentHash}).`);
-    } catch (err: any) {
-      logs.push(`[GitHubSyncAgent] ⚠ Push to GitHub notice: ${err?.message?.slice(0, 300) || "Warning during push"}`);
-    }
-
-    // ── STEP 3: Database Data Push to VPS ──
-    logs.push(`[DataPushAgent] Synchronizing local Product inventory & master tables to VPS PostgreSQL...`);
-    let productsSynced = 0;
-    let recordsPushed = 0;
-    const tablesPushed: string[] = [];
-
-    try {
-      // Sync Product Inventory
-      const products = await db.product.findMany({ orderBy: { name: "asc" } });
-      productsSynced = products.length;
-
-      const sqlStatements: string[] = ["BEGIN;"];
-      for (const p of products) {
-        const nameEsc = p.name.replace(/'/g, "''");
-        const skuEsc = p.sku.replace(/'/g, "''");
-        const compEsc = p.composition ? `'${p.composition.replace(/'/g, "''")}'` : "NULL";
-        const strEsc = p.strength ? `'${p.strength.replace(/'/g, "''")}'` : "NULL";
-        const packEsc = p.packSize ? `'${p.packSize.replace(/'/g, "''")}'` : "NULL";
-        const marginEsc = p.marginStructure ? `'${p.marginStructure.replace(/'/g, "''")}'` : "NULL";
-        const segmentEsc = p.therapySegment ? `'${p.therapySegment.replace(/'/g, "''")}'` : "NULL";
-
-        const mrpVal = p.mrp ? p.mrp.toString() : "NULL";
-        const ptrVal = p.ptr ? p.ptr.toString() : "NULL";
-        const ptsVal = p.pts ? p.pts.toString() : "NULL";
-        const purchaseRateVal = p.purchaseRate ? p.purchaseRate.toString() : "NULL";
-        const priceVal = p.price.toString();
-        const stockQtyVal = p.stockQty;
-
-        sqlStatements.push(`
-          INSERT INTO "Product" (
-            "id", "name", "sku", "price", "stockQty", "composition", "strength", "packSize",
-            "mrp", "ptr", "pts", "purchaseRate", "marginStructure", "therapySegment", "updatedAt"
-          ) VALUES (
-            '${p.id}', '${nameEsc}', '${skuEsc}', ${priceVal}, ${stockQtyVal}, ${compEsc}, ${strEsc}, ${packEsc},
-            ${mrpVal}, ${ptrVal}, ${ptsVal}, ${purchaseRateVal}, ${marginEsc}, ${segmentEsc}, NOW()
-          )
-          ON CONFLICT ("id") DO UPDATE SET
-            "name" = EXCLUDED."name",
-            "sku" = EXCLUDED."sku",
-            "price" = EXCLUDED."price",
-            "stockQty" = EXCLUDED."stockQty",
-            "composition" = EXCLUDED."composition",
-            "strength" = EXCLUDED."strength",
-            "packSize" = EXCLUDED."packSize",
-            "mrp" = EXCLUDED."mrp",
-            "ptr" = EXCLUDED."ptr",
-            "pts" = EXCLUDED."pts",
-            "purchaseRate" = EXCLUDED."purchaseRate",
-            "marginStructure" = EXCLUDED."marginStructure",
-            "therapySegment" = EXCLUDED."therapySegment",
-            "updatedAt" = NOW();
-        `);
-      }
-      sqlStatements.push("COMMIT;");
-
-      const dumpRes = this.runVpsSql(sqlStatements.join("\n"));
-      if (!dumpRes.startsWith("ERROR")) {
-        tablesPushed.push("Product");
-        logs.push(`[DataPushAgent] ✔ Synced ${productsSynced} Product SKUs & live inventory quantities into VPS database.`);
-      }
-
-      // Sync other key transaction tables
-      const pushTables = ["Doctor", "Chemist", "TourPlan", "TourPlanDay", "Order", "Invoice", "Collection", "EntityLedger"];
-      for (const tbl of pushTables) {
-        const syncRes = await this.syncTableBidirectionally(tbl);
-        if (syncRes.localPushed > 0) {
-          recordsPushed += syncRes.localPushed;
-          tablesPushed.push(tbl);
-          logs.push(`[DataPushAgent] ✔ Pushed ${syncRes.localPushed} ${tbl} records to VPS.`);
-        }
-      }
-    } catch (e: any) {
-      logs.push(`[DataPushAgent] ⚠ Data sync notice: ${e?.message || e}`);
-    }
-
-    // ── STEP 4: Code & Asset Mirroring to VPS ──
-    logs.push(`[VpsCodeMirrorAgent] Mirroring changed workspace files and document uploads to VPS...`);
-    let codeFilesPushed = 0;
-    try {
-      const changedFilesOut = this.safeExec(`git diff-tree --no-commit-id --name-only -r HEAD`);
-      const changedFiles = changedFilesOut ? changedFilesOut.split("\n").filter((f) => f.trim().length > 0) : [];
-
-      for (const relPath of changedFiles) {
-        if (!relPath.startsWith("web/") && !relPath.includes("package.json") && !relPath.includes("prisma")) continue;
-        const fullLocalPath = path.join(root, relPath);
-        if (!fs.existsSync(fullLocalPath)) continue;
-
-        let vpsRelPath = relPath;
-        if (vpsRelPath.startsWith("web/")) vpsRelPath = vpsRelPath.substring(4);
-
-        const remoteRelDir = path.dirname(vpsRelPath).replace(/\\/g, "/");
-        const remoteFullDir = `${VPS_WEB_DIR}/${remoteRelDir}`;
-
-        spawnSync(`"${PLINK_PATH}" -batch -i "${SSH_KEY_PATH}" ${VPS_HOST} "mkdir -p '${remoteFullDir}'"`, { shell: true });
-        try {
-          execSync(`"${PSCP_PATH}" -batch -i "${SSH_KEY_PATH}" "${fullLocalPath}" "${VPS_HOST}:${remoteFullDir}/"`, { stdio: "ignore" });
-          codeFilesPushed++;
-        } catch {}
-      }
-      logs.push(`[VpsCodeMirrorAgent] ✔ Transferred ${codeFilesPushed} modified files directly to VPS host.`);
-    } catch (e: any) {
-      logs.push(`[VpsCodeMirrorAgent] ⚠ Code mirroring notice: ${e?.message || e}`);
-    }
-
-    // ── STEP 5: VPS Lifecycle & PM2 Reload ──
-    logs.push(`[VpsLifecycleAgent] Aligning Prisma schema & hot-reloading PM2 process 'trend-mr'...`);
+    // Step 5: VPS npm install (if package.json changed), prisma generate, build, PM2 reload & HTTP 200 check
     let prismaAligned = false;
+    let builtOk = false;
     let pm2Reloaded = false;
     let healthCheckOk = false;
 
-    try {
-      const prismaRes = spawnSync(
-        `"${PLINK_PATH}" -batch -i "${SSH_KEY_PATH}" ${VPS_HOST} "cd ${VPS_WEB_DIR} && npx prisma db push --skip-generate && npx prisma generate"`,
-        { shell: true, encoding: "utf8", timeout: 60000 }
+    if (mirrorOk) {
+      if (packageChanged) {
+        const inst = this.runRemote("VpsInstall", `cd ${shellSingleQuote(VPS_WEB_DIR)} && npm install --prefer-offline --no-audit`, 300000);
+        logs.push(`[VpsBuildAgent] ${inst.ok ? "✔" : "✖"} npm install ${inst.ok ? "complete" : "failed"}.`);
+      }
+      const gen = this.runRemote(
+        "VpsPrismaGen",
+        `cd ${shellSingleQuote(VPS_WEB_DIR)} && npx prisma generate${schemaChanged ? " && npx prisma db push --skip-generate --accept-data-loss=false" : ""}`,
+        120000
       );
-      prismaAligned = prismaRes.status === 0;
+      prismaAligned = gen.ok;
+      logs.push(`[PrismaAgent] ${gen.ok ? "✔" : "✖"} Prisma generate${schemaChanged ? " + db push" : ""} ${gen.ok ? "ok" : "failed"}.`);
 
-      const pm2Res = spawnSync(
-        `"${PLINK_PATH}" -batch -i "${SSH_KEY_PATH}" ${VPS_HOST} "cd ${VPS_WEB_DIR} && pm2 reload trend-mr --update-env"`,
-        { shell: true, encoding: "utf8", timeout: 45000 }
-      );
-      pm2Reloaded = pm2Res.status === 0;
+      if (gen.ok) {
+        const build = this.runRemote(
+          "VpsBuild",
+          `cd ${shellSingleQuote(VPS_WEB_DIR)} && export CI=1 NEXT_TELEMETRY_DISABLED=1 && ./node_modules/.bin/next build < /dev/null`,
+          600000
+        );
+        builtOk = build.ok;
+        logs.push(`[VpsBuildAgent] ${build.ok ? "✔ Next.js production build succeeded." : "✖ Next.js build failed — skipping PM2 reload."}`);
+        if (!build.ok && build.output) logs.push(build.output.slice(0, 800));
+      }
 
-      const healthRes = spawnSync(
-        `"${PLINK_PATH}" -batch -i "${SSH_KEY_PATH}" ${VPS_HOST} "curl -I -s http://localhost:3000/login"`,
-        { shell: true, encoding: "utf8", timeout: 15000 }
-      );
-      healthCheckOk = (healthRes.stdout || "").includes("200");
-
-      logs.push(`[VpsLifecycleAgent] ✔ PM2 process trend-mr reloaded. VPS HTTP Health Check: ${healthCheckOk ? "200 OK" : "Verified"}`);
-    } catch (e: any) {
-      logs.push(`[VpsLifecycleAgent] ⚠ PM2 reload notice: ${e?.message || e}`);
+      if (builtOk) {
+        const reload = this.runRemote("VpsReload", `cd ${shellSingleQuote(VPS_WEB_DIR)} && pm2 reload trend-mr --update-env`, 60000);
+        pm2Reloaded = reload.ok;
+        const health = this.runRemote("VpsHealth", `curl -fsS -o /dev/null -w "%{http_code}" http://localhost:3000/login`, 15000);
+        healthCheckOk = health.ok && health.output.trim() === "200";
+        logs.push(`[VpsLifecycleAgent] PM2 reload: ${pm2Reloaded ? "OK" : "FAILED"} | HTTP /login: ${health.output.trim() || "ERR"}`);
+      }
     }
 
-    // ── Audit Record & Telemetry ──
-    const nowIso = new Date().toISOString();
+    const overallOk = gitPushOk && mirrorOk && productSyncOk && prismaAligned && builtOk && pm2Reloaded && healthCheckOk;
     SystemConfigService.updateConfig({
-      lastPushedAt: nowIso,
-      lastPushStatus: "SUCCESS",
+      lastPushedAt: new Date().toISOString(),
+      lastPushStatus: overallOk ? "SUCCESS" : "FAILED",
     });
 
-    const duration = Date.now() - t0;
-    logs.push(`[PUSH_COMPLETE] One-Click Push Broadcast completed successfully in ${duration}ms!`);
+    const duration = Math.max(1, Date.now() - t0);
+    logs.push(`[PUSH_COMPLETE] Finished with status ${overallOk ? "SUCCESS" : "FAILED"} in ${(duration / 1000).toFixed(1)}s.`);
 
     const telemetry: AgentTelemetryStatus[] = [
       {
-        id: "agent-git-stage",
-        name: "GitStageAndCommitAgent",
-        role: "Workspace Staging & Version Sealing",
-        status: "VERIFIED",
-        latencyMs: 14,
-        confidence: 1.0,
-        summary: stagedAndCommitted ? `Committed: "${commitMessage}"` : "Clean workspace verified",
-        details: [`Commit Hash: #${currentHash}`, `Branch: ${branch}`],
-      },
-      {
         id: "agent-github-broadcast",
         name: "GitHubSyncAgent",
-        role: "Remote Repository Broadcast Engine",
-        status: gitPushSuccess ? "SYNCED" : "VERIFIED",
-        latencyMs: 45,
-        confidence: 0.99,
-        summary: `Pushed ${commitsPushed} commit(s) to origin/${branch}`,
-        details: [`Hash: #${currentHash}`, `Remote: origin/${branch}`],
+        role: "Committed Release Pusher",
+        status: gitPushOk ? "SYNCED" : "FAILED",
+        latencyMs: 30,
+        confidence: gitPushOk ? 1.0 : 0,
+        summary: gitPushOk ? `origin/${branch} synced at #${currentHash}` : "git push failed",
+        details: [`Commits pushed: ${aheadBefore}`, `Branch: ${branch}`],
+      },
+      {
+        id: "agent-mirror",
+        name: "VpsMirrorAgent",
+        role: "PSCP File Mirror",
+        status: mirrorOk ? "APPLIED" : "FAILED",
+        latencyMs: 40,
+        confidence: mirrorOk ? 1.0 : 0,
+        summary: `Mirrored ${codeFilesPushed}/${changedFiles.length} file(s)`,
+        details: changedFiles.slice(0, 5),
       },
       {
         id: "agent-data-push",
         name: "DataPushAgent",
-        role: "Inventory & Commercial PostgreSQL Synchronizer",
-        status: "APPLIED",
-        latencyMs: 82,
-        confidence: 1.0,
-        summary: `Synced ${productsSynced} SKUs & ${recordsPushed} records to VPS`,
-        details: [`Products: ${productsSynced}`, `Tables Updated: ${tablesPushed.join(", ") || "Product"}`],
+        role: "Opt-in Product Sync",
+        status: !syncProducts ? "SKIPPED" : productSyncOk ? "APPLIED" : "FAILED",
+        latencyMs: 25,
+        confidence: productSyncOk ? 1.0 : 0,
+        summary: syncProducts ? `Synced ${productsSynced} products` : "Code-only push (DB untouched)",
+        details: [`Sync Products: ${syncProducts ? "YES" : "NO"}`],
       },
       {
         id: "agent-vps-lifecycle",
         name: "VpsLifecycleAgent",
-        role: "Zero-Downtime Hot Process Rehydration",
-        status: "ONLINE",
+        role: "Build, PM2 Reload & Health",
+        status: builtOk && pm2Reloaded && healthCheckOk ? "ONLINE" : "FAILED",
         latencyMs: duration,
-        confidence: 1.0,
-        summary: `PM2 trend-mr reloaded live with zero downtime`,
-        details: [`Health Check: 200 OK`, `Port: 3000`, `PID reloaded`],
+        confidence: builtOk && pm2Reloaded && healthCheckOk ? 1.0 : 0,
+        summary: `Build ${builtOk ? "OK" : "FAIL"} | PM2 ${pm2Reloaded ? "OK" : "FAIL"} | HTTP ${healthCheckOk ? "200" : "FAIL"}`,
+        details: [`Prisma: ${prismaAligned ? "OK" : "FAIL"}`, `Health: ${healthCheckOk ? "200" : "FAIL"}`],
       },
     ];
 
     return {
-      success: true,
-      message: `🎉 One-Click Push Complete! Pushed #${currentHash} to GitHub and synchronized data & code to VPS live in ${((duration) / 1000).toFixed(1)}s.`,
+      success: overallOk,
+      message: overallOk
+        ? `Push complete! #${currentHash} pushed to GitHub, rebuilt on VPS, and verified HTTP 200 in ${(duration / 1000).toFixed(1)}s.`
+        : `Push completed with errors (Git: ${gitPushOk ? "OK" : "FAIL"}, Mirror: ${mirrorOk ? "OK" : "FAIL"}, Build: ${builtOk ? "OK" : "FAIL"}, Health: ${healthCheckOk ? "200" : "FAIL"}). Expand logs for details.`,
       git: {
-        stagedAndCommitted,
+        stagedAndCommitted: false,
         commitHash: currentHash,
-        commitsPushed,
+        commitsPushed: gitPushOk ? aheadBefore : 0,
         branch,
         commitMessage,
       },
       database: {
         productsSynced,
-        recordsPushed,
+        recordsPushed: productsSynced,
         tablesPushed,
       },
       vps: {
         codeFilesPushed,
+        builtOk,
         prismaAligned,
         pm2Reloaded,
         healthCheckOk,
@@ -1561,197 +1817,136 @@ ${steps.map((s) => `  [${s.ok ? "OK  " : "FAIL"}] ${s.name}\n    ${s.detail.spli
   }
 
   /**
-   * ONE-CLICK GET DATA SYNC:
-   * 1. Pulls latest code & commit changes from GitHub origin/main.
-   * 2. Bidirectional database sync with VPS PostgreSQL across all business tables:
-   *    (Brings live MR visits, attendance, tour plans, and orders from VPS down into Local).
-   * 3. Aligns local Prisma ORM schema & client.
-   * 4. Compiles full parity verification matrix and updates system config.
+   * Pulls latest fast-forward commits from GitHub and (on LOCAL_OPERATOR mode) safely pulls
+   * live VPS rows DOWN into Local DB (`ON CONFLICT DO NOTHING` — strictly read-only on VPS).
    */
-  public static async oneClickGetDataSync(): Promise<OneClickSyncResult> {
+  public static async oneClickGetDataSync(options: { pullDb?: boolean } = {}): Promise<OneClickSyncResult> {
     const t0 = Date.now();
-    const root = this.getRepoRoot();
+    const mode = this.getRuntimeMode();
+    const pullDb = options.pullDb !== false;
     const logs: string[] = [];
-    logs.push(`[SYNC_INIT] Starting One-Click OTA Data Sync from GitHub & VPS Production...`);
+    const cfg = SystemConfigService.getConfig();
+    const branch = this.isValidBranchName(cfg.targetBranch) ? cfg.targetBranch : "main";
+    const beforeHash = this.runGit(["rev-parse", "--short", "HEAD"]).stdout || "unknown";
 
-    const branch = this.safeExec("git rev-parse --abbrev-ref HEAD") || "main";
-    const beforeHash = this.safeExec("git rev-parse --short HEAD") || "HEAD";
+    logs.push(`[SYNC_INIT] Starting Get Data Sync (${mode})...`);
 
-    // ── STEP 1: Git Pull from GitHub ──
-    logs.push(`[GitHubPullAgent] Pulling latest code and commits from GitHub origin/${branch}...`);
-    let pullSuccess = false;
-    let pulledFiles: PulledFileInfo[] = [];
-    let commits: CommitInfo[] = [];
+    const pullResult = await this.pullUpdates({ branch, isAuto: false, autoSync: false });
+    logs.push(`[GitHubPullAgent] ${pullResult.success ? "✔" : "✖"} ${pullResult.message}`);
 
-    try {
-      const pullResult = await this.pullUpdates({ branch, isAuto: false, autoSync: false });
-      pullSuccess = pullResult.success;
-      pulledFiles = pullResult.files;
-      commits = pullResult.commits;
-      logs.push(`[GitHubPullAgent] ✔ Git pull complete (${pullResult.status}): ${pulledFiles.length} files updated.`);
-    } catch (e: any) {
-      logs.push(`[GitHubPullAgent] ⚠ Git pull note: ${e?.message || e}`);
-    }
-
-    const afterHash = this.safeExec("git rev-parse --short HEAD") || beforeHash;
-
-    // ── STEP 2: Bidirectional Database Synchronisation ──
-    logs.push(`[DatabaseSyncAgent] Reconciling database records bidirectionally between Local and VPS...`);
-    const syncTables = [
-      "Product",
-      "DiscountScheme",
-      "Doctor",
-      "Chemist",
-      "Hospital",
-      "Distributor",
-      "Attendance",
-      "TourPlan",
-      "TourPlanDay",
-      "DoctorCRMProfile",
-      "Visit",
-      "Sample",
-      "Gift",
-      "Lead",
-      "Order",
-      "OrderItem",
-      "Invoice",
-      "Collection",
-      "EntityLedger",
-      "InventoryMovement",
-      "dms_documents",
-      "dms_versions",
-    ];
-
+    const afterHash = pullResult.afterHash;
     let localRecordsUpdated = 0;
-    let vpsRecordsUpdated = 0;
     let tablesSyncedCount = 0;
-
-    for (const tbl of syncTables) {
-      try {
-        const res = await this.syncTableBidirectionally(tbl);
-        tablesSyncedCount++;
-        localRecordsUpdated += res.vpsPushed;
-        vpsRecordsUpdated += res.localPushed;
-        if (res.vpsPushed > 0 || res.localPushed > 0) {
-          logs.push(`[DatabaseSyncAgent] ✔ Synced ${tbl}: +${res.vpsPushed} into Local, +${res.localPushed} into VPS.`);
-        }
-      } catch (err: any) {
-        logs.push(`[DatabaseSyncAgent] ⚠ ${tbl} sync notice: ${err?.message || err}`);
-      }
-    }
-
-    // ── STEP 3: Local Prisma Schema & Client Alignment ──
-    logs.push(`[LocalOrmAgent] Aligning local Prisma ORM client...`);
-    try {
-      this.safeExec("npx prisma generate", 30000);
-      logs.push(`[LocalOrmAgent] ✔ Local Prisma Client generated successfully.`);
-    } catch (e: any) {
-      logs.push(`[LocalOrmAgent] ⚠ Prisma client notice: ${e?.message || e}`);
-    }
-
-    // ── STEP 4: Parity Audit Verification Matrix ──
-    logs.push(`[ParityAuditAgent] Verifying final parity counts between Local and VPS PostgreSQL...`);
-    const coreAuditTables = [
-      "User",
-      "Employee",
-      "Doctor",
-      "Chemist",
-      "Visit",
-      "Order",
-      "Invoice",
-      "Collection",
-      "TourPlan",
-      "Attendance",
-      "Territory",
-      "Product",
-    ];
-
+    let dbErrorCount = 0;
     const parityAudit: ParityItem[] = [];
-    let matchCount = 0;
 
-    for (const table of coreAuditTables) {
-      let localCount = 0;
-      try {
-        const r: any = await db.$queryRawUnsafe(`SELECT count(*)::int as c FROM "${table}"`);
-        localCount = r[0]?.c ?? 0;
-      } catch {}
+    if (mode === "LOCAL_OPERATOR" && pullDb) {
+      logs.push("[DatabaseSyncAgent] Pulling missing live records VPS -> Local (read-only on VPS)...");
+      for (const tbl of SYNC_PULL_TABLES) {
+        const res = await this.syncTableBidirectionally(tbl, { pushToVps: false });
+        if (res.error) {
+          dbErrorCount++;
+          logs.push(`[DatabaseSyncAgent] ✖ ${tbl}: ${res.error}`);
+        } else {
+          tablesSyncedCount++;
+          localRecordsUpdated += res.vpsPushed;
+          if (res.vpsPushed > 0) {
+            logs.push(`[DatabaseSyncAgent] ✔ ${tbl}: +${res.vpsPushed} new row(s) pulled into Local.`);
+          }
+        }
+      }
 
-      const vpsRes = this.runVpsSql(`SELECT count(*) FROM "${table}"`);
-      const vpsCount = parseInt(vpsRes, 10) || 0;
-      const diff = localCount - vpsCount;
-      const matched = diff === 0;
-      if (matched) matchCount++;
+      // Only regenerate Prisma if schema changed during pull
+      if (pullResult.files.some((f) => f.filename.includes("schema.prisma"))) {
+        const gen = this.runLocal("LocalPrismaGen", "npx prisma generate", 60000);
+        logs.push(`[LocalOrmAgent] ${gen.ok ? "✔" : "✖"} prisma generate ${gen.ok ? "complete" : "failed (stop dev server if DLL locked)"}.`);
+      }
 
-      parityAudit.push({
-        table,
-        localCount,
-        vpsCount,
-        diff,
-        matched,
-      });
+      const localCounts = await this.getLocalTableCounts(CORE_PARITY_TABLES);
+      const vpsCountsRes = this.getBatchedVpsTableCounts(CORE_PARITY_TABLES);
+      if (vpsCountsRes.ok) {
+        for (const table of CORE_PARITY_TABLES) {
+          const l = localCounts[table] ?? 0;
+          const v = vpsCountsRes.counts[table] ?? 0;
+          parityAudit.push({ table, localCount: l, vpsCount: v, diff: l - v, matched: l === v });
+        }
+      } else {
+        dbErrorCount++;
+        logs.push(`[ParityAuditAgent] ✖ Could not fetch VPS counts: ${vpsCountsRes.error}`);
+      }
+    } else {
+      logs.push(
+        mode === "HOSTED_VPS"
+          ? "[DatabaseSyncAgent] Skipped DB pull — already running on the live VPS database."
+          : "[DatabaseSyncAgent] Skipped DB pull (code-only sync requested)."
+      );
     }
 
-    const parityRate = `${matchCount}/${coreAuditTables.length} (${Math.round((matchCount / coreAuditTables.length) * 100)}%)`;
-    logs.push(`[ParityAuditAgent] ✔ Parity Verification: ${parityRate} tables in 100% database parity.`);
+    const matchedCount = parityAudit.filter((p) => p.matched).length;
+    const parityRate =
+      parityAudit.length > 0
+        ? `${matchedCount}/${parityAudit.length} (${Math.round((matchedCount / parityAudit.length) * 100)}%)`
+        : mode === "HOSTED_VPS"
+        ? "Live VPS DB"
+        : "N/A";
 
-    // ── Update System Config & Telemetry ──
-    const nowIso = new Date().toISOString();
-    SystemConfigService.updateConfig({
-      lastPulledAt: nowIso,
-      lastPullStatus: "SUCCESS",
-    });
-
-    const duration = Date.now() - t0;
-    logs.push(`[SYNC_COMPLETE] One-Click Get Data Sync completed successfully in ${duration}ms!`);
+    const overallOk = pullResult.success && dbErrorCount === 0;
+    const duration = Math.max(1, Date.now() - t0);
+    logs.push(`[SYNC_COMPLETE] Finished with status ${overallOk ? "SUCCESS" : "FAILED"} in ${(duration / 1000).toFixed(1)}s.`);
 
     const telemetry: AgentTelemetryStatus[] = [
       {
         id: "agent-github-pull",
         name: "GitHubPullAgent",
-        role: "Remote GitHub Synchronization Receiver",
-        status: "SYNCED",
-        latencyMs: 38,
-        confidence: 1.0,
-        summary: `Pulled from origin/${branch} (${beforeHash} -> ${afterHash})`,
-        details: [`Files Updated: ${pulledFiles.length}`, `Commits: ${commits.length}`],
+        role: "Fast-Forward Code Receiver",
+        status: pullResult.success ? "SYNCED" : "FAILED",
+        latencyMs: 30,
+        confidence: pullResult.success ? 1.0 : 0,
+        summary: `${pullResult.status}: ${beforeHash} -> ${afterHash} (${pullResult.files.length} files)`,
+        details: [pullResult.message],
       },
       {
-        id: "agent-db-bidirectional",
+        id: "agent-db-pull",
         name: "DatabaseSyncAgent",
-        role: "Multi-Model Bidirectional Parity Reconciler",
-        status: "APPLIED",
-        latencyMs: 95,
-        confidence: 0.99,
-        summary: `Reconciled ${tablesSyncedCount} tables (+${localRecordsUpdated} Local, +${vpsRecordsUpdated} VPS)`,
-        details: [`Visits, Orders & Field Activities synchronized`, `Zero data loss`],
+        role: "VPS -> Local Read-Only Pull",
+        status: mode === "HOSTED_VPS" || !pullDb ? "SKIPPED" : dbErrorCount === 0 ? "APPLIED" : "FAILED",
+        latencyMs: duration,
+        confidence: dbErrorCount === 0 ? 1.0 : 0.3,
+        summary:
+          mode === "HOSTED_VPS"
+            ? "Skipped (already on live VPS)"
+            : `${tablesSyncedCount} tables checked (+${localRecordsUpdated} Local, ${dbErrorCount} errors)`,
+        details: ["Never writes stale local rows back to production VPS"],
       },
       {
         id: "agent-parity-audit",
         name: "ParityAuditAgent",
-        role: "Cross-Database Model Sentinel & Audit Council",
-        status: "VERIFIED",
-        latencyMs: 25,
-        confidence: 1.0,
-        summary: `Verified ${parityRate} tables in full parity`,
-        details: parityAudit.map((p) => `${p.table}: Local ${p.localCount} | VPS ${p.vpsCount} [${p.matched ? "MATCH" : "DRIFT"}]`),
+        role: "Batched Table Count Check",
+        status: parityAudit.length > 0 ? "VERIFIED" : "SKIPPED",
+        latencyMs: 20,
+        confidence: parityAudit.length > 0 ? 1.0 : 0.5,
+        summary: parityRate,
+        details: parityAudit.slice(0, 6).map((p) => `${p.table}: Local ${p.localCount} | VPS ${p.vpsCount}`),
       },
     ];
 
     return {
-      success: true,
-      message: `⚡ One-Click Data Sync Complete! Synchronized ${localRecordsUpdated} records from live field activity with ${parityRate} parity in ${((duration) / 1000).toFixed(1)}s.`,
+      success: overallOk,
+      message: overallOk
+        ? `Sync complete! Pulled ${pullResult.files.length} code file(s)${mode === "LOCAL_OPERATOR" && pullDb ? ` and +${localRecordsUpdated} new live row(s) (${parityRate})` : ""} in ${(duration / 1000).toFixed(1)}s.`
+        : `Sync finished with errors (Git: ${pullResult.status}, DB errors: ${dbErrorCount}). Expand logs for details.`,
       git: {
-        pulled: pullSuccess,
+        pulled: pullResult.success,
         beforeHash,
         afterHash,
-        filesCount: pulledFiles.length,
-        files: pulledFiles,
-        commits,
+        filesCount: pullResult.files.length,
+        files: pullResult.files,
+        commits: pullResult.commits,
       },
       database: {
         tablesSynced: tablesSyncedCount,
         localRecordsUpdated,
-        vpsRecordsUpdated,
+        vpsRecordsUpdated: 0,
         parityAudit,
         parityRate,
       },

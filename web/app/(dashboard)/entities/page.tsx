@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useTransition } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import {
   Users,
@@ -22,20 +22,14 @@ import {
   Sparkles,
   Filter,
   RefreshCw,
-  Phone,
-  Mail,
-  Award,
   CreditCard,
-  Briefcase,
   Layers,
-  Activity,
   UserCheck,
   Navigation,
   FileText,
   FileCheck,
   Upload,
   Download,
-  ExternalLink,
   Scale,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
@@ -169,20 +163,22 @@ const SPECIALTY_OPTIONS = [
   "Diabetology",
 ];
 
-const EMPLOYEE_ROLE_OPTIONS = ["MR", "ASM", "RM", "ZSM", "NSM", "ADMIN"];
-const CHEMIST_TYPE_OPTIONS = ["RETAIL", "WHOLESALE", "HOSPITAL_PHARMACY"];
-const OFFICIAL_BEATS = [
-  "HYD-BEAT-1",
-  "HYD-BEAT-2",
-  "HYD-BEAT-3",
-  "HYD-BEAT-4",
-  "HYD-BEAT-5",
-  "HYD-BEAT-6",
-  "HYD-BEAT-7",
-  "HYD-BEAT-8",
-  "HYD-BEAT-9",
-  "HYD-BEAT-10",
+const EMPLOYEE_ROLE_OPTIONS = [
+  "MR",
+  "ASM",
+  "RM",
+  "ZSM",
+  "NSM",
+  "MD",
+  "ADMIN",
+  "FINANCE",
+  "HR",
+  "WAREHOUSE",
+  "MARKETING",
+  "DISTRIBUTOR",
+  "DOCTOR",
 ];
+const CHEMIST_TYPE_OPTIONS = ["RETAIL", "WHOLESALE", "HOSPITAL_PHARMACY"];
 
 export default function MasterProfiles() {
   const [activeTab, setActiveTab] = useState<EntityType>("DOCTOR");
@@ -198,8 +194,11 @@ export default function MasterProfiles() {
   const [totalPages, setTotalPages] = useState(1);
   const [saveNotice, setSaveNotice] = useState<{ message: string; searchName?: string } | null>(null);
   const [territories, setTerritories] = useState<Territory[]>([]);
+  const [availableBeats, setAvailableBeats] = useState<string[]>([]);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [multiAgentAudit, setMultiAgentAudit] = useState<MultiAgentAudit | null>(null);
   const [role, setRole] = useState<string | null>(null);
+  const fetchSeqRef = useRef(0);
 
   // Modals
   const [showAdd, setShowAdd] = useState(false);
@@ -234,13 +233,14 @@ export default function MasterProfiles() {
       .catch((err) => console.error("Failed to load territories:", err));
   }, []);
 
-  const canManage = !role || ["ADMIN", "MD", "NSM", "ZSM", "RM", "ASM"].includes(role.toUpperCase());
+  const canManage = Boolean(role && ["ADMIN", "MD", "NSM", "ZSM", "RM", "ASM"].includes(role.toUpperCase()));
   const canCreate = canManage || (role === "MR" && (activeTab === "DOCTOR" || activeTab === "CHEMIST"));
-  const canEdit = canManage || (role === "MR" && (activeTab === "DOCTOR" || activeTab === "CHEMIST" || activeTab === "DISTRIBUTOR" || activeTab === "HOSPITAL"));
+  const canEdit = canManage || role === "FINANCE" || (role === "MR" && (activeTab === "DOCTOR" || activeTab === "CHEMIST" || activeTab === "DISTRIBUTOR" || activeTab === "HOSPITAL"));
   const canEditCreditLimit = Boolean(role && ["ADMIN", "MD", "FINANCE"].includes(role.toUpperCase()));
 
-  // Fetch entity records
+  // Fetch entity records (request sequence guards against stale tab-switch overwrites)
   const loadEntities = (pageOverride?: number) => {
+    const seq = ++fetchSeqRef.current;
     const targetPage = pageOverride ?? page;
     setLoading(true);
     apiClient
@@ -256,16 +256,81 @@ export default function MasterProfiles() {
         },
       })
       .then((res) => {
+        if (seq !== fetchSeqRef.current) return;
         const data = res.data.data;
         setRows(data.entities || []);
+        setSelectedIds([]);
         setTotal(data.pagination?.total ?? (data.entities || []).length);
         setTotalPages(Math.max(1, data.pagination?.totalPages ?? 1));
+        if (Array.isArray(data.availableBeats)) setAvailableBeats(data.availableBeats);
         if (data.multiAgentAudit) {
           setMultiAgentAudit(data.multiAgentAudit);
         }
       })
-      .catch((err) => console.error("Failed to load entities:", err))
-      .finally(() => setLoading(false));
+      .catch((err) => {
+        if (seq === fetchSeqRef.current) console.error("Failed to load entities:", err);
+      })
+      .finally(() => {
+        if (seq === fetchSeqRef.current) setLoading(false);
+      });
+  };
+
+  const exportCsv = (subset?: Row[]) => {
+    const dataToExport = subset && subset.length > 0 ? subset : rows;
+    if (dataToExport.length === 0) return;
+    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const headers = [
+      "ID",
+      "Type",
+      "Name",
+      "Billing Name",
+      "Contact / Specialty",
+      "Phone / WhatsApp",
+      "Email",
+      "Territory",
+      "Beat",
+      "Sub-Area",
+      "Address",
+      "GSTIN",
+      "DL No",
+      "DL Status",
+      "Credit Limit",
+      "Visits",
+      "Orders",
+    ];
+    const csvLines = [
+      headers.map(esc).join(","),
+      ...dataToExport.map((r) =>
+        [
+          r.id,
+          r.type,
+          r.name,
+          r.billingName ?? "",
+          r.primarySpecialty ?? r.contactPerson ?? r.departments ?? r.role ?? "",
+          r.whatsApp ?? r.mobile ?? r.phone ?? "",
+          r.email ?? "",
+          r.territoryName ?? "",
+          r.beatName ?? "",
+          r.subArea ?? "",
+          r.address ?? "",
+          r.gstNo ?? "",
+          r.licenseNo ?? "",
+          r.dlStatus ?? "",
+          r.creditLimit ?? "",
+          r.visitsCount ?? "",
+          r.ordersCount ?? "",
+        ]
+          .map(esc)
+          .join(",")
+      ),
+    ];
+    const blob = new Blob([csvLines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `Master_Profiles_${activeTab}_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   useEffect(() => {
@@ -361,6 +426,24 @@ export default function MasterProfiles() {
               </Link>
             </>
           )}
+          <button
+            onClick={() => exportCsv()}
+            disabled={rows.length === 0}
+            title="Export filtered records to CSV"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 text-xs font-bold shadow-sm transition-all disabled:opacity-40"
+          >
+            <Download size={14} /> Export CSV{selectedIds.length > 0 ? ` (${rows.length})` : ""}
+          </button>
+
+          {selectedIds.length > 0 && (
+            <button
+              onClick={() => exportCsv(rows.filter((r) => selectedIds.includes(r.id)))}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 hover:bg-indigo-100 text-xs font-bold transition-all"
+            >
+              <Download size={14} /> Export Selected ({selectedIds.length})
+            </button>
+          )}
+
           <button
             onClick={() => loadEntities()}
             title="Refresh Directory"
@@ -517,10 +600,10 @@ export default function MasterProfiles() {
               value={selectedBeat}
               onChange={(e) => setSelectedBeat(e.target.value)}
               className="w-full text-sm border border-slate-200 rounded-xl bg-white shadow-sm text-slate-700"
-              placeholder="All 10 Beats"
+              placeholder={`All Beats (${availableBeats.length})`}
               options={[
-                { value: "", label: "All 10 Beats" },
-                ...OFFICIAL_BEATS.map((b) => ({ value: b, label: b }))
+                { value: "", label: `All Beats (${availableBeats.length})` },
+                ...availableBeats.map((b) => ({ value: b, label: b })),
               ]}
             />
           </div>
@@ -552,11 +635,45 @@ export default function MasterProfiles() {
                 placeholder="All Types / Gaps"
                 options={[
                   { value: "", label: "All Chemist Types / Compliance" },
-                  { value: "DL_UPLOADED", label: "📄 With DL Copy (Verified)" },
-                  { value: "DL_MISSING", label: "⚠️ Missing DL Copy (Action Required)" },
-                  { value: "UNVISITED", label: "⚠️ Unvisited Chemists (Gap)" },
-                  { value: "NO_ORDERS", label: "⚠️ Zero Orders Booked (Gap)" },
+                  { value: "DL_UPLOADED", label: "With DL Copy (Verified)" },
+                  { value: "DL_EXPIRED", label: "Expired DL Copy (Renew)" },
+                  { value: "DL_MISSING", label: "Missing DL Copy (Action Required)" },
+                  { value: "UNVISITED", label: "Unvisited Chemists (Gap)" },
+                  { value: "NO_ORDERS", label: "Zero Orders Booked (Gap)" },
                   ...CHEMIST_TYPE_OPTIONS.map((t) => ({ value: t, label: t }))
+                ]}
+              />
+            </div>
+          )}
+
+          {activeTab === "DISTRIBUTOR" && (
+            <div className="min-w-[170px]">
+              <SearchableSelect
+                value={selectedFilter}
+                onChange={(e) => setSelectedFilter(e.target.value)}
+                className="w-full text-sm border border-slate-200 rounded-xl bg-white shadow-sm text-slate-700"
+                placeholder="All Distributors"
+                options={[
+                  { value: "", label: "All Distributors" },
+                  { value: "WITH_GST", label: "With GSTIN" },
+                  { value: "MISSING_GST", label: "Missing GSTIN" },
+                  { value: "CREDIT_SET", label: "Credit Limit Set" },
+                ]}
+              />
+            </div>
+          )}
+
+          {activeTab === "HOSPITAL" && (
+            <div className="min-w-[170px]">
+              <SearchableSelect
+                value={selectedFilter}
+                onChange={(e) => setSelectedFilter(e.target.value)}
+                className="w-full text-sm border border-slate-200 rounded-xl bg-white shadow-sm text-slate-700"
+                placeholder="All Hospitals"
+                options={[
+                  { value: "", label: "All Hospitals" },
+                  { value: "WITH_BEDS", label: "With Bed Strength" },
+                  { value: "UNVISITED", label: "Unvisited Hospitals" },
                 ]}
               />
             </div>
@@ -667,7 +784,16 @@ export default function MasterProfiles() {
             <table className="w-full text-sm min-w-[700px]">
               <thead>
                 <tr className="bg-slate-50/50 text-left text-xs text-slate-500 uppercase tracking-wider border-b border-slate-100">
-                  <th className="px-6 py-3 font-semibold">Name / Identity</th>
+                  <th className="pl-4 pr-2 py-3 w-8">
+                    <input
+                      type="checkbox"
+                      checked={rows.length > 0 && selectedIds.length === rows.length}
+                      onChange={(e) => setSelectedIds(e.target.checked ? rows.map((r) => r.id) : [])}
+                      aria-label="Select all visible profiles"
+                      className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                    />
+                  </th>
+                  <th className="px-4 py-3 font-semibold">Name / Identity</th>
                   <th className="px-6 py-3 font-semibold">Contact & Channel</th>
                   <th className="px-6 py-3 font-semibold">Territory & Address</th>
                   {activeTab === "DOCTOR" && <th className="px-6 py-3 font-semibold">DPS Score / Tier</th>}
@@ -681,8 +807,21 @@ export default function MasterProfiles() {
               <tbody className="divide-y divide-slate-100">
                 {rows.map((row) => (
                   <tr key={row.id} className="hover:bg-teal-50/30 transition-colors group">
+                    <td className="pl-4 pr-2 py-3.5">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.includes(row.id)}
+                        onChange={(e) =>
+                          setSelectedIds((prev) =>
+                            e.target.checked ? [...prev, row.id] : prev.filter((id) => id !== row.id)
+                          )
+                        }
+                        aria-label={`Select ${row.name}`}
+                        className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                      />
+                    </td>
                     {/* Name & Identity */}
-                    <td className="px-6 py-3.5">
+                    <td className="px-4 py-3.5">
                       <div className="flex items-center gap-2">
                         <p className="font-bold text-slate-900 group-hover:text-teal-900 transition-colors">
                           {row.name}
@@ -779,7 +918,17 @@ export default function MasterProfiles() {
                       <td className="px-6 py-3.5">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="text-xs font-mono text-slate-800 font-bold">{row.licenseNo || "No DL No"}</span>
-                          {row.dlCopyUrl ? (
+                          {row.dlStatus === "EXPIRED" ? (
+                            <button
+                              type="button"
+                              onClick={() => setQuickUploadChemist(row)}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 transition-colors cursor-pointer"
+                              title="Drug license expired. Click to upload renewed copy."
+                            >
+                              <AlertTriangle size={11} className="text-rose-600" />
+                              <span>DL Expired</span>
+                            </button>
+                          ) : row.dlCopyUrl ? (
                             <button
                               type="button"
                               onClick={() => setPreviewDlRow(row)}
@@ -817,6 +966,11 @@ export default function MasterProfiles() {
                         <span className="px-2 py-0.5 rounded text-xs font-semibold bg-purple-50 text-purple-700">
                           {row.bedStrength ?? 0} Beds
                         </span>
+                        {row.departments && (
+                          <p className="text-[11px] text-slate-500 mt-1 truncate max-w-[180px]" title={row.departments}>
+                            {row.departments}
+                          </p>
+                        )}
                       </td>
                     )}
 
@@ -965,8 +1119,12 @@ export default function MasterProfiles() {
           onSaved={(savedName?: string) => {
             setEditRow(null);
             if (savedName) {
+              const scopeLabel =
+                activeTab === "CHEMIST" || activeTab === "DISTRIBUTOR"
+                  ? "Master Profiles & invoicing"
+                  : "Master Profiles";
               setSaveNotice({
-                message: `Updated "${savedName}" across Master Profiles & invoicing.`,
+                message: `Updated "${savedName}" across ${scopeLabel}.`,
                 searchName: savedName,
               });
             }
@@ -1159,6 +1317,12 @@ function ViewDossierModal({
                       <span className="text-slate-400 block">Physical Address:</span>
                       <span className="font-medium text-slate-800">{data.address || data.clinicAddress || "—"}</span>
                     </div>
+                    {data.mobile && (
+                      <div>
+                        <span className="text-slate-400 block">Mobile:</span>
+                        <span className="font-mono text-slate-800">{data.mobile}</span>
+                      </div>
+                    )}
                     {data.phone && (
                       <div>
                         <span className="text-slate-400 block">Phone:</span>
@@ -1206,6 +1370,18 @@ function ViewDossierModal({
                           <span className="text-slate-400">Specialty:</span>
                           <span className="font-semibold text-slate-800">{data.primarySpecialty || "General Medicine"}</span>
                         </div>
+                        {data.secondarySpecialty && (
+                          <div className="flex justify-between">
+                            <span className="text-slate-400">Secondary Specialty:</span>
+                            <span className="text-slate-800">{data.secondarySpecialty}</span>
+                          </div>
+                        )}
+                        {data.experienceYears != null && (
+                          <div className="flex justify-between">
+                            <span className="text-slate-400">Experience:</span>
+                            <span className="text-slate-800">{data.experienceYears} years</span>
+                          </div>
+                        )}
                         {data.qualification && (
                           <div className="flex justify-between">
                             <span className="text-slate-400">Qualification:</span>
@@ -1289,9 +1465,25 @@ function ViewDossierModal({
                           <span className="font-mono text-slate-800">{data.gstNo || "—"}</span>
                         </div>
                         <div className="flex justify-between">
-                          <span className="text-slate-400">Drug License:</span>
+                          <span className="text-slate-400">Drug License (20B):</span>
                           <span className="font-mono text-slate-800">{data.licenseNo || "—"}</span>
                         </div>
+                        {data.dlNo21B && (
+                          <div className="flex justify-between">
+                            <span className="text-slate-400">Drug License (21B):</span>
+                            <span className="font-mono text-slate-800">{data.dlNo21B}</span>
+                          </div>
+                        )}
+                        {(data.bankName || data.accountNo || data.ifscCode) && (
+                          <div className="pt-1 border-t border-slate-100 space-y-1">
+                            <span className="text-slate-400 block">Bank Account:</span>
+                            <span className="font-mono text-slate-800 block">
+                              {[data.bankName, data.bankBranch].filter(Boolean).join(" · ") || "—"}
+                            </span>
+                            {data.accountNo && <span className="font-mono text-slate-700 block">A/C: {data.accountNo}</span>}
+                            {data.ifscCode && <span className="font-mono text-slate-700 block">IFSC: {data.ifscCode}</span>}
+                          </div>
+                        )}
                         <div className="flex justify-between items-center pt-1 border-t border-slate-100">
                           <span className="text-slate-400">Credit Limit:</span>
                           <span className="font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded">
@@ -1317,6 +1509,12 @@ function ViewDossierModal({
                           <div className="flex justify-between">
                             <span className="text-slate-400">Purchase Manager:</span>
                             <span className="text-slate-800">{data.purchaseManager}</span>
+                          </div>
+                        )}
+                        {data.medicalSuperintendent && (
+                          <div className="flex justify-between">
+                            <span className="text-slate-400">Med. Superintendent:</span>
+                            <span className="text-slate-800">{data.medicalSuperintendent}</span>
                           </div>
                         )}
                       </>
@@ -1487,12 +1685,13 @@ function AppendEntityModal({
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [empRole, setEmpRole] = useState<string>("MR");
-  const [password, setPassword] = useState("TrendMR@2026");
+  const [password, setPassword] = useState("");
+  const [duplicateCandidate, setDuplicateCandidate] = useState<{ id: string; name: string } | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (confirmDuplicate = false) => {
     setError(null);
     if (type === "EMPLOYEE") {
       if (!firstName.trim()) return setError("First name is required.");
@@ -1596,16 +1795,22 @@ function AppendEntityModal({
               email: email.trim().toLowerCase(),
               phone: phone.trim(),
               role: empRole,
-              password: password.trim() || "TrendMR@2026",
+              ...(password.trim() ? { password: password.trim() } : {}),
             }
           : {}),
+        ...(confirmDuplicate ? { confirmDuplicate: true } : {}),
       });
+      setDuplicateCandidate(null);
       onCreated(entityDisplayName);
-    } catch (err: unknown) {
-      const message =
-        (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message ??
-        "Failed to append entity.";
-      setError(message);
+    } catch (err: any) {
+      const apiErr = err?.response?.data?.error;
+      if (err?.response?.status === 409 && apiErr?.code === "DUPLICATE_ENTITY" && apiErr?.details?.existing) {
+        setDuplicateCandidate(apiErr.details.existing);
+        setError(`Possible duplicate: "${apiErr.details.existing.name}" already exists in this territory.`);
+      } else {
+        setDuplicateCandidate(null);
+        setError(apiErr?.message ?? "Failed to append entity.");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -1630,8 +1835,18 @@ function AppendEntityModal({
 
         <div className="flex-1 overflow-y-auto p-6 space-y-4 text-sm">
           {error && (
-            <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700">
-              {error}
+            <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 flex flex-wrap items-center justify-between gap-2">
+              <span>{error}</span>
+              {duplicateCandidate && (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => handleSubmit(true)}
+                  className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px]"
+                >
+                  Create Anyway
+                </button>
+              )}
             </div>
           )}
 
@@ -1726,7 +1941,7 @@ function AppendEntityModal({
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Defaults to TrendMR@2026"
+                  placeholder="Optional (auto-generates secure password if blank)"
                   className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
                 />
               </div>
@@ -2332,7 +2547,7 @@ function AppendEntityModal({
             Cancel
           </button>
           <button
-            onClick={handleSubmit}
+            onClick={() => handleSubmit(false)}
             disabled={submitting}
             className="bg-teal-600 hover:bg-teal-700 text-white px-5 py-2 rounded-xl text-xs font-semibold shadow-sm transition-all disabled:opacity-50 flex items-center gap-1.5"
           >

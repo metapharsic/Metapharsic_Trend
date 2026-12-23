@@ -95,8 +95,8 @@ export const CreateVisitSchema = z.object({
 
 export const UpdateLeadSchema = z.object({
   status: z.enum(["NEW", "IN_PROGRESS", "CONVERTED", "LOST"]).optional(),
-  details: z.string().optional(),
-  followUpAction: z.string().optional(),
+  details: z.string().nullable().optional(),
+  followUpAction: z.string().nullable().optional(),
   followUpDate: z.coerce.date().nullable().optional(),
 });
 

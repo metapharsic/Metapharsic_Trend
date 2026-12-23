@@ -61,14 +61,14 @@ export default function TerritoriesDashboard() {
 
   // Form states
   const [newName, setNewName] = useState("");
-  const [newRegion, setNewRegion] = useState("");
   const [newZone, setNewZone] = useState("");
   const [newEmployeeId, setNewEmployeeId] = useState("");
   const [assignEmployeeIds, setAssignEmployeeIds] = useState<string[]>([]);
   const [editName, setEditName] = useState("");
-  const [editRegion, setEditRegion] = useState("");
   const [editZone, setEditZone] = useState("");
   const [editError, setEditError] = useState<string | null>(null);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | "ASSIGNED" | "VACANT" | "NO_DIST" | "WITH_DIST">("ALL");
 
   useEffect(() => {
     const token = localStorage.getItem("accessToken");
@@ -102,21 +102,20 @@ export default function TerritoriesDashboard() {
 
   const handleCreateNode = async () => {
     setError(null);
-    if (!newName) return setError("Territory name is required");
-    if (!newRegion) return setError("Region name is required");
-    if (!newZone) return setError("Zone name is required");
+    const trimmed = newName.trim();
+    if (!trimmed) return setError("Territory name is required");
 
     setSubmitting(true);
     try {
       await apiClient.post("/api/manager/territories", {
-        name: newName,
-        region: newRegion,
-        zone: newZone,
+        name: trimmed,
+        // Keep territory strictly standalone; never merge into a shared region.
+        region: trimmed,
+        zone: newZone.trim() || "Standalone",
         employeeId: newEmployeeId || null,
       });
       setShowNewNodeModal(false);
       setNewName("");
-      setNewRegion("");
       setNewZone("");
       setNewEmployeeId("");
       loadData();
@@ -150,7 +149,6 @@ export default function TerritoriesDashboard() {
   const openEdit = (t: Territory) => {
     setActiveTerritory(t);
     setEditName(t.name);
-    setEditRegion(t.region);
     setEditZone(t.zone);
     setEditError(null);
     setShowEditModal(true);
@@ -159,16 +157,16 @@ export default function TerritoriesDashboard() {
   const handleEditSave = async () => {
     if (!activeTerritory) return;
     setEditError(null);
-    if (!editName.trim()) return setEditError("Territory name is required");
-    if (!editRegion.trim()) return setEditError("Region name is required");
-    if (!editZone.trim()) return setEditError("Zone name is required");
+    const trimmed = editName.trim();
+    if (!trimmed) return setEditError("Territory name is required");
 
     setSubmitting(true);
     try {
       await apiClient.put(`/api/manager/territories/${activeTerritory.id}`, {
-        name: editName.trim(),
-        region: editRegion.trim(),
-        zone: editZone.trim(),
+        name: trimmed,
+        // Keep territory standalone; never merge into any region.
+        region: trimmed,
+        zone: editZone.trim() || "Standalone",
       });
       setShowEditModal(false);
       setActiveTerritory(null);
@@ -192,9 +190,25 @@ export default function TerritoriesDashboard() {
 
   const mrEmployees = employees.filter((e) => e.user.role === "MR");
 
-  // Count unique zones/regions
-  const uniqueZones = new Set(territories.map((t) => t.zone)).size;
-  const uniqueRegions = new Set(territories.map((t) => t.region)).size;
+  const getAssignedCount = (t: Territory) => {
+    const ids = new Set<string>();
+    if (t.employee?.id) ids.add(t.employee.id);
+    for (const emp of t.employees ?? []) if (emp?.id) ids.add(emp.id);
+    return ids.size;
+  };
+  const assignedCount = territories.filter((t) => getAssignedCount(t) > 0).length;
+  const zeroDistCount = territories.filter((t) => (t.distributors?.length ?? 0) === 0).length;
+  const filteredTerritories = territories.filter((t) => {
+    const q = searchTerm.trim().toLowerCase();
+    if (q && !t.name.toLowerCase().includes(q) && !t.zone.toLowerCase().includes(q)) return false;
+    const reps = getAssignedCount(t);
+    const dists = t.distributors?.length ?? 0;
+    if (statusFilter === "ASSIGNED" && reps === 0) return false;
+    if (statusFilter === "VACANT" && reps > 0) return false;
+    if (statusFilter === "NO_DIST" && dists > 0) return false;
+    if (statusFilter === "WITH_DIST" && dists === 0) return false;
+    return true;
+  });
 
   if (loading) {
     return (
@@ -210,7 +224,7 @@ export default function TerritoriesDashboard() {
       <div className="bg-white rounded-2xl p-6 shadow-sm border border-blue-100 flex justify-between items-center bg-gradient-to-r from-blue-50 to-white">
         <div>
           <h1 className="text-2xl font-display font-bold text-slate-900">Territories Management</h1>
-          <p className="text-sm text-slate-500 mt-1">Manage geographical hierarchy and assignments</p>
+          <p className="text-sm text-slate-500 mt-1">Standalone territories — no regional merging, each area tracked independently</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {role === "ADMIN" && (
@@ -231,18 +245,40 @@ export default function TerritoriesDashboard() {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <StatCard icon={MapIcon} label="Total Zones" value={uniqueZones} />
-        <StatCard icon={Building2} label="Total Regions" value={uniqueRegions} />
-        <StatCard icon={MapPin} label="Active Territories" value={territories.length} />
+        <StatCard icon={MapPin} label="Standalone Territories" value={territories.length} />
+        <StatCard icon={Users} label="Assigned Territories" value={assignedCount} />
+        <StatCard icon={Building2} label="0 Distributor Mapped" value={zeroDistCount} />
       </div>
 
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
-        <h2 className="text-base font-bold text-slate-800 mb-4">Hierarchy Explorer</h2>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+          <h2 className="text-base font-bold text-slate-800">Standalone Territory Directory ({filteredTerritories.length})</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Search territory name..."
+              className="border border-slate-200 rounded-lg px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+              className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <option value="ALL">All ({territories.length})</option>
+              <option value="ASSIGNED">Assigned ({assignedCount})</option>
+              <option value="VACANT">Vacant ({territories.length - assignedCount})</option>
+              <option value="NO_DIST">0 Distributors ({zeroDistCount})</option>
+              <option value="WITH_DIST">With Distributor ({territories.length - zeroDistCount})</option>
+            </select>
+          </div>
+        </div>
         <div className="space-y-3">
-          {territories.length === 0 ? (
-            <p className="text-slate-400 text-center py-10 text-sm">No territories configured in the database.</p>
+          {filteredTerritories.length === 0 ? (
+            <p className="text-slate-400 text-center py-10 text-sm">No matching territories found.</p>
           ) : (
-            territories.map((t) => {
+            filteredTerritories.map((t) => {
               const repMap = new Map<string, { id: string; firstName: string; lastName: string; role?: string }>();
               if (t.employee) {
                 repMap.set(t.employee.id, {
@@ -291,7 +327,9 @@ export default function TerritoriesDashboard() {
                             {distCount} Dist
                           </span>
                         </div>
-                        <p className="text-xs text-slate-500 mt-0.5">Zone: {t.zone} | Region: {t.region}</p>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          Standalone Territory{t.zone && t.zone !== "Standalone" ? ` · Group: ${t.zone}` : ""}
+                        </p>
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-4">
@@ -385,25 +423,15 @@ export default function TerritoriesDashboard() {
             </div>
 
             <div className="space-y-1">
-              <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider">Region *</label>
+              <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider">Zone / Cluster Label (Optional)</label>
               <input
                 type="text"
-                placeholder="e.g. South Region"
-                value={newRegion}
-                onChange={(e) => setNewRegion(e.target.value)}
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider">Zone *</label>
-              <input
-                type="text"
-                placeholder="e.g. Delhi Zone"
+                placeholder="Standalone (no region merge)"
                 value={newZone}
                 onChange={(e) => setNewZone(e.target.value)}
                 className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
+              <p className="text-[11px] text-slate-400">Saved independently — never merged into any shared region.</p>
             </div>
 
             <div className="space-y-1">
@@ -458,22 +486,15 @@ export default function TerritoriesDashboard() {
               />
             </div>
             <div className="space-y-1">
-              <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider">Region *</label>
-              <input
-                type="text"
-                value={editRegion}
-                onChange={(e) => setEditRegion(e.target.value)}
-                className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider">Zone *</label>
+              <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider">Zone / Cluster Label (Optional)</label>
               <input
                 type="text"
                 value={editZone}
                 onChange={(e) => setEditZone(e.target.value)}
+                placeholder="Standalone"
                 className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
+              <p className="text-[11px] text-slate-400">Territory stays standalone and is never merged into a region.</p>
             </div>
 
             {editError && <p className="text-xs text-red-600 font-semibold">{editError}</p>}

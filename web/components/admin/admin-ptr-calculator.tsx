@@ -29,7 +29,19 @@ import {
   TrendingUp,
   Sliders,
   Filter,
+  Download,
+  ArrowUpDown,
 } from "lucide-react";
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+  Legend,
+} from "recharts";
 import {
   CommercialSimulationInputs,
   DEFAULT_SIMULATION_INPUTS,
@@ -41,6 +53,8 @@ import {
   LiveCommercialIntelligenceData,
   InvoiceCommercialLedgerRow,
   LineItemCommercialDetail,
+  ScopeFilter,
+  TimeframeFilter,
 } from "@/services/commercial-agents.service";
 import { apiClient } from "@/lib/api-client";
 import { SearchableSelect } from "@/components/searchable-select";
@@ -59,6 +73,10 @@ export function AdminPtrCalculator() {
   const [selectedInvoice, setSelectedInvoice] = useState<InvoiceCommercialLedgerRow | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [profitFilter, setProfitFilter] = useState<"ALL" | "PROFITABLE" | "DEFICIT">("ALL");
+  const [timeframe, setTimeframe] = useState<TimeframeFilter>("total");
+  const [periodKey, setPeriodKey] = useState<string>("");
+  const [scope, setScope] = useState<ScopeFilter>("ALL");
+  const [sortBy, setSortBy] = useState<"default" | "revenue" | "profit" | "margin" | "freeCost">("default");
 
   const [liveData, setLiveData] = useState<LiveCommercialIntelligenceData | null>(null);
   const [simulationData, setSimulationData] = useState<FullCommercialSimulationResult | null>(null);
@@ -68,21 +86,39 @@ export function AdminPtrCalculator() {
   const [showAgentConsole, setShowAgentConsole] = useState<boolean>(false);
   const [isPending, startTransition] = useTransition();
 
-  const fetchCommercialData = async (simInputs = inputs) => {
+  const fetchCommercialData = async (
+    simInputs = inputs,
+    opts?: { timeframe?: TimeframeFilter; periodKey?: string; scope?: ScopeFilter }
+  ) => {
+    const activeTimeframe = opts?.timeframe ?? timeframe;
+    const activePeriodKey = opts?.periodKey !== undefined ? opts.periodKey : periodKey;
+    const activeScope = opts?.scope ?? scope;
     try {
       setLoading(true);
       const token = typeof window !== "undefined" ? localStorage.getItem("accessToken") : null;
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (token) headers["Authorization"] = `Bearer ${token}`;
 
+      const payload = {
+        ...simInputs,
+        timeframe: activeTimeframe,
+        periodKey: activeTimeframe === "total" ? null : activePeriodKey || null,
+        scope: activeScope,
+      };
+      const qs = new URLSearchParams({
+        timeframe: activeTimeframe,
+        scope: activeScope,
+        ...(activeTimeframe !== "total" && activePeriodKey ? { periodKey: activePeriodKey } : {}),
+      }).toString();
+
       let res = await fetch("/api/admin/ptr-calculator", {
         method: "POST",
         headers,
-        body: JSON.stringify(simInputs),
+        body: JSON.stringify(payload),
       });
 
       if (!res.ok) {
-        res = await fetch("/api/admin/ptr-calculator", { method: "GET", headers });
+        res = await fetch(`/api/admin/ptr-calculator?${qs}`, { method: "GET", headers });
       }
 
       if (res.ok) {
@@ -97,7 +133,7 @@ export function AdminPtrCalculator() {
       }
 
       // Fallback via axios apiClient
-      const axiosRes = await apiClient.post("/api/admin/ptr-calculator", simInputs);
+      const axiosRes = await apiClient.post("/api/admin/ptr-calculator", payload);
       if (axiosRes.data?.data) {
         const data: MultiAgentOrchestrationResponse = axiosRes.data.data;
         setLiveData(data.liveData);
@@ -107,7 +143,12 @@ export function AdminPtrCalculator() {
     } catch (err) {
       console.error("Failed to fetch commercial data:", err);
       try {
-        const getRes = await fetch("/api/admin/ptr-calculator");
+        const qs = new URLSearchParams({
+          timeframe: activeTimeframe,
+          scope: activeScope,
+          ...(activeTimeframe !== "total" && activePeriodKey ? { periodKey: activePeriodKey } : {}),
+        }).toString();
+        const getRes = await fetch(`/api/admin/ptr-calculator?${qs}`);
         if (getRes.ok) {
           const json = await getRes.json();
           if (json.data?.liveData) {
@@ -122,6 +163,22 @@ export function AdminPtrCalculator() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleTimeframeChange = (nextTf: TimeframeFilter) => {
+    setTimeframe(nextTf);
+    setPeriodKey("");
+    fetchCommercialData(inputs, { timeframe: nextTf, periodKey: "", scope });
+  };
+
+  const handlePeriodKeyChange = (nextKey: string) => {
+    setPeriodKey(nextKey);
+    fetchCommercialData(inputs, { timeframe, periodKey: nextKey, scope });
+  };
+
+  const handleScopeChange = (nextScope: ScopeFilter) => {
+    setScope(nextScope);
+    fetchCommercialData(inputs, { timeframe, periodKey, scope: nextScope });
   };
 
   useEffect(() => {
@@ -169,8 +226,75 @@ export function AdminPtrCalculator() {
       );
     }
 
+    if (sortBy === "revenue") list = [...list].sort((a, b) => b.totalRevenue - a.totalRevenue);
+    else if (sortBy === "profit") list = [...list].sort((a, b) => b.profitAmount - a.profitAmount);
+    else if (sortBy === "margin") list = [...list].sort((a, b) => b.profitPct - a.profitPct);
+    else if (sortBy === "freeCost") list = [...list].sort((a, b) => b.freeGoodsCost - a.freeGoodsCost);
+
     return list;
-  }, [liveData?.invoices, searchQuery, profitFilter]);
+  }, [liveData?.invoices, searchQuery, profitFilter, sortBy]);
+
+  const sortedProducts = useMemo(() => {
+    const list = [...(liveData?.productsAggregation || [])];
+    if (sortBy === "revenue") return list.sort((a, b) => b.totalRevenue - a.totalRevenue);
+    if (sortBy === "profit") return list.sort((a, b) => b.totalProfit - a.totalProfit);
+    if (sortBy === "margin") return list.sort((a, b) => b.marginPct - a.marginPct);
+    if (sortBy === "freeCost") return list.sort((a, b) => b.freeGoodsCost - a.freeGoodsCost);
+    return list.sort((a, b) => b.totalRevenue - a.totalRevenue);
+  }, [liveData?.productsAggregation, sortBy]);
+
+  const applyQuickPreset = (preset: "ALL_TIME" | "THIS_MONTH" | "LAST_MONTH" | "THIS_WEEK" | "LAST_WEEK") => {
+    if (!liveData) return;
+    if (preset === "ALL_TIME") {
+      setTimeframe("total");
+      setPeriodKey("");
+      fetchCommercialData(inputs, { timeframe: "total", periodKey: "", scope });
+      return;
+    }
+    if (preset === "THIS_MONTH" || preset === "LAST_MONTH") {
+      const m = liveData.periodBreakdowns.monthly[preset === "THIS_MONTH" ? 0 : 1];
+      setTimeframe("monthly");
+      setPeriodKey(m?.key || "");
+      fetchCommercialData(inputs, { timeframe: "monthly", periodKey: m?.key || "", scope });
+      return;
+    }
+    const w = liveData.periodBreakdowns.weekly[preset === "THIS_WEEK" ? 0 : 1];
+    setTimeframe("weekly");
+    setPeriodKey(w?.key || "");
+    fetchCommercialData(inputs, { timeframe: "weekly", periodKey: w?.key || "", scope });
+  };
+
+  const exportActiveCsv = () => {
+    if (!liveData) return;
+    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    let headers: string[] = [];
+    let rows: Array<Array<unknown>> = [];
+    if (activeView === "invoices") {
+      headers = ["Invoice No", "Date", "Scope", "Chemist", "Doctor", "MR", "Billed Qty", "Free Qty", "Free Cost", "Our Rev", "PCD Rev", "Total Rev", "Cost", "Profit", "Margin %"];
+      rows = filteredInvoices.map((i) => [i.invoiceNo, i.invoiceDate, i.orderScope, i.chemistName, i.doctorName, i.mrName, i.totalBilledQty, i.totalFreeQty, i.freeGoodsCost, i.companyRevenue, i.pcdRevenue, i.totalRevenue, i.totalCost, i.profitAmount, i.profitPct]);
+    } else if (activeView === "products") {
+      headers = ["Product", "SKU", "Scope", "Stock", "Billed", "Free", "Free Cost", "Revenue", "Cost", "Profit", "Margin %"];
+      rows = sortedProducts.map((p) => [p.productName, p.sku, p.inventoryScope, p.warehouseStockQty, p.totalBilledQty, p.totalFreeQty, p.freeGoodsCost, p.totalRevenue, p.totalCost, p.totalProfit, p.marginPct]);
+    } else if (activeView === "mrs") {
+      headers = ["MR Name", "Role", "Territory", "Invoices", "Billed", "Free", "Free Cost", "Our Rev", "PCD Rev", "Total Rev", "Cost", "Profit", "Margin %"];
+      rows = liveData.mrsAggregation.map((m) => [m.mrName, m.role, m.territoryName, m.invoicesCount, m.totalBilledQty, m.totalFreeQty, m.freeGoodsCost, m.companyRevenue, m.pcdRevenue, m.totalRevenue, m.totalCost, m.totalProfit, m.averageMarginPct]);
+    } else if (activeView === "chemists") {
+      headers = ["Chemist", "Territory", "MR", "Invoices", "Billed", "Free", "Free Cost", "Our Rev", "PCD Rev", "Total Rev", "Cost", "Profit", "Margin %"];
+      rows = liveData.chemistsAggregation.map((c) => [c.chemistName, c.territoryName, c.associatedMr, c.invoicesCount, c.totalBilledQty, c.totalFreeQty, c.freeGoodsCost, c.companyRevenue, c.pcdRevenue, c.totalRevenue, c.totalCost, c.totalProfit, c.marginPct]);
+    } else {
+      const buckets = timeframe === "weekly" ? liveData.periodBreakdowns.weekly : liveData.periodBreakdowns.monthly;
+      headers = ["Period", "Our Sales", "PCD Sales", "Total Sales", "Free Goods Cost", "Total Profit", "Margin %", "Invoices"];
+      rows = buckets.map((b) => [b.label, b.company.revenue, b.pcd.revenue, b.total.revenue, b.total.freeGoodsCost, b.total.profit, b.total.marginPct, b.total.invoicesCount]);
+    }
+    const csv = [headers.map(esc).join(","), ...rows.map((r) => r.map(esc).join(","))].join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `PTR_Calculator_${activeView}_${timeframe}${periodKey ? `_${periodKey}` : ""}_${scope}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   if (loading && !liveData) {
     return (
@@ -242,6 +366,15 @@ export function AdminPtrCalculator() {
               {agents.some((a) => a.status === "WARNING") && (
                 <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
               )}
+            </button>
+            <button
+              type="button"
+              onClick={exportActiveCsv}
+              disabled={!liveData}
+              className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/20 text-white border border-white/20 transition disabled:opacity-40"
+            >
+              <Download size={13} />
+              <span>Export CSV</span>
             </button>
             <button
               onClick={() => fetchCommercialData()}
@@ -368,6 +501,351 @@ export function AdminPtrCalculator() {
         )}
       </div>
 
+      {/* 1.5 Period & Medicine Category Filter Bar (Weekly / Monthly / Total + Our vs PCD) */}
+      {liveData && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            {/* Timeframe Selector */}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1 mr-1">
+                <Calendar size={13} className="text-indigo-600" /> Timeframe:
+              </span>
+              {(["total", "monthly", "weekly"] as TimeframeFilter[]).map((tf) => (
+                <button
+                  key={tf}
+                  type="button"
+                  onClick={() => handleTimeframeChange(tf)}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition ${
+                    timeframe === tf
+                      ? "bg-indigo-600 text-white border-indigo-600 shadow-sm"
+                      : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                  }`}
+                >
+                  {tf === "total" ? "Total (All Time)" : tf === "monthly" ? "Monthly" : "Weekly"}
+                </button>
+              ))}
+
+              {timeframe !== "total" && (
+                <select
+                  value={periodKey}
+                  onChange={(e) => handlePeriodKeyChange(e.target.value)}
+                  className="ml-1 px-3 py-1.5 rounded-xl text-xs font-semibold border border-slate-300 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  <option value="">
+                    {timeframe === "monthly"
+                      ? `All Months (${liveData.periodBreakdowns.monthly.length})`
+                      : `All Weeks (${liveData.periodBreakdowns.weekly.length})`}
+                  </option>
+                  {(timeframe === "monthly"
+                    ? liveData.periodBreakdowns.monthly
+                    : liveData.periodBreakdowns.weekly
+                  ).map((b) => (
+                    <option key={b.key} value={b.key}>
+                      {b.label} — ₹{currency(b.total.revenue)}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <div className="flex flex-wrap items-center gap-1 ml-1">
+                {([
+                  { id: "THIS_WEEK", label: "Latest Week" },
+                  { id: "LAST_WEEK", label: "Prev Week" },
+                  { id: "THIS_MONTH", label: "Latest Month" },
+                  { id: "LAST_MONTH", label: "Prev Month" },
+                ] as const).map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => applyQuickPreset(p.id)}
+                    className="px-2 py-1 rounded-lg text-[10px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition"
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Medicine Category Selector */}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1 mr-1">
+                <Layers size={13} className="text-emerald-600" /> Category:
+              </span>
+              {([
+                { id: "ALL", label: "All Medicines" },
+                { id: "COMPANY", label: "Our Medicines (PTR)" },
+                { id: "PCD", label: "PCD Exclusive" },
+              ] as const).map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => handleScopeChange(cat.id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+                    scope === cat.id
+                      ? cat.id === "PCD"
+                        ? "bg-purple-600 text-white border-purple-600 shadow-sm"
+                        : cat.id === "COMPANY"
+                        ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
+                        : "bg-slate-900 text-white border-slate-900 shadow-sm"
+                      : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* 3-Card Category Split (Always visible for the active period selection) */}
+          {(() => {
+            const cb = liveData.categoryBreakdown;
+            const totalRev = cb.all.revenue || 0;
+            const ourPct = totalRev > 0 ? Math.round((cb.company.revenue / totalRev) * 1000) / 10 : 0;
+            const pcdPct = totalRev > 0 ? Math.round((cb.pcd.revenue / totalRev) * 1000) / 10 : 0;
+            const periodTag =
+              timeframe === "total"
+                ? "All Time"
+                : periodKey
+                ? (timeframe === "monthly" ? liveData.periodBreakdowns.monthly : liveData.periodBreakdowns.weekly).find((b) => b.key === periodKey)?.label || periodKey
+                : timeframe === "monthly"
+                ? "All Months Combined"
+                : "All Weeks Combined";
+
+            return (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="bg-slate-900 text-white rounded-2xl p-4 border border-slate-800 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300">
+                      Combined Sales ({periodTag})
+                    </span>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/10 text-white">
+                      {cb.all.invoicesCount} Inv
+                    </span>
+                  </div>
+                  <p className="text-2xl font-bold font-mono mt-1.5">₹{currency(cb.all.revenue)}</p>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-300 mt-1.5 font-mono">
+                    <span>Profit: <b className="text-emerald-400">₹{currency(cb.all.profit)}</b> ({cb.all.marginPct.toFixed(1)}%)</span>
+                    <span>{cb.all.billedUnits} billed · {cb.all.freeUnits} free</span>
+                  </div>
+                  <div className="mt-2.5 h-2 rounded-full bg-slate-700 overflow-hidden flex">
+                    <div className="bg-emerald-400 h-full" style={{ width: `${ourPct}%` }} title={`Our Medicines: ${ourPct}%`} />
+                    <div className="bg-purple-400 h-full" style={{ width: `${pcdPct}%` }} title={`PCD Exclusive: ${pcdPct}%`} />
+                  </div>
+                  <div className="flex justify-between text-[10px] text-slate-300 mt-1 font-semibold">
+                    <span>Our: {ourPct}%</span>
+                    <span>PCD: {pcdPct}%</span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleScopeChange(scope === "COMPANY" ? "ALL" : "COMPANY")}
+                  className={`text-left rounded-2xl p-4 border shadow-sm transition ${
+                    scope === "COMPANY"
+                      ? "bg-emerald-50 border-emerald-500 ring-2 ring-emerald-500/20"
+                      : "bg-white border-emerald-200 hover:bg-emerald-50/40"
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                      Our Medicines (Company PTR)
+                    </span>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                      {ourPct}% share
+                    </span>
+                  </div>
+                  <p className="text-2xl font-bold font-mono text-emerald-900 mt-1.5">
+                    ₹{currency(cb.company.revenue)}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600 mt-1.5 font-mono">
+                    <span>Profit: <b className="text-emerald-700">₹{currency(cb.company.profit)}</b> ({cb.company.marginPct.toFixed(1)}%)</span>
+                    <span>Cost: ₹{currency(cb.company.cost)}</span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    {cb.company.invoicesCount} bills · {cb.company.billedUnits} billed + {cb.company.freeUnits} free units
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleScopeChange(scope === "PCD" ? "ALL" : "PCD")}
+                  className={`text-left rounded-2xl p-4 border shadow-sm transition ${
+                    scope === "PCD"
+                      ? "bg-purple-50 border-purple-500 ring-2 ring-purple-500/20"
+                      : "bg-white border-purple-200 hover:bg-purple-50/40"
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-purple-700">
+                      PCD Exclusive Medicines
+                    </span>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-100 text-purple-800">
+                      {pcdPct}% share
+                    </span>
+                  </div>
+                  <p className="text-2xl font-bold font-mono text-purple-900 mt-1.5">
+                    ₹{currency(cb.pcd.revenue)}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600 mt-1.5 font-mono">
+                    <span>Profit: <b className="text-purple-700">₹{currency(cb.pcd.profit)}</b> ({cb.pcd.marginPct.toFixed(1)}%)</span>
+                    <span>Cost: ₹{currency(cb.pcd.cost)}</span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    {cb.pcd.invoicesCount} bills · {cb.pcd.billedUnits} billed + {cb.pcd.freeUnits} free units
+                  </p>
+                </button>
+              </div>
+            );
+          })()}
+
+          {/* Weekly / Monthly Sales Categorization Chart & Table */}
+          {timeframe !== "total" && (() => {
+            const rawBuckets =
+              timeframe === "monthly" ? liveData.periodBreakdowns.monthly : liveData.periodBreakdowns.weekly;
+            const chartData = [...rawBuckets]
+              .slice(0, 12)
+              .reverse()
+              .map((b) => ({
+                label: timeframe === "monthly" ? b.label : b.key.split("-")[1],
+                fullLabel: b.label,
+                Our: b.company.revenue,
+                PCD: b.pcd.revenue,
+                Profit: b.total.profit,
+              }));
+
+            return (
+              <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      {timeframe === "monthly" ? "Monthly" : "Weekly"} Sales Categorization (Our Medicines vs PCD)
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Click any {timeframe === "monthly" ? "month" : "week"} row to filter all KPIs and tables below.
+                    </p>
+                  </div>
+                  {periodKey && (
+                    <button
+                      type="button"
+                      onClick={() => handlePeriodKeyChange("")}
+                      className="text-xs font-bold text-indigo-600 hover:text-indigo-800"
+                    >
+                      Clear Selection (Show All)
+                    </button>
+                  )}
+                </div>
+
+                {chartData.length > 0 && (
+                  <div className="px-4 pt-4 pb-2 border-b border-slate-100 h-56 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={chartData} margin={{ top: 8, right: 16, left: 4, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                        <XAxis dataKey="label" tick={{ fontSize: 10 }} />
+                        <YAxis tick={{ fontSize: 10 }} tickFormatter={(v) => `₹${Math.round(v / 1000)}k`} />
+                        <Tooltip
+                          formatter={(val: any, name: any) => [`₹${currency(Number(val))}`, name === "Our" ? "Our Medicines (PTR)" : "PCD Exclusive"]}
+                          labelFormatter={(_, payload) => payload?.[0]?.payload?.fullLabel || ""}
+                        />
+                        <Legend wrapperStyle={{ fontSize: 11 }} />
+                        <Bar dataKey="Our" stackId="sales" fill="#10b981" name="Our Medicines (PTR)" radius={[0, 0, 0, 0]} />
+                        <Bar dataKey="PCD" stackId="sales" fill="#9333ea" name="PCD Exclusive" radius={[4, 4, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+
+                <div className="overflow-x-auto max-h-72 overflow-y-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200 sticky top-0">
+                      <tr>
+                        <th className="py-2.5 px-4">{timeframe === "monthly" ? "Month" : "ISO Week"}</th>
+                        <th className="py-2.5 px-3 text-right">Our Sales (PTR)</th>
+                        <th className="py-2.5 px-3 text-right">PCD Sales</th>
+                        <th className="py-2.5 px-3 w-36">Mix Split</th>
+                        <th className="py-2.5 px-3 text-right">Free Cost</th>
+                        <th className="py-2.5 px-3 text-right">Total Sales</th>
+                        <th className="py-2.5 px-3 text-right">Total Profit</th>
+                        <th className="py-2.5 px-3 text-right">Margin %</th>
+                        <th className="py-2.5 px-3 text-right">Bills</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 font-mono">
+                      {rawBuckets.map((b) => {
+                        const active = periodKey === b.key;
+                        const oPct = b.total.revenue > 0 ? (b.company.revenue / b.total.revenue) * 100 : 0;
+                        const pPct = b.total.revenue > 0 ? (b.pcd.revenue / b.total.revenue) * 100 : 0;
+                        return (
+                          <tr
+                            key={b.key}
+                            onClick={() => handlePeriodKeyChange(active ? "" : b.key)}
+                            className={`cursor-pointer transition ${
+                              active ? "bg-indigo-50 font-bold" : "hover:bg-slate-50"
+                            }`}
+                          >
+                            <td className="py-2 px-4 font-sans font-semibold text-slate-900 whitespace-nowrap">{b.label}</td>
+                            <td className="py-2 px-3 text-right text-emerald-700 whitespace-nowrap">₹{currency(b.company.revenue)}</td>
+                            <td className="py-2 px-3 text-right text-purple-700 whitespace-nowrap">₹{currency(b.pcd.revenue)}</td>
+                            <td className="py-2 px-3">
+                              <div className="h-2 rounded-full bg-slate-100 overflow-hidden flex min-w-[90px]">
+                                <div className="bg-emerald-500 h-full" style={{ width: `${oPct}%` }} />
+                                <div className="bg-purple-500 h-full" style={{ width: `${pPct}%` }} />
+                              </div>
+                            </td>
+                            <td className="py-2 px-3 text-right text-amber-700 whitespace-nowrap">₹{currency(b.total.freeGoodsCost)}</td>
+                            <td className="py-2 px-3 text-right text-slate-900 font-bold whitespace-nowrap">₹{currency(b.total.revenue)}</td>
+                            <td className={`py-2 px-3 text-right whitespace-nowrap ${b.total.profit >= 0 ? "text-emerald-700" : "text-rose-600"}`}>
+                              ₹{currency(b.total.profit)}
+                            </td>
+                            <td className="py-2 px-3 text-right whitespace-nowrap">{b.total.marginPct.toFixed(1)}%</td>
+                            <td className="py-2 px-3 text-right text-slate-600">{b.total.invoicesCount}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* CFO Spotlight Insights */}
+          {(() => {
+            const topSku = [...liveData.productsAggregation].filter((p) => p.totalRevenue > 0).sort((a, b) => b.marginPct - a.marginPct)[0];
+            const topMr = [...liveData.mrsAggregation].sort((a, b) => b.totalProfit - a.totalProfit)[0];
+            const topFreeSku = [...liveData.productsAggregation].filter((p) => p.freeGoodsCost > 0).sort((a, b) => b.freeGoodsCost - a.freeGoodsCost)[0];
+            if (!topSku && !topMr && !topFreeSku) return null;
+            return (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {topSku && (
+                  <div className="rounded-2xl bg-emerald-50/70 border border-emerald-200 px-4 py-3 text-xs">
+                    <span className="text-[10px] font-bold uppercase text-emerald-700 block">Highest Margin SKU</span>
+                    <span className="font-bold text-slate-900">{topSku.productName}</span>
+                    <span className="text-emerald-700 font-mono font-bold ml-2">{topSku.marginPct.toFixed(1)}%</span>
+                    <span className="block text-[10px] text-slate-500">Profit ₹{currency(topSku.totalProfit)}</span>
+                  </div>
+                )}
+                {topMr && (
+                  <div className="rounded-2xl bg-indigo-50/70 border border-indigo-200 px-4 py-3 text-xs">
+                    <span className="text-[10px] font-bold uppercase text-indigo-700 block">Top Profit Contributor MR</span>
+                    <span className="font-bold text-slate-900">{topMr.mrName}</span>
+                    <span className="text-indigo-700 font-mono font-bold ml-2">₹{currency(topMr.totalProfit)}</span>
+                    <span className="block text-[10px] text-slate-500">{topMr.invoicesCount} bills · {topMr.averageMarginPct.toFixed(1)}% avg margin</span>
+                  </div>
+                )}
+                {topFreeSku && (
+                  <div className="rounded-2xl bg-amber-50/70 border border-amber-200 px-4 py-3 text-xs">
+                    <span className="text-[10px] font-bold uppercase text-amber-700 block">Highest Free-Goods Cost Absorption</span>
+                    <span className="font-bold text-slate-900">{topFreeSku.productName}</span>
+                    <span className="text-amber-700 font-mono font-bold ml-2">₹{currency(topFreeSku.freeGoodsCost)}</span>
+                    <span className="block text-[10px] text-slate-500">{topFreeSku.totalFreeQty} free units ({topFreeSku.freeStockAbsorptionPct.toFixed(1)}% ratio)</span>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
       {/* 2. Live Database Facts Summary Cards */}
       {summary && (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
@@ -423,12 +901,14 @@ export function AdminPtrCalculator() {
 
           <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Scheme Free Stock
+              Free Scheme Cost
             </span>
             <p className="text-xl font-bold text-amber-700 mt-1 font-mono">
-              {summary.totalFreeUnits} Free Units
+              ₹{currency(summary.totalFreeGoodsCost)}
             </p>
-            <p className="text-[10px] text-slate-500 mt-0.5">{summary.freeGoodsRatioPct.toFixed(1)}% free volume ratio</p>
+            <p className="text-[10px] text-slate-500 mt-0.5">
+              {summary.totalFreeUnits} free ({summary.freeGoodsRatioPct.toFixed(1)}% vol)
+            </p>
           </div>
 
           <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
@@ -554,6 +1034,19 @@ export function AdminPtrCalculator() {
                 />
               </div>
 
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+                className="px-2.5 py-1.5 text-xs font-semibold rounded-xl border border-slate-200 bg-white text-slate-700"
+                title="Sort table rows"
+              >
+                <option value="default">Sort: Latest</option>
+                <option value="revenue">Sort: Revenue ↓</option>
+                <option value="profit">Sort: Profit ↓</option>
+                <option value="margin">Sort: Margin % ↓</option>
+                <option value="freeCost">Sort: Free Cost ↓</option>
+              </select>
+
               <div className="flex items-center bg-slate-100 rounded-xl p-0.5 text-xs font-medium text-slate-600">
                 <button
                   onClick={() => setProfitFilter("ALL")}
@@ -598,8 +1091,26 @@ export function AdminPtrCalculator() {
                 {filteredInvoices.map((inv) => (
                   <tr key={inv.id} className="hover:bg-slate-50/70 transition">
                     <td className="py-3 px-4">
-                      <span className="font-mono font-bold text-slate-900 block">{inv.invoiceNo}</span>
-                      <span className="text-[10px] text-slate-400">{inv.invoiceDate}</span>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-mono font-bold text-slate-900">{inv.invoiceNo}</span>
+                        <span
+                          className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full uppercase ${
+                            inv.orderScope === "PCD"
+                              ? "bg-purple-100 text-purple-800"
+                              : inv.orderScope === "MIXED"
+                              ? "bg-indigo-100 text-indigo-800"
+                              : "bg-emerald-100 text-emerald-800"
+                          }`}
+                        >
+                          {inv.orderScope === "COMPANY" ? "OUR" : inv.orderScope}
+                        </span>
+                      </div>
+                      <span className="text-[10px] text-slate-400 block">{inv.invoiceDate}</span>
+                      {inv.orderScope === "MIXED" && (
+                        <span className="text-[9px] font-mono text-slate-500 block">
+                          Our ₹{currency(inv.companyRevenue)} · PCD ₹{currency(inv.pcdRevenue)}
+                        </span>
+                      )}
                     </td>
                     <td className="py-3 px-3">
                       <span className="font-semibold text-slate-800 block truncate max-w-[160px]">
@@ -708,10 +1219,21 @@ export function AdminPtrCalculator() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-mono">
-                {products.map((p) => (
+                {sortedProducts.map((p) => (
                   <tr key={p.productId} className="hover:bg-slate-50/70 transition">
                     <td className="py-3 px-4 font-sans font-bold text-slate-900">
-                      {p.productName}
+                      <div className="flex items-center gap-1.5">
+                        <span>{p.productName}</span>
+                        <span
+                          className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full uppercase ${
+                            p.inventoryScope === "PCD"
+                              ? "bg-purple-100 text-purple-800"
+                              : "bg-emerald-100 text-emerald-800"
+                          }`}
+                        >
+                          {p.inventoryScope === "PCD" ? "PCD" : "OUR"}
+                        </span>
+                      </div>
                       <span className="block text-[10px] text-slate-400 font-mono">{p.sku}</span>
                     </td>
                     <td className="py-3 px-3 font-sans text-slate-600">
@@ -790,7 +1312,9 @@ export function AdminPtrCalculator() {
                   <th className="py-3 px-3">Role / Territory</th>
                   <th className="py-3 px-3 text-right">Orders Booked</th>
                   <th className="py-3 px-3 text-right">Billed Units</th>
-                  <th className="py-3 px-3 text-right">Free Units</th>
+                  <th className="py-3 px-3 text-right">Free / Cost</th>
+                  <th className="py-3 px-3 text-right">Our (PTR)</th>
+                  <th className="py-3 px-3 text-right">PCD</th>
                   <th className="py-3 px-3 text-right">Total Revenue</th>
                   <th className="py-3 px-3 text-right">Purchase Cost</th>
                   <th className="py-3 px-3 text-right">Net Profit</th>
@@ -810,7 +1334,12 @@ export function AdminPtrCalculator() {
                     </td>
                     <td className="py-3 px-3 text-right">{mr.invoicesCount}</td>
                     <td className="py-3 px-3 text-right font-medium text-slate-900">{mr.totalBilledQty}</td>
-                    <td className="py-3 px-3 text-right text-indigo-600 font-bold">{mr.totalFreeQty}</td>
+                    <td className="py-3 px-3 text-right text-indigo-600 font-bold">
+                      {mr.totalFreeQty}
+                      <span className="block text-[9px] text-amber-700 font-normal">₹{currency(mr.freeGoodsCost)}</span>
+                    </td>
+                    <td className="py-3 px-3 text-right text-emerald-700">₹{currency(mr.companyRevenue)}</td>
+                    <td className="py-3 px-3 text-right text-purple-700">₹{currency(mr.pcdRevenue)}</td>
                     <td className="py-3 px-3 text-right font-medium text-slate-900">₹{currency(mr.totalRevenue)}</td>
                     <td className="py-3 px-3 text-right text-slate-600">
                       ₹{currency(mr.totalCost)}
@@ -874,7 +1403,9 @@ export function AdminPtrCalculator() {
                   <th className="py-3 px-3">Assigned MR</th>
                   <th className="py-3 px-3 text-right">Invoices</th>
                   <th className="py-3 px-3 text-right">Billed Units</th>
-                  <th className="py-3 px-3 text-right">Free Units</th>
+                  <th className="py-3 px-3 text-right">Free / Cost</th>
+                  <th className="py-3 px-3 text-right">Our (PTR)</th>
+                  <th className="py-3 px-3 text-right">PCD</th>
                   <th className="py-3 px-3 text-right">Total Revenue</th>
                   <th className="py-3 px-3 text-right">Purchase Cost</th>
                   <th className="py-3 px-3 text-right">Net Profit</th>
@@ -889,7 +1420,12 @@ export function AdminPtrCalculator() {
                     <td className="py-3 px-3 font-sans text-indigo-700 font-medium">{c.associatedMr}</td>
                     <td className="py-3 px-3 text-right">{c.invoicesCount}</td>
                     <td className="py-3 px-3 text-right font-medium text-slate-900">{c.totalBilledQty}</td>
-                    <td className="py-3 px-3 text-right text-indigo-600 font-bold">{c.totalFreeQty}</td>
+                    <td className="py-3 px-3 text-right text-indigo-600 font-bold">
+                      {c.totalFreeQty}
+                      <span className="block text-[9px] text-amber-700 font-normal">₹{currency(c.freeGoodsCost)}</span>
+                    </td>
+                    <td className="py-3 px-3 text-right text-emerald-700">₹{currency(c.companyRevenue)}</td>
+                    <td className="py-3 px-3 text-right text-purple-700">₹{currency(c.pcdRevenue)}</td>
                     <td className="py-3 px-3 text-right font-medium text-slate-900">₹{currency(c.totalRevenue)}</td>
                     <td className="py-3 px-3 text-right text-slate-600">
                       ₹{currency(c.totalCost)}
@@ -1020,6 +1556,17 @@ export function AdminPtrCalculator() {
                     />
                   </div>
                 )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!summary || summary.totalBilledUnits <= 0) return;
+                    const avgFreePer10 = Math.min(10, Math.max(0, Math.round((summary.totalFreeUnits / summary.totalBilledUnits) * 10)));
+                    handleSimInputChange("chemistFreeStrips", avgFreePer10);
+                  }}
+                  className="flex items-center gap-1 text-xs bg-indigo-50 text-indigo-700 border border-indigo-200 px-2.5 py-1 rounded-lg hover:bg-indigo-100 font-semibold"
+                >
+                  <Sparkles size={12} /> Load Live Baseline
+                </button>
                 <button
                   onClick={handleResetSimulator}
                   className="flex items-center gap-1 text-xs text-indigo-600 hover:text-indigo-800 font-semibold"
@@ -1258,7 +1805,18 @@ export function AdminPtrCalculator() {
                       {selectedInvoice.items.map((item, idx) => (
                         <tr key={item.id || idx} className="hover:bg-slate-50/50">
                           <td className="py-2.5 px-3 font-semibold text-slate-800">
-                            {item.productName}
+                            <div className="flex items-center gap-1.5">
+                              <span>{item.productName}</span>
+                              <span
+                                className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full uppercase ${
+                                  item.inventoryScope === "PCD"
+                                    ? "bg-purple-100 text-purple-800"
+                                    : "bg-emerald-100 text-emerald-800"
+                                }`}
+                              >
+                                {item.inventoryScope === "PCD" ? "PCD" : "OUR"}
+                              </span>
+                            </div>
                             <span className="block text-[10px] font-normal text-slate-400 font-mono">{item.sku}</span>
                           </td>
                           <td className="py-2.5 px-2 text-slate-600 font-mono text-[10px]">{item.batchNo}</td>

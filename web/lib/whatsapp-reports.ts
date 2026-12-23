@@ -640,14 +640,14 @@ export function formatMultiAgentCouncilWhatsAppReport(
   }
 
   // 2. Doctor-Wise Detailing & Visits
-  if (options?.includeDoctorVisits !== false && (report.dcrSummary?.doctorVisits > 0 || (report.dcrSummary?.doctorWiseVisits && report.dcrSummary.doctorWiseVisits.length > 0))) {
+  if (options?.includeDoctorVisits !== false) {
     sections.push(
       ``,
       `━━━━━━━━━━━━━━━━━━━━`,
       `👨‍⚕️ *DOCTOR VISITS & DETAILING*`,
       `━━━━━━━━━━━━━━━━━━━━`,
       `• Total Doctor Calls: *${report.dcrSummary?.doctorVisits || 0}*`,
-      `• Avg Call Quality Score (CQS): *${report.dcrSummary?.avgCqsScore ?? "—"}/10*`,
+      `• Avg Call Quality Score (CQS): *${report.dcrSummary?.avgCqsScore ?? "—"}/100*`,
       `• Samples Disbursed: *${report.dcrSummary?.samplesDistributedQty || 0} units*`
     );
 
@@ -655,10 +655,11 @@ export function formatMultiAgentCouncilWhatsAppReport(
     if (docList.length > 0) {
       sections.push(`  _Doctors Detailed:_`);
       docList.slice(0, 6).forEach((d: any) => {
+        const cleanDocName = /^dr\.?\s+/i.test(String(d.doctorName || "")) ? d.doctorName : `Dr. ${d.doctorName}`;
         const spec = d.specialty ? ` (${d.specialty})` : "";
-        const cqs = d.cqsScore ? ` • CQS: ${d.cqsScore}` : "";
+        const cqs = d.cqsScore != null ? ` • CQS: ${d.cqsScore}/100` : "";
         const samples = d.samplesCount > 0 ? ` • ${d.samplesCount} samples` : "";
-        sections.push(`   └ Dr. ${d.doctorName}${spec}${cqs}${samples}`);
+        sections.push(`   └ ${cleanDocName}${spec}${cqs}${samples}`);
       });
       if (docList.length > 6) {
         sections.push(`   └ _+ ${docList.length - 6} more doctors_`);
@@ -667,7 +668,7 @@ export function formatMultiAgentCouncilWhatsAppReport(
   }
 
   // 3. Chemist-Wise Calls & POB
-  if (options?.includeChemistCalls !== false && (report.dcrSummary?.chemistVisits > 0 || (report.dcrSummary?.chemistWiseVisits && report.dcrSummary.chemistWiseVisits.length > 0))) {
+  if (options?.includeChemistCalls !== false) {
     sections.push(
       ``,
       `━━━━━━━━━━━━━━━━━━━━`,
@@ -690,25 +691,33 @@ export function formatMultiAgentCouncilWhatsAppReport(
     }
   }
 
-  // 4. Secondary Sales Done (Invoiced vs Booked)
+  // 4. Secondary Sales Done (Invoiced vs Booked + Our vs PCD Split)
   if (options?.includeSalesOrders !== false) {
-    const invoicedSecondaryVal = report.commercialSummary?.invoicedRevenuePtr ?? report.commercialSummary?.totalRevenuePtr ?? 0;
+    const invoicedSecondaryVal = report.commercialSummary?.invoicedRevenuePtr ?? 0;
+    const split = report.commercialSummary?.medicineCategorySplit;
     sections.push(
       ``,
       `━━━━━━━━━━━━━━━━━━━━`,
-      `💰 *SECONDARY SALES DONE (INVOICED vs BOOKED)*`,
+      `💰 *SECONDARY SALES (OUR vs PCD & INVOICED)*`,
       `━━━━━━━━━━━━━━━━━━━━`,
-      `• Invoiced Secondary Sales (Raised Invoices): *${fmtCurrency(invoicedSecondaryVal)}*`,
-      `• Booked Gross Sales (PTR): *${fmtCurrency(report.commercialSummary?.totalRevenuePtr || 0)}*`,
-      `• Cost of Sales (PTS): *${fmtCurrency(report.commercialSummary?.totalRevenuePts || 0)}*`,
+      `• Invoiced Sales (Raised Invoices): *${fmtCurrency(invoicedSecondaryVal)}* (${report.commercialSummary?.invoicedOrdersCount || 0} inv)`,
+      `• Booked Gross Sales: *${fmtCurrency(report.commercialSummary?.totalRevenuePtr || 0)}*`,
+      ...(split
+        ? [
+            `  ├ Our Medicines (PTR): *${fmtCurrency(split.company.revenuePtr)}* (${split.company.units} units · Profit ${fmtCurrency(split.company.grossProfit)})`,
+            `  └ PCD Exclusive: *${fmtCurrency(split.pcd.revenuePtr)}* (${split.pcd.units} units · Profit ${fmtCurrency(split.pcd.grossProfit)})`,
+          ]
+        : []),
+      `• Est. Mfg Cost (incl. free): *${fmtCurrency(report.commercialSummary?.totalRevenuePts || 0)}*`,
       `• Orders Booked: *${report.commercialSummary?.totalOrdersCount || 0}* (${report.commercialSummary?.deliveredOrdersCount || 0} Delivered | ${report.commercialSummary?.pendingOrdersCount || 0} Pending)`,
       `• Total Units Booked: *${report.commercialSummary?.totalUnitsBooked || 0} units*`
     );
 
     if (report.commercialSummary?.skuBreakdown && report.commercialSummary.skuBreakdown.length > 0) {
       sections.push(`  _Top Product SKUs:_`);
-      report.commercialSummary.skuBreakdown.slice(0, 4).forEach((sku: any) => {
-        sections.push(`   └ ${sku.productName}: *${sku.units} units* (${fmtCurrency(sku.revenuePtr)})`);
+      report.commercialSummary.skuBreakdown.slice(0, 5).forEach((sku: any) => {
+        const tag = sku.inventoryScope === "PCD" ? "[PCD]" : "[OUR]";
+        sections.push(`   └ ${tag} ${sku.productName}: *${sku.units} units* (${fmtCurrency(sku.revenuePtr)})`);
       });
     }
   }
@@ -765,7 +774,7 @@ export function formatMultiAgentCouncilWhatsAppReport(
       `━━━━━━━━━━━━━━━━━━━━`,
       `• Total Approved Claims: *${fmtCurrency(report.expenseHrmsSummary?.totalExpensesApproved || 0)}*`,
       `• Pending ASM/Finance Review: *${fmtCurrency(report.expenseHrmsSummary?.totalExpensesPending || 0)}*`,
-      `• Expense-to-Sales ROI: *${report.expenseHrmsSummary?.expenseToSalesRoiPercent || 0}%*`
+      `• Expense % of Sales: *${report.expenseHrmsSummary?.expenseToSalesRoiPercent || 0}%*`
     );
 
     const expList = report.expenseHrmsSummary?.expensesList || [];

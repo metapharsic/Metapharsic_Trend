@@ -5,7 +5,8 @@ import { SoftwareUpdateAgentsService } from "@/services/software-update-agents.s
 
 async function checkUpdate(req: AuthedRequest) {
   try {
-    const updateStatus = await SoftwareUpdateAgentsService.checkForUpdates();
+    const refresh = req.nextUrl?.searchParams?.get("refresh") === "1";
+    const updateStatus = await SoftwareUpdateAgentsService.checkForUpdates({ forceFetch: refresh });
     return ok({ updateStatus });
   } catch (err: unknown) {
     console.error("[GET /api/system/update/check]", err);

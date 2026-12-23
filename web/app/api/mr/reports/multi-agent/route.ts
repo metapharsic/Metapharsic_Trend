@@ -1,7 +1,11 @@
 import { Role } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
+import { asmTeamIds } from "@/lib/team-scope";
 import { ok, apiError, forbidden } from "@/lib/api-response";
 import { multiAgentCouncil } from "@/lib/multi-agent-council";
+
+const MANAGER_ROLES: Role[] = [Role.ADMIN, Role.MD, Role.NSM, Role.ZSM, Role.RM, Role.ASM];
+const READ_ONLY_AUDIT_ROLES: Role[] = [Role.FINANCE, Role.HR, Role.MARKETING, Role.WAREHOUSE];
 
 async function handler(req: AuthedRequest) {
   try {
@@ -18,40 +22,34 @@ async function handler(req: AuthedRequest) {
     };
 
     const isManager =
-      req.user.role === Role.ADMIN ||
-      req.user.role === Role.MD ||
-      req.user.role === Role.NSM ||
-      req.user.role === Role.ZSM ||
-      req.user.role === Role.RM ||
-      req.user.role === Role.ASM ||
-      req.user.role === Role.FINANCE ||
-      req.user.role === Role.HR ||
-      req.user.role === Role.MARKETING ||
-      req.user.role === Role.WAREHOUSE;
+      MANAGER_ROLES.includes(req.user.role as Role) ||
+      READ_ONLY_AUDIT_ROLES.includes(req.user.role as Role);
+    const teamAllowed = await asmTeamIds(req.user);
 
     if (employeeId) {
       if (!isManager && req.user.role === Role.MR) {
-        // MR can only query their own report
-        const report = await multiAgentCouncil.generateMrReport(req.user.sub, timeFilter);
-        if (!report || report.userId !== req.user.sub) {
+        const myReport = await multiAgentCouncil.generateMrReport(req.user.sub, timeFilter);
+        if (!myReport || (myReport.mrId !== employeeId && myReport.userId !== employeeId)) {
           return forbidden("You can only view your own Multi-Agent Council report");
         }
-        return ok(report);
+        return ok(myReport);
       }
       const report = await multiAgentCouncil.generateMrReport(employeeId, timeFilter);
       if (!report) {
         return apiError("NOT_FOUND", "MR report could not be generated or MR not found", 404);
       }
+      if (teamAllowed && !teamAllowed.includes(report.mrId)) {
+        return forbidden("You can only view reports for your own team");
+      }
       return ok(report);
     }
 
-    // Return for current user if MR, or all MRs if Manager/Admin
     if (req.user.role === Role.MR) {
       const report = await multiAgentCouncil.generateMrReport(req.user.sub, timeFilter);
       return ok({ reports: report ? [report] : [] });
     }
 
-    const allReports = await multiAgentCouncil.generateAllMrReports(timeFilter);
+    const allReports = await multiAgentCouncil.generateAllMrReports(timeFilter, teamAllowed);
     return ok({
       totalMrs: allReports.length,
       timeFilter,
@@ -65,16 +63,4 @@ async function handler(req: AuthedRequest) {
   }
 }
 
-export const GET = withAuth(handler, [
-  Role.ADMIN,
-  Role.MD,
-  Role.NSM,
-  Role.ZSM,
-  Role.RM,
-  Role.ASM,
-  Role.MR,
-  Role.FINANCE,
-  Role.HR,
-  Role.MARKETING,
-  Role.WAREHOUSE,
-]);
+export const GET = withAuth(handler, [...MANAGER_ROLES, ...READ_ONLY_AUDIT_ROLES, Role.MR]);

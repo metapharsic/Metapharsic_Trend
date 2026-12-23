@@ -6,8 +6,8 @@ import { z } from "zod";
 
 const UpdateTerritorySchema = z.object({
   name: z.string().min(1).optional(),
-  region: z.string().min(1).optional(),
-  zone: z.string().min(1).optional(),
+  region: z.string().optional().nullable(),
+  zone: z.string().optional().nullable(),
 });
 
 async function updateTerritory(
@@ -23,12 +23,18 @@ async function updateTerritory(
     const parsed = UpdateTerritorySchema.safeParse(body);
     if (!parsed.success) return badRequest("Validation error", parsed.error.flatten());
 
-    if (parsed.data.name && parsed.data.name !== existing.name) {
-      const nameTaken = await db.territory.findUnique({ where: { name: parsed.data.name } });
+    const nextName = parsed.data.name?.trim() ?? existing.name;
+    if (nextName !== existing.name) {
+      const nameTaken = await db.territory.findUnique({ where: { name: nextName } });
       if (nameTaken) return badRequest("A territory with this name already exists");
     }
 
-    const territory = await db.territory.update({ where: { id }, data: parsed.data });
+    const updateData: { name?: string; region?: string; zone?: string } = {};
+    if (parsed.data.name !== undefined) updateData.name = nextName;
+    if (parsed.data.region !== undefined) updateData.region = parsed.data.region?.trim() || nextName;
+    if (parsed.data.zone !== undefined) updateData.zone = parsed.data.zone?.trim() || "Standalone";
+
+    const territory = await db.territory.update({ where: { id }, data: updateData });
     return ok({ territory });
   } catch (err) {
     console.error("[PUT /api/manager/territories/[id]]", err);

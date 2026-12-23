@@ -13,8 +13,8 @@ const AssignTerritorySchema = z.object({
 
 const CreateTerritorySchema = z.object({
   name: z.string().min(1, "Territory name is required"),
-  region: z.string().min(1, "Region name is required"),
-  zone: z.string().min(1, "Zone name is required"),
+  region: z.string().optional().nullable(),
+  zone: z.string().optional().nullable(),
   employeeId: z.string().uuid().nullable().optional(),
 });
 
@@ -97,18 +97,22 @@ async function createTerritory(req: AuthedRequest) {
     if (!parsed.success) return badRequest("Validation error", parsed.error.flatten());
 
     const { name, region, zone, employeeId } = parsed.data;
+    const trimmedName = name.trim();
+    // Standalone territory: never force-merge into a shared region.
+    const standaloneRegion = region?.trim() || trimmedName;
+    const standaloneZone = zone?.trim() || "Standalone";
 
     // Check if name is unique
-    const existing = await db.territory.findUnique({ where: { name } });
+    const existing = await db.territory.findUnique({ where: { name: trimmedName } });
     if (existing) {
       return badRequest("A territory with this name already exists");
     }
 
     const territory = await db.territory.create({
       data: {
-        name,
-        region,
-        zone,
+        name: trimmedName,
+        region: standaloneRegion,
+        zone: standaloneZone,
         employeeId: employeeId || null,
         ...(employeeId ? { employees: { connect: [{ id: employeeId }] } } : {}),
       },

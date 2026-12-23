@@ -6,10 +6,13 @@ import { SoftwareUpdateAgentsService } from "@/services/software-update-agents.s
 async function applySpecificCommit(req: AuthedRequest) {
   try {
     const body = await req.json().catch(() => ({}));
-    const commitRef = String(body?.commitRef || "origin/main").trim();
+    const commitRef = String(body?.commitRef || "").trim();
 
     if (!commitRef) {
       return badRequest("commitRef is required.");
+    }
+    if (!SoftwareUpdateAgentsService.isValidGitRef(commitRef)) {
+      return badRequest("Invalid commit reference format.");
     }
 
     const result = await SoftwareUpdateAgentsService.applySpecificCommit(commitRef);

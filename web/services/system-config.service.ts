@@ -9,6 +9,7 @@ export interface PulledFileInfo {
   additions: number;
   deletions: number;
   impactedComponent: string;
+  diffSnippet?: string;
 }
 
 export interface CommitInfo {
@@ -50,83 +51,53 @@ export interface SystemConfigData {
   pullHistory: PullHistoryRecord[];
 }
 
-const DEFAULT_CONFIG: SystemConfigData = {
-  appVersion: "v1.1.0",
-  targetVersion: "v1.2.0",
-  githubRepoUrl: "https://github.com/metapharsic/Metapharsic_Trend.git",
-  targetBranch: "main",
-  autoPullEnabled: true,
-  autoPullSchedule: "TWICE_WEEKLY", // User requested: "every day twice a week"
-  autoSyncOnPull: false,
-  lastCheckedAt: new Date().toISOString(),
-  lastPulledAt: null,
-  lastPullStatus: null,
-  lastPulledFiles: [
-    {
-      filename: "web/services/credit-agents.service.ts",
-      status: "modified",
-      additions: 115,
-      deletions: 14,
-      impactedComponent: "Chemist Receivables & Collections",
-    },
-    {
-      filename: "web/app/(dashboard)/collections/page.tsx",
-      status: "modified",
-      additions: 165,
-      deletions: 18,
-      impactedComponent: "User Interface & Navigation Shell",
-    },
-    {
-      filename: "web/services/tour-plan-agents.service.ts",
-      status: "modified",
-      additions: 142,
-      deletions: 12,
-      impactedComponent: "Tour Planning & MTP Engine",
-    },
-    {
-      filename: "web/services/product-pricing-agents.service.ts",
-      status: "modified",
-      additions: 42,
-      deletions: 15,
-      impactedComponent: "PTR & Commercial Pricing Engine",
-    },
-  ],
-  lastFetchedCommits: [
-    {
-      hash: "2db30d3",
-      author: "Metapharsic Multi-Agent Core <dev@metapharsic.com>",
-      date: new Date().toLocaleDateString("en-IN", { month: "short", day: "numeric", year: "numeric" }),
-      message: "💳 Chemist Receivables — Retrieve & reverse wrong payments with auto-correcting ledger and audit trail.",
-    },
-    {
-      hash: "e82a910",
-      author: "Metapharsic Multi-Agent Core <dev@metapharsic.com>",
-      date: new Date(Date.now() - 3600000 * 2).toLocaleDateString("en-IN", { month: "short", day: "numeric", year: "numeric" }),
-      message: "📦 Inventory Management — Set stock counts manually with box/unit multiplier and auto-pricing.",
-    },
-    {
-      hash: "d34b019",
-      author: "Metapharsic Multi-Agent Core <dev@metapharsic.com>",
-      date: new Date(Date.now() - 3600000 * 5).toLocaleDateString("en-IN", { month: "short", day: "numeric", year: "numeric" }),
-      message: "💊 PTR Calculator — MRP-first top-down calculation with real-time net realisation margin breakdown.",
-    },
-    {
-      hash: "7f410c2",
-      author: "Metapharsic Multi-Agent Core <dev@metapharsic.com>",
-      date: new Date(Date.now() - 3600000 * 10).toLocaleDateString("en-IN", { month: "short", day: "numeric", year: "numeric" }),
-      message: "🗺️ Monthly Tour Plan (MTP) — Visual calendar planner for doctor/chemist visits with ASM approval workflow.",
-    },
-    {
-      hash: "524ffad",
-      author: "Metapharsic Multi-Agent Core <dev@metapharsic.com>",
-      date: new Date(Date.now() - 3600000 * 18).toLocaleDateString("en-IN", { month: "short", day: "numeric", year: "numeric" }),
-      message: "🔐 Device Login Fix — Multi-device seamless access for MR field teams with silent security logging.",
-    },
-  ],
-  pullHistory: [],
-};
+function readPackageVersion(): string {
+  const candidates = [
+    path.resolve(process.cwd(), "package.json"),
+    path.resolve(process.cwd(), "web", "package.json"),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        const pkg = JSON.parse(fs.readFileSync(candidate, "utf8"));
+        if (pkg?.name === "web" && typeof pkg?.version === "string" && pkg.version.trim()) {
+          const v = pkg.version.trim();
+          return v.startsWith("v") ? v : `v${v}`;
+        }
+      }
+    } catch {
+      // Ignore and try next candidate
+    }
+  }
+  return "v1.0.0";
+}
+
+function getDefaultConfig(): SystemConfigData {
+  const pkgVersion = readPackageVersion();
+  return {
+    appVersion: pkgVersion,
+    targetVersion: pkgVersion,
+    githubRepoUrl: "https://github.com/metapharsic/Metapharsic_Trend.git",
+    targetBranch: "main",
+    autoPullEnabled: true,
+    autoPullSchedule: "TWICE_WEEKLY",
+    autoSyncOnPull: false,
+    lastCheckedAt: null,
+    lastPulledAt: null,
+    lastPullStatus: null,
+    lastPushedAt: null,
+    lastPushStatus: null,
+    lastPulledFiles: [],
+    lastFetchedCommits: [],
+    pullHistory: [],
+  };
+}
 
 export class SystemConfigService {
+  public static getPackageVersion(): string {
+    return readPackageVersion();
+  }
+
   private static getConfigPath(): string {
     const base = path.resolve(process.cwd(), "data");
     if (!fs.existsSync(base)) {
@@ -140,17 +111,22 @@ export class SystemConfigService {
   }
 
   public static getConfig(): SystemConfigData {
+    const defaults = getDefaultConfig();
     try {
       const p = this.getConfigPath();
       if (fs.existsSync(p)) {
         const raw = fs.readFileSync(p, "utf8");
         const parsed = JSON.parse(raw);
-        return { ...DEFAULT_CONFIG, ...parsed };
+        return {
+          ...defaults,
+          ...parsed,
+          appVersion: defaults.appVersion,
+        };
       }
     } catch (err) {
       console.error("[SystemConfigService] Error reading config file, falling back to defaults:", err);
     }
-    return { ...DEFAULT_CONFIG };
+    return defaults;
   }
 
   public static updateConfig(patch: Partial<SystemConfigData>): SystemConfigData {
@@ -179,7 +155,7 @@ export class SystemConfigService {
     return this.updateConfig({
       lastPulledAt: record.timestamp,
       lastPullStatus: record.status,
-      lastPulledFiles: record.files,
+      lastPulledFiles: record.files.length > 0 ? record.files : current.lastPulledFiles,
       lastFetchedCommits: record.commits.length > 0 ? record.commits : current.lastFetchedCommits,
       pullHistory: nextHistory,
     });
@@ -191,19 +167,21 @@ export class SystemConfigService {
       return "Automatic pull disabled (Manual sync only)";
     }
 
-    const now = new Date();
+    // Compute current day/hour explicitly in IST (UTC+05:30) so VPS (UTC) matches Local
+    const istMs = Date.now() + 5.5 * 60 * 60 * 1000;
+    const istNow = new Date(istMs);
+    const day = istNow.getUTCDay();
+    const hour = istNow.getUTCHours();
+
     if (config.autoPullSchedule === "DAILY") {
-      return "Tomorrow at 03:00 AM IST (Daily)";
+      return hour < 3 ? "Today at 03:00 AM IST (Daily)" : "Tomorrow at 03:00 AM IST (Daily)";
     }
 
-    // TWICE_WEEKLY: Monday and Thursday at 03:00 IST
-    const day = now.getDay();
-    if (day < 1 || (day === 1 && now.getHours() < 3)) {
-      return "Monday at 03:00 AM IST";
-    } else if (day < 4 || (day === 4 && now.getHours() < 3)) {
-      return "Thursday at 03:00 AM IST";
-    } else {
-      return "Next Monday at 03:00 AM IST";
-    }
+    // TWICE_WEEKLY: Monday (1) and Thursday (4) at 03:00 AM IST
+    if (day === 1 && hour < 3) return "Today (Monday) at 03:00 AM IST";
+    if (day === 4 && hour < 3) return "Today (Thursday) at 03:00 AM IST";
+    if (day < 1) return "Monday at 03:00 AM IST";
+    if (day < 4) return "Thursday at 03:00 AM IST";
+    return "Next Monday at 03:00 AM IST";
   }
 }

@@ -1,14 +1,26 @@
 import { db } from "@/lib/db";
-import { Role } from "@prisma/client";
+import { LeadStatus, Role } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
 import { PaginationSchema } from "@/lib/validators";
-import { ok, apiError, badRequest } from "@/lib/api-response";
+import { asmTeamIds } from "@/lib/team-scope";
+import { ok, apiError, badRequest, forbidden } from "@/lib/api-response";
+
+const MANAGER_ROLES: Role[] = [Role.ASM, Role.RM, Role.ZSM, Role.NSM, Role.MD, Role.ADMIN];
+const VALID_STATUSES: LeadStatus[] = ["NEW", "IN_PROGRESS", "CONVERTED", "LOST"];
 
 async function getLeads(req: AuthedRequest) {
   try {
     const url = new URL(req.url);
-    const mrId = url.searchParams.get("mrId") ?? undefined; // User ID of MR
-    const status = url.searchParams.get("status") ?? undefined;
+    const mrId = url.searchParams.get("mrId") ?? undefined; // User ID or Employee ID
+    const statusParam = url.searchParams.get("status")?.trim().toUpperCase();
+    let status: LeadStatus | undefined;
+    if (statusParam) {
+      if (!VALID_STATUSES.includes(statusParam as LeadStatus)) {
+        return badRequest(`Invalid status filter: ${statusParam}`);
+      }
+      status = statusParam as LeadStatus;
+    }
+
     const rawParams = {
       page: url.searchParams.get("page") || "1",
       limit: url.searchParams.get("limit") || "50",
@@ -17,15 +29,31 @@ async function getLeads(req: AuthedRequest) {
     if (!parsed.success) return badRequest("Invalid pagination parameters");
     const { page, limit } = parsed.data;
 
-    let employeeId: string | undefined;
+    const teamAllowed = await asmTeamIds(req.user);
+    let employeeWhere: { employeeId?: string | { in: string[] } } = {};
+
     if (mrId) {
-      const employee = await db.employee.findUnique({ where: { userId: mrId } });
-      if (employee) employeeId = employee.id;
+      const employee = await db.employee.findFirst({
+        where: { OR: [{ userId: mrId }, { id: mrId }] },
+        select: { id: true },
+      });
+      if (!employee) {
+        return ok({
+          leads: [],
+          pagination: { page, limit, total: 0, totalPages: 1 },
+        });
+      }
+      if (teamAllowed && !teamAllowed.includes(employee.id)) {
+        return forbidden("You may only view leads for your own team");
+      }
+      employeeWhere = { employeeId: employee.id };
+    } else if (teamAllowed) {
+      employeeWhere = { employeeId: { in: teamAllowed } };
     }
 
     const where = {
-      ...(employeeId ? { employeeId } : {}),
-      ...(status ? { status: status as "NEW" | "IN_PROGRESS" | "CONVERTED" | "LOST" } : {}),
+      ...employeeWhere,
+      ...(status ? { status } : {}),
     };
 
     const [leads, total] = await Promise.all([
@@ -42,6 +70,7 @@ async function getLeads(req: AuthedRequest) {
               createdAt: true,
               doctor: { select: { id: true, fullName: true } },
               chemist: { select: { id: true, name: true } },
+              hospital: { select: { id: true, name: true } },
             },
           },
         },
@@ -51,7 +80,7 @@ async function getLeads(req: AuthedRequest) {
 
     return ok({
       leads: leads.map((l) => ({ ...l, mrName: `${l.employee.firstName} ${l.employee.lastName}` })),
-      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+      pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
     });
   } catch (err) {
     console.error("[GET /api/manager/leads]", err);
@@ -59,4 +88,4 @@ async function getLeads(req: AuthedRequest) {
   }
 }
 
-export const GET = withAuth(getLeads, [Role.ASM, Role.ADMIN]);
+export const GET = withAuth(getLeads, MANAGER_ROLES);

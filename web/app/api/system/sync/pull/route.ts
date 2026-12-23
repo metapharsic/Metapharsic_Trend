@@ -5,7 +5,14 @@ import { SoftwareUpdateAgentsService } from "@/services/software-update-agents.s
 
 async function pullDataSync(req: AuthedRequest) {
   try {
-    const result = await SoftwareUpdateAgentsService.oneClickGetDataSync();
+    let pullDb = true;
+    try {
+      const body = await req.json();
+      if (body?.pullDb === false) pullDb = false;
+    } catch {
+      // Body may be empty
+    }
+    const result = await SoftwareUpdateAgentsService.oneClickGetDataSync({ pullDb });
     return ok({ result });
   } catch (err: unknown) {
     console.error("[POST /api/system/sync/pull]", err);

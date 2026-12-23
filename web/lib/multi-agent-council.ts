@@ -1,7 +1,8 @@
 import { db } from "./db";
 import { Role, OrderStatus, ExpenseStatus } from "@prisma/client";
-import { startOfUtcMonth } from "./date";
+import { startOfIstDay, startOfIstMonth, startOfUtcDay } from "./date";
 import { profitFor } from "./pricing";
+import { mergeEmployeeTerritories } from "./team-scope";
 
 export type AgentStatusType = "ONLINE_PASS" | "ONLINE_WARNING" | "ONLINE_ALERT" | "IDLE" | "ERROR";
 
@@ -89,28 +90,60 @@ export interface GranularMrReport {
     deliveredOrdersCount: number;
     pendingOrdersCount: number;
     cancelledOrdersCount: number;
-    invoicedRevenuePtr?: number;
     totalRevenuePts: number;
     totalRevenuePtr: number;
+    invoicedRevenuePtr?: number;
+    invoicedOrdersCount?: number;
     totalUnitsBooked: number;
+    medicineCategorySplit: {
+      company: {
+        ordersCount: number;
+        units: number;
+        freeUnits: number;
+        revenuePtr: number;
+        revenuePts: number;
+        invoicedRevenue: number;
+        grossProfit: number;
+        marginPct: number;
+      };
+      pcd: {
+        ordersCount: number;
+        units: number;
+        freeUnits: number;
+        revenuePtr: number;
+        revenuePts: number;
+        invoicedRevenue: number;
+        grossProfit: number;
+        marginPct: number;
+      };
+      mixedOrdersCount: number;
+    };
     skuBreakdown: Array<{
       productId: string;
       productName: string;
       sku: string;
+      inventoryScope: "COMPANY" | "PCD";
       units: number;
+      freeUnits: number;
       revenuePtr: number;
       revenuePts: number;
       grossMargin: number;
+      marginPct: number;
     }>;
     orders: Array<{
       id: string;
       chemistOrDoctorName: string;
       distributorName: string;
       status: string;
+      orderScope: "COMPANY" | "PCD" | "MIXED";
+      companyValue: number;
+      pcdValue: number;
       itemCount: number;
       totalUnits: number;
       totalPtrValue: number;
       createdAt: string;
+      invoiceNo?: string | null;
+      invoicedAmount?: number | null;
     }>;
     collections: {
       totalCollected: number;
@@ -280,12 +313,12 @@ export class MultiAgentCouncilService {
       warnings.push("Zero DCR visits logged by this MR.");
       recommendations.push("Ensure MR submits daily visits via mobile app.");
       score = 40;
-    } else if (avgCqs !== null && avgCqs < 6.0) {
-      warnings.push(`Average Call Quality Score (CQS) is low (${avgCqs}/10.0). Standard benchmark is >= 7.0.`);
+    } else if (avgCqs !== null && avgCqs < 60) {
+      warnings.push(`Average Call Quality Score (CQS) is low (${avgCqs}/100). Standard benchmark is >= 70/100.`);
       recommendations.push("Conduct coaching on core visual aid detailing and doctor engagement.");
       score -= 15;
     } else if (avgCqs !== null) {
-      findings.push(`Call Quality Score is strong (Average: ${avgCqs}/10.0).`);
+      findings.push(`Call Quality Score is strong (Average: ${avgCqs}/100).`);
     }
 
     const totalBoxesPlaced = visits.reduce((sum: number, v: any) => sum + (v.boxesPlaced || 0), 0);
@@ -379,21 +412,23 @@ export class MultiAgentCouncilService {
     let score = 100;
 
     const orders = mr.orders || [];
+    const activeOrders = orders.filter((o: any) => o.status !== OrderStatus.CANCELLED);
     const deliveredOrders = orders.filter((o: any) => o.status === OrderStatus.DELIVERED);
     const pendingOrders = orders.filter((o: any) => o.status === OrderStatus.PENDING);
     const cancelledOrders = orders.filter((o: any) => o.status === OrderStatus.CANCELLED);
 
     let totalRevenuePts = 0;
     let totalRevenuePtr = 0;
+    let invoicedRevenuePtr = 0;
+    let invoicedOrdersCount = 0;
     let totalUnits = 0;
 
     const skuMap = new Map<string, { name: string; sku: string; units: number; ptr: number; pts: number }>();
 
-    for (const ord of orders) {
+    for (const ord of activeOrders) {
+      let ordRev = 0;
       for (const item of ord.items || []) {
-        // Revenue and cost via lib/pricing -- the council used to read
-        // ptr || price for revenue and pts || 0 for cost, so it reported a
-        // different margin than the invoice screen for the same order.
+        // Revenue and cost via lib/pricing (single source of truth).
         const qty = item.quantity || 0;
         const line = profitFor([
           { quantity: qty, price: item.price, freeQty: item.freeQty, product: item.product },
@@ -404,6 +439,7 @@ export class MultiAgentCouncilService {
         totalUnits += qty;
         totalRevenuePtr += ptrVal;
         totalRevenuePts += ptsVal;
+        ordRev += ptrVal;
 
         const prodId = item.productId;
         const existing = skuMap.get(prodId) || {
@@ -417,6 +453,10 @@ export class MultiAgentCouncilService {
         existing.ptr += ptrVal;
         existing.pts += ptsVal;
         skuMap.set(prodId, existing);
+      }
+      if (ord.invoice) {
+        invoicedOrdersCount += 1;
+        invoicedRevenuePtr += Number(ord.invoice.grandTotal ?? ord.invoice.amount ?? ordRev);
       }
     }
 
@@ -456,6 +496,8 @@ export class MultiAgentCouncilService {
         cancelledOrders: cancelledOrders.length,
         totalRevenuePtr: Math.round(totalRevenuePtr),
         totalRevenuePts: Math.round(totalRevenuePts),
+        invoicedRevenuePtr: Math.round(invoicedRevenuePtr),
+        invoicedOrdersCount,
         totalUnits,
         distinctSkus: skuMap.size,
         totalCollections: Math.round(totalCollected),
@@ -484,14 +526,18 @@ export class MultiAgentCouncilService {
 
     findings.push(`Expense Audit: ${expenses.length} claims (Approved: ₹${Math.round(totalApprovedAmount).toLocaleString("en-IN")}, Pending: ${pendingExpenses.length}, Rejected: ${rejectedExpenses.length}).`);
 
-    // ROI Check: Expense to Sales ratio
+    // Expense % of Sales (cost ratio, not ROI)
     const expenseToSalesPercent = totalRevenuePtr > 0 ? (totalApprovedAmount / totalRevenuePtr) * 100 : 0;
-    if (totalRevenuePtr > 0 && expenseToSalesPercent > 20) {
-      warnings.push(`Expense-to-Sales ratio is elevated at ${expenseToSalesPercent.toFixed(1)}% (Standard target: < 15%).`);
+    if (totalRevenuePtr === 0 && totalApprovedAmount > 0) {
+      warnings.push(`₹${Math.round(totalApprovedAmount).toLocaleString("en-IN")} approved expenses with ₹0 booked sales in period.`);
+      recommendations.push("Align field expense claims with active secondary order booking.");
+      score -= 20;
+    } else if (totalRevenuePtr > 0 && expenseToSalesPercent > 20) {
+      warnings.push(`Expense % of Sales is elevated at ${expenseToSalesPercent.toFixed(1)}% (Standard target: < 15%).`);
       recommendations.push("Review daily allowance travel routes to optimize travel claims.");
       score -= 15;
     } else if (totalRevenuePtr > 0) {
-      findings.push(`Expense-to-Sales ROI is healthy at ${expenseToSalesPercent.toFixed(1)}%.`);
+      findings.push(`Expense % of Sales is healthy at ${expenseToSalesPercent.toFixed(1)}%.`);
     }
 
     const attendances = mr.attendances || [];
@@ -533,30 +579,35 @@ export class MultiAgentCouncilService {
     const recommendations: string[] = [];
     let score = 100;
 
-    findings.push("Mobile App Client: Expo React Native synchronization queue connected.");
-
+    const openSessions = (mr.attendances || []).filter((a: any) => a.checkIn && !a.checkOut).length;
     if (mr.user.deviceUuid) {
       findings.push(`Device security binding active (UUID: ${mr.user.deviceUuid.slice(0, 12)}...)`);
     } else {
-      findings.push("Device pending initial pairing upon next mobile app authentication.");
+      warnings.push("No mobile device UUID bound yet.");
+      recommendations.push("Complete initial mobile app login to bind representative device.");
+      score -= 15;
     }
-
-    findings.push("Offline SQLite transaction replication engine: Synced & Ready.");
+    if (openSessions > 1) {
+      warnings.push(`${openSessions} unclosed attendance check-in sessions found.`);
+      score -= 10;
+    }
+    findings.push(`Location telemetry logs verified: ${(mr.locationLogs || []).length} pings.`);
 
     const execTime = Math.round(performance.now() - t0);
-    const status: AgentStatusType = "ONLINE_PASS";
+    const status: AgentStatusType = score >= 85 ? "ONLINE_PASS" : score >= 60 ? "ONLINE_WARNING" : "ONLINE_ALERT";
 
     return {
       agentCode: "MOBILE_OFFLINE_AGENT",
       agentName: "Mobile Offline & Sync Agent",
-      domain: "Expo Client, SQLite Local Queue, Offline Reconciliation & Sync",
+      domain: "Device Binding, Attendance Check-Out Hygiene & Telemetry",
       status,
-      statusLabel: "MOBILE CLIENT SYNC HEALTHY",
+      statusLabel: status === "ONLINE_PASS" ? "MOBILE CLIENT SYNC HEALTHY" : "DEVICE / SESSION CHECK NEEDED",
       executionTimeMs: execTime,
-      score,
+      score: Math.max(score, 0),
       metrics: {
         deviceBound: !!mr.user.deviceUuid,
-        offlineSyncEngine: "ACTIVE",
+        openAttendanceSessions: openSessions,
+        offlineSyncEngine: "ADVISORY",
       },
       findings,
       warnings,
@@ -623,9 +674,24 @@ export class MultiAgentCouncilService {
     const recommendations: string[] = [];
     let score = 100;
 
-    // Verify CLAUDE.md rule 1: Scoping consistency
-    findings.push(`Verified CLAUDE.md scoping rule: All visits (${mr.visits?.length || 0}) and orders (${mr.orders?.length || 0}) rigorously verified with explicit employeeId='${mr.id}'.`);
-    findings.push("Cross-module verification: Scoping consistent across visits, orders, expenses, and ledgers.");
+    // Real data integrity checks: missing phone, missing territories, uninvoiced delivered orders
+    const mergedTerrs = mergeEmployeeTerritories(mr);
+    if (!mr.phone || !mr.phone.trim()) {
+      warnings.push("MR profile is missing a contact phone number (blocks WhatsApp dispatch).");
+      score -= 15;
+    }
+    if (mergedTerrs.length === 0) {
+      warnings.push("MR has zero assigned territories (primary or shared).");
+      score -= 20;
+    }
+    const deliveredWithoutInvoice = (mr.orders || []).filter(
+      (o: any) => o.status === OrderStatus.DELIVERED && !o.invoice
+    ).length;
+    if (deliveredWithoutInvoice > 0) {
+      warnings.push(`${deliveredWithoutInvoice} delivered order(s) have no raised GST invoice.`);
+      score -= Math.min(deliveredWithoutInvoice * 5, 15);
+    }
+    findings.push(`Verified employeeId='${mr.id}' scoping across ${mr.visits?.length || 0} visits, ${mr.orders?.length || 0} orders, and ${mergedTerrs.length} territory/territories.`);
 
     // Compute composite council score
     const totalScore = agentResults.reduce((sum, a) => sum + a.score, 0) + score;
@@ -688,26 +754,32 @@ export class MultiAgentCouncilService {
     if (timeFilter?.period) {
       const now = new Date();
       if (timeFilter.period === "daily") {
-        filterStart = timeFilter.startDate ? new Date(timeFilter.startDate) : new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
-        filterEnd = timeFilter.endDate ? new Date(timeFilter.endDate) : new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
-        periodLabel = `Today (${filterStart.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })})`;
+        filterStart = timeFilter.startDate ? new Date(timeFilter.startDate) : startOfIstDay(now);
+        filterEnd = timeFilter.endDate ? new Date(timeFilter.endDate) : new Date(filterStart.getTime() + 24 * 60 * 60 * 1000 - 1);
+        periodLabel = `Today (${filterStart.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" })})`;
       } else if (timeFilter.period === "weekly") {
-        filterStart = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+        filterStart = new Date(startOfIstDay(now).getTime() - 6 * 24 * 60 * 60 * 1000);
         filterEnd = now;
-        periodLabel = `Past 7 Days (${filterStart.toLocaleDateString("en-IN", { day: "2-digit", month: "short" })} – ${filterEnd.toLocaleDateString("en-IN", { day: "2-digit", month: "short" })})`;
+        periodLabel = `Past 7 Days (${filterStart.toLocaleDateString("en-IN", { day: "2-digit", month: "short", timeZone: "Asia/Kolkata" })} – ${filterEnd.toLocaleDateString("en-IN", { day: "2-digit", month: "short", timeZone: "Asia/Kolkata" })})`;
       } else if (timeFilter.period === "monthly") {
-        filterStart = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0);
+        filterStart = startOfIstMonth(now);
         filterEnd = now;
-        periodLabel = `Month-to-Date (${filterStart.toLocaleDateString("en-IN", { month: "long", year: "numeric" })})`;
+        periodLabel = `Month-to-Date (${filterStart.toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "Asia/Kolkata" })})`;
       } else if (timeFilter.period === "custom" && timeFilter.startDate && timeFilter.endDate) {
         filterStart = new Date(timeFilter.startDate);
         filterEnd = new Date(timeFilter.endDate);
+        if (typeof timeFilter.endDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(timeFilter.endDate)) {
+          filterEnd = new Date(`${timeFilter.endDate}T23:59:59.999Z`);
+        }
         periodLabel = `Custom Range (${filterStart.toLocaleDateString("en-IN", { day: "2-digit", month: "short" })} – ${filterEnd.toLocaleDateString("en-IN", { day: "2-digit", month: "short" })})`;
       }
     }
 
     const dateFilterCreatedAt = filterStart && filterEnd ? { gte: filterStart, lte: filterEnd } : undefined;
-    const dateFilterDate = filterStart && filterEnd ? { gte: filterStart, lte: filterEnd } : undefined;
+    const dateFilterDate =
+      filterStart && filterEnd
+        ? { gte: startOfUtcDay(filterStart), lte: startOfUtcDay(filterEnd) }
+        : undefined;
 
     const mr = await db.employee.findFirst({
       where: {
@@ -717,7 +789,8 @@ export class MultiAgentCouncilService {
       include: {
         user: true,
         territories: true,
-        manager: true,
+        assignedTerritories: true,
+        manager: { include: { user: { select: { email: true } } } },
         visits: {
           where: dateFilterCreatedAt ? { createdAt: dateFilterCreatedAt } : undefined,
           include: {
@@ -735,6 +808,7 @@ export class MultiAgentCouncilService {
             chemist: true,
             doctor: true,
             distributor: true,
+            invoice: { select: { id: true, invoiceNo: true, amount: true, grandTotal: true, paid: true } },
             items: { include: { product: true } },
           },
           orderBy: { createdAt: "desc" },
@@ -744,12 +818,13 @@ export class MultiAgentCouncilService {
           orderBy: { createdAt: "desc" },
         },
         tourPlans: {
+          where: dateFilterDate ? { month: { gte: new Date(Date.UTC(filterStart!.getUTCFullYear(), filterStart!.getUTCMonth(), 1)), lte: filterEnd! } } : undefined,
           include: { days: { include: { territory: true, plannedDoctor: true } } },
         },
         locationLogs: {
           where: dateFilterCreatedAt ? { recordedAt: dateFilterCreatedAt } : undefined,
           orderBy: { recordedAt: "desc" },
-          take: 100,
+          take: 500,
         },
         attendances: {
           where: dateFilterDate ? { date: dateFilterDate } : undefined,
@@ -768,6 +843,15 @@ export class MultiAgentCouncilService {
     });
 
     if (!mr) return null;
+
+    // Count all mocked GPS logs accurately without being capped by take: 500
+    const totalMockedLogsCount = await db.locationLog.count({
+      where: {
+        employeeId: mr.id,
+        isMocked: true,
+        ...(dateFilterCreatedAt ? { recordedAt: dateFilterCreatedAt } : {}),
+      },
+    });
 
     // Run agents in parallel/pipeline
     const authResult = await this.evaluateRoleAuth(mr);
@@ -822,21 +906,26 @@ export class MultiAgentCouncilService {
         purpose: v.purpose,
       }));
 
-    // Granular Chemist-Wise Calls
+    // Granular Chemist-Wise Calls (attribute each chemist's period POB once to avoid multi-visit double-counting)
+    const attributedChemists = new Set<string>();
+    const activeOrders = (mr.orders || []).filter((o) => o.status !== OrderStatus.CANCELLED);
     const chemistWiseVisits = (mr.visits || [])
       .filter((v) => v.chemist)
       .map((v) => {
-        // Find associated POB orders booked for this chemist
-        const chemOrders = (mr.orders || []).filter((o) => o.chemistId === v.chemistId);
-        const pobVal = chemOrders.reduce(
-          (sum, o) =>
-            sum +
-            (o.items || []).reduce(
-              (iSum, it) => iSum + Number(it.product?.ptr || it.price || 0) * it.quantity,
-              0
-            ),
-          0
-        );
+        let pobVal = 0;
+        if (v.chemistId && !attributedChemists.has(v.chemistId)) {
+          attributedChemists.add(v.chemistId);
+          const chemOrders = activeOrders.filter((o) => o.chemistId === v.chemistId);
+          pobVal = chemOrders.reduce(
+            (sum, o) =>
+              sum +
+              (o.items || []).reduce(
+                (iSum, it) => iSum + profitFor([{ quantity: it.quantity || 0, price: it.price, freeQty: it.freeQty, product: it.product }]).revenue,
+                0
+              ),
+            0
+          );
+        }
         return {
           id: v.id,
           chemistName: v.chemist?.name || "Chemist",
@@ -848,54 +937,159 @@ export class MultiAgentCouncilService {
         };
       });
 
-    // Compute Granular SKU Breakdown
-    const skuMap = new Map<string, { productId: string; productName: string; sku: string; units: number; revenuePtr: number; revenuePts: number }>();
-    for (const ord of mr.orders || []) {
+    // Compute Granular SKU Breakdown + OUR vs PCD Split (exclude CANCELLED orders)
+    const skuMap = new Map<
+      string,
+      {
+        productId: string;
+        productName: string;
+        sku: string;
+        inventoryScope: "COMPANY" | "PCD";
+        units: number;
+        freeUnits: number;
+        revenuePtr: number;
+        revenuePts: number;
+      }
+    >();
+
+    const catCompany = { ordersCount: 0, units: 0, freeUnits: 0, revenuePtr: 0, revenuePts: 0, invoicedRevenue: 0 };
+    const catPcd = { ordersCount: 0, units: 0, freeUnits: 0, revenuePtr: 0, revenuePts: 0, invoicedRevenue: 0 };
+    let mixedOrdersCount = 0;
+
+    for (const ord of activeOrders) {
+      let hasComp = false;
+      let hasPcd = false;
+      const isInvoiced = Boolean(ord.invoice);
       for (const item of ord.items || []) {
         const prodId = item.productId;
+        const itemScope: "COMPANY" | "PCD" = item.product?.inventoryScope === "PCD" ? "PCD" : "COMPANY";
         const qty = item.quantity || 0;
-        // Same single source of truth as the commercial agent above.
+        const freeQty = item.freeQty || 0;
         const line = profitFor([
-          { quantity: qty, price: item.price, freeQty: item.freeQty, product: item.product },
+          { quantity: qty, price: item.price, freeQty, product: item.product },
         ]);
         const ptrVal = line.revenue;
         const ptsVal = line.cost;
+
+        if (itemScope === "PCD") {
+          hasPcd = true;
+          catPcd.units += qty;
+          catPcd.freeUnits += freeQty;
+          catPcd.revenuePtr += ptrVal;
+          catPcd.revenuePts += ptsVal;
+          if (isInvoiced) catPcd.invoicedRevenue += ptrVal;
+        } else {
+          hasComp = true;
+          catCompany.units += qty;
+          catCompany.freeUnits += freeQty;
+          catCompany.revenuePtr += ptrVal;
+          catCompany.revenuePts += ptsVal;
+          if (isInvoiced) catCompany.invoicedRevenue += ptrVal;
+        }
 
         const curr = skuMap.get(prodId) || {
           productId: prodId,
           productName: item.product?.name || "Product",
           sku: item.product?.sku || "SKU",
+          inventoryScope: itemScope,
           units: 0,
+          freeUnits: 0,
           revenuePtr: 0,
           revenuePts: 0,
         };
         curr.units += qty;
+        curr.freeUnits += freeQty;
         curr.revenuePtr += ptrVal;
         curr.revenuePts += ptsVal;
         skuMap.set(prodId, curr);
       }
+      if (hasComp) catCompany.ordersCount += 1;
+      if (hasPcd) catPcd.ordersCount += 1;
+      if (hasComp && hasPcd) mixedOrdersCount += 1;
     }
 
-    const skuBreakdown = Array.from(skuMap.values()).map((s) => ({
-      ...s,
-      grossMargin: s.revenuePtr - s.revenuePts,
-    })).sort((a, b) => b.revenuePtr - a.revenuePtr);
+    const medicineCategorySplit = {
+      company: {
+        ordersCount: catCompany.ordersCount,
+        units: catCompany.units,
+        freeUnits: catCompany.freeUnits,
+        revenuePtr: Math.round(catCompany.revenuePtr),
+        revenuePts: Math.round(catCompany.revenuePts),
+        invoicedRevenue: Math.round(catCompany.invoicedRevenue),
+        grossProfit: Math.round(catCompany.revenuePtr - catCompany.revenuePts),
+        marginPct: catCompany.revenuePtr > 0 ? Math.round(((catCompany.revenuePtr - catCompany.revenuePts) / catCompany.revenuePtr) * 1000) / 10 : 0,
+      },
+      pcd: {
+        ordersCount: catPcd.ordersCount,
+        units: catPcd.units,
+        freeUnits: catPcd.freeUnits,
+        revenuePtr: Math.round(catPcd.revenuePtr),
+        revenuePts: Math.round(catPcd.revenuePts),
+        invoicedRevenue: Math.round(catPcd.invoicedRevenue),
+        grossProfit: Math.round(catPcd.revenuePtr - catPcd.revenuePts),
+        marginPct: catPcd.revenuePtr > 0 ? Math.round(((catPcd.revenuePtr - catPcd.revenuePts) / catPcd.revenuePtr) * 1000) / 10 : 0,
+      },
+      mixedOrdersCount,
+    };
 
-    // Compute Granular Orders List
+    const skuBreakdown = Array.from(skuMap.values()).map((s) => {
+      const gm = s.revenuePtr - s.revenuePts;
+      return {
+        ...s,
+        grossMargin: gm,
+        marginPct: s.revenuePtr > 0 ? Math.round((gm / s.revenuePtr) * 1000) / 10 : 0,
+      };
+    }).sort((a, b) => b.revenuePtr - a.revenuePtr);
+
+    // Compute Granular Orders List (aligned with profitFor() billed values + OUR/PCD split)
     const ordersList = (mr.orders || []).map((o) => {
-      const ptrTotal = (o.items || []).reduce((sum, it) => sum + Number(it.product?.ptr || it.price || 0) * it.quantity, 0);
+      let compVal = 0;
+      let pcdVal = 0;
+      let hasComp = false;
+      let hasPcd = false;
+      for (const it of o.items || []) {
+        const rev = profitFor([{ quantity: it.quantity || 0, price: it.price, freeQty: it.freeQty, product: it.product }]).revenue;
+        if (it.product?.inventoryScope === "PCD") {
+          hasPcd = true;
+          pcdVal += rev;
+        } else {
+          hasComp = true;
+          compVal += rev;
+        }
+      }
       const unitsTotal = (o.items || []).reduce((sum, it) => sum + it.quantity, 0);
+      const orderScope: "COMPANY" | "PCD" | "MIXED" = hasComp && hasPcd ? "MIXED" : hasPcd ? "PCD" : "COMPANY";
       return {
         id: o.id,
         chemistOrDoctorName: o.chemist?.name || o.doctor?.fullName || "Direct Order",
         distributorName: o.distributor?.name || "Direct Distributor",
         status: o.status,
+        orderScope,
+        companyValue: Math.round(compVal),
+        pcdValue: Math.round(pcdVal),
         itemCount: o.items?.length || 0,
         totalUnits: unitsTotal,
-        totalPtrValue: Math.round(ptrTotal),
+        totalPtrValue: Math.round(compVal + pcdVal),
         createdAt: o.createdAt.toISOString(),
+        invoiceNo: o.invoice?.invoiceNo ?? null,
+        invoicedAmount: o.invoice ? Math.round(Number(o.invoice.grandTotal ?? o.invoice.amount ?? 0)) : null,
       };
     });
+
+    // Real double-entry ledger balance check across this MR's invoices (never hardcoded)
+    const mrInvoiceIds = activeOrders.map((o) => o.invoice?.id).filter(Boolean) as string[];
+    let ledgerBalanceAuditStatus: "BALANCED" | "AUDIT_REQUIRED" = "BALANCED";
+    if (mrInvoiceIds.length > 0) {
+      const entriesAgg = await db.ledgerEntry.aggregate({
+        where: { transaction: { sourceType: "INVOICE", sourceId: { in: mrInvoiceIds } } },
+        _sum: { debit: true, credit: true },
+      });
+      const dSum = Number(entriesAgg._sum.debit ?? 0);
+      const cSum = Number(entriesAgg._sum.credit ?? 0);
+      if (Math.abs(dSum - cSum) > 0.05) {
+        ledgerBalanceAuditStatus = "AUDIT_REQUIRED";
+      }
+    }
 
     const docVisitsCount = (mr.visits || []).filter((v) => v.doctorId).length;
     const chemVisitsCount = (mr.visits || []).filter((v) => v.chemistId).length;
@@ -910,7 +1104,7 @@ export class MultiAgentCouncilService {
       id: c.id,
       chemistName: c.chemist?.name || "Direct Chemist",
       amount: Number(c.amount || 0),
-      receiptNo: (c as any).receiptNo || (c as any).refNo || null,
+      receiptNo: c.refNumber || null,
       date: c.createdAt.toISOString(),
     }));
 
@@ -946,8 +1140,10 @@ export class MultiAgentCouncilService {
       email: mr.user.email,
       phone: mr.phone,
       role: mr.user.role,
-      manager: mr.manager ? { id: mr.manager.id, name: `${mr.manager.firstName} ${mr.manager.lastName}`, email: "" } : null,
-      territories: mr.territories.map((t) => ({ id: t.id, name: t.name, region: t.region, zone: t.zone })),
+      manager: mr.manager
+        ? { id: mr.manager.id, name: `${mr.manager.firstName} ${mr.manager.lastName}`, email: mr.manager.user?.email || "" }
+        : null,
+      territories: mergeEmployeeTerritories(mr).map((t) => ({ id: t.id, name: t.name, region: t.region, zone: t.zone })),
       deviceUuid: mr.user.deviceUuid,
       isActive: mr.user.isActive,
       generatedAt: new Date().toISOString(),
@@ -981,7 +1177,10 @@ export class MultiAgentCouncilService {
         cancelledOrdersCount: mr.orders.filter((o) => o.status === OrderStatus.CANCELLED).length,
         totalRevenuePts,
         totalRevenuePtr,
+        invoicedRevenuePtr: commercialResult.metrics.invoicedRevenuePtr || 0,
+        invoicedOrdersCount: commercialResult.metrics.invoicedOrdersCount || 0,
         totalUnitsBooked: commercialResult.metrics.totalUnits || 0,
+        medicineCategorySplit,
         skuBreakdown,
         orders: ordersList,
         collections: {
@@ -996,8 +1195,13 @@ export class MultiAgentCouncilService {
         approvedTourPlansCount: mr.tourPlans.filter((t) => t.status === "APPROVED").length,
         plannedDaysCount: mr.tourPlans.reduce((sum, tp) => sum + (tp.days?.length || 0), 0),
         locationLogsCount: mr.locationLogs.length,
-        gpsMockFlagsCount: mr.locationLogs.filter((l) => l.isMocked).length,
-        geofenceCompliancePercent: mr.visits.length > 0 ? Math.round(((mr.visits.length - mr.visits.filter((v) => v.anomalyFlag).length) / mr.visits.length) * 100) : 100,
+        gpsMockFlagsCount: totalMockedLogsCount,
+        geofenceCompliancePercent:
+          totalMockedLogsCount > 0
+            ? Math.max(0, Math.min(100, 100 - totalMockedLogsCount * 10))
+            : mr.visits.length > 0
+            ? Math.round(((mr.visits.length - mr.visits.filter((v) => v.anomalyFlag).length) / mr.visits.length) * 100)
+            : 100,
       },
 
       expenseHrmsSummary: {
@@ -1006,7 +1210,7 @@ export class MultiAgentCouncilService {
         totalExpensesPending: mr.expenses.filter((e) => [ExpenseStatus.PENDING_ASM, ExpenseStatus.PENDING_RM, ExpenseStatus.PENDING_FINANCE, ExpenseStatus.DRAFT].includes(e.status as any)).reduce((sum, e) => sum + Number(e.amount), 0),
         totalExpensesRejected: mr.expenses.filter((e) => e.status === ExpenseStatus.REJECTED).reduce((sum, e) => sum + Number(e.amount), 0),
         expenseToSalesRoiPercent: expenseResult.metrics.expenseToSalesPercent || 0,
-        attendanceDaysLogged: mr.attendances.length,
+        attendanceDaysLogged: new Set((mr.attendances || []).map((a) => a.date.toISOString().slice(0, 10))).size,
         claimsCount: mr.claims.length,
         attendanceDetails,
         expensesList,
@@ -1019,7 +1223,7 @@ export class MultiAgentCouncilService {
         fieldExpenses: financeResult.metrics.fieldExpenses || 0,
         netTerritoryContribution: financeResult.metrics.netTerritoryContribution || 0,
         netMarginPercent: financeResult.metrics.netMarginPercent || 0,
-        ledgerBalanceAuditStatus: "BALANCED",
+        ledgerBalanceAuditStatus,
       },
 
       councilEvaluation: {
@@ -1029,21 +1233,21 @@ export class MultiAgentCouncilService {
     };
   }
 
-  // Master Orchestrator: Generate Reports for ALL MRs in Database with Time Range Filtering
+  // Master Orchestrator: Generate Reports for ALL (or scoped) MRs with bounded parallelism
   async generateAllMrReports(
-    timeFilter?: { period?: "daily" | "weekly" | "monthly" | "custom" | "all"; startDate?: Date | string; endDate?: Date | string }
+    timeFilter?: { period?: "daily" | "weekly" | "monthly" | "custom" | "all"; startDate?: Date | string; endDate?: Date | string },
+    employeeIds?: string[] | null
   ): Promise<GranularMrReport[]> {
     const mrs = await db.employee.findMany({
-      where: { user: { role: Role.MR } },
+      where: {
+        user: { role: Role.MR },
+        ...(employeeIds ? { id: { in: employeeIds } } : {}),
+      },
       select: { id: true },
     });
 
-    const reports: GranularMrReport[] = [];
-    for (const mr of mrs) {
-      const rep = await this.generateMrReport(mr.id, timeFilter);
-      if (rep) reports.push(rep);
-    }
-    return reports;
+    const settled = await Promise.all(mrs.map((mr) => this.generateMrReport(mr.id, timeFilter)));
+    return settled.filter((r): r is GranularMrReport => r !== null);
   }
 }
 

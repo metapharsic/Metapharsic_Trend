@@ -9,7 +9,13 @@ const UpdateConfigSchema = z.object({
   autoPullEnabled: z.boolean().optional(),
   autoPullSchedule: z.enum(["TWICE_WEEKLY", "DAILY", "OFF"]).optional(),
   autoSyncOnPull: z.boolean().optional(),
-  targetBranch: z.string().min(1).optional(),
+  targetBranch: z
+    .string()
+    .min(1)
+    .max(100)
+    .regex(/^[a-zA-Z0-9._\-\/]+$/, "Invalid branch name")
+    .refine((v) => !v.startsWith("-") && !v.includes("..") && !v.endsWith(".lock"), "Unsafe branch name")
+    .optional(),
 });
 
 async function getSystemConfig(req: AuthedRequest) {

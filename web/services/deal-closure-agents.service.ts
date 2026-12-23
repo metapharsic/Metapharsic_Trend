@@ -301,10 +301,12 @@ export class DealClosureAgentsService {
     const latestInvoice = [...invoices].sort(
       (a, b) => b.createdAt.getTime() - a.createdAt.getTime()
     )[0];
+    const unpaidInvoicesCount = invoices.filter((inv) => !inv.paid).length;
 
     return {
       matchedOrdersCount,
       matchedInvoicesCount,
+      unpaidInvoicesCount,
       totalInvoicedValue,
       lastInvoiceNo: latestInvoice?.invoiceNo || null,
       lastInvoiceDate: latestInvoice ? latestInvoice.createdAt.toISOString() : null,
@@ -326,6 +328,7 @@ export class DealClosureAgentsService {
     priorityRank: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW",
     dealStage: string,
     hasPriorInvoices: boolean,
+    hasUnpaidInvoices: boolean,
     hasLeadRecord: boolean,
     leadStatus?: string | null
   ): {
@@ -335,9 +338,10 @@ export class DealClosureAgentsService {
   } {
     const raw = mrComments.toLowerCase();
 
-    // Categorization
+    // Categorization: prefer real unpaid invoice flag over keyword guessing
     let commercialCategory: "NEW_ACCOUNT_CONVERSION" | "REPEAT_REPLENISHMENT" | "PAYMENT_RECOVERY_REORDER";
     if (
+      hasUnpaidInvoices ||
       objections.some((o) => o.includes("Payment") || o.includes("Credit")) ||
       raw.includes("payment followup") ||
       raw.includes("pay next week")
@@ -347,6 +351,22 @@ export class DealClosureAgentsService {
       commercialCategory = "REPEAT_REPLENISHMENT";
     } else {
       commercialCategory = "NEW_ACCOUNT_CONVERSION";
+    }
+
+    // Closed/lost or already-converted leads must not re-enter the "close this week" queue
+    if (leadStatus === "LOST") {
+      return {
+        canCloseThisWeek: false,
+        commercialCategory,
+        closeThisWeekReason: "Lead marked Lost — excluded from active weekly closing queue.",
+      };
+    }
+    if (leadStatus === "CONVERTED") {
+      return {
+        canCloseThisWeek: false,
+        commercialCategory,
+        closeThisWeekReason: "Already converted — track replenishment in Orders & Receivables.",
+      };
     }
 
     // Week closure triggers
@@ -365,7 +385,7 @@ export class DealClosureAgentsService {
       raw.includes("promotion");
 
     const isHighIntent = probability >= 60 || priorityRank === "CRITICAL" || priorityRank === "HIGH";
-    const isLeadActive = hasLeadRecord && (leadStatus === "NEW" || leadStatus === "IN_PROGRESS" || leadStatus === "CONVERTED");
+    const isLeadActive = hasLeadRecord && (leadStatus === "NEW" || leadStatus === "IN_PROGRESS");
 
     const canCloseThisWeek = (isHighIntent && (hasWeekKeywords || isLeadActive)) || probability >= 75;
 
@@ -377,7 +397,7 @@ export class DealClosureAgentsService {
     } else if (commercialCategory === "REPEAT_REPLENISHMENT") {
       closeThisWeekReason = "Existing Billing Account: Depleting stock observed. Re-book replenishment order this week.";
     } else {
-      closeThisWeekReason = "Payment Collection & Re-order: Collect promised dues to release fresh delivery this week.";
+      closeThisWeekReason = "Payment Collection & Re-order: Collect open invoice dues to release fresh delivery this week.";
     }
 
     return {
@@ -389,17 +409,23 @@ export class DealClosureAgentsService {
 
   /**
    * MULTI-AGENT COUNCIL ORCHESTRATOR
-   * Processes all visits and reconciles commercial orders/invoices in parallel.
+   * Processes visits, deduplicates per target account, and reconciles scoped orders/invoices.
    */
   public static async analyzeDealClosures(params: {
     startDate?: Date;
     endDate?: Date;
     employeeId?: string;
+    employeeIds?: string[];
     targetType?: string;
     canCloseThisWeekOnly?: boolean;
     limit?: number;
   }): Promise<DealClosureSummary> {
     const t0 = Date.now();
+    const empFilter = params.employeeId
+      ? { employeeId: params.employeeId }
+      : params.employeeIds
+      ? { employeeId: { in: params.employeeIds } }
+      : {};
 
     // 1. Fetch visits with relationships
     const visits = await db.visit.findMany({
@@ -407,7 +433,7 @@ export class DealClosureAgentsService {
         ...(params.startDate || params.endDate
           ? { createdAt: { gte: params.startDate, lt: params.endDate } }
           : {}),
-        ...(params.employeeId ? { employeeId: params.employeeId } : {}),
+        ...empFilter,
         ...(params.targetType === "DOCTOR" ? { doctorId: { not: null } } : {}),
         ...(params.targetType === "CHEMIST" ? { chemistId: { not: null } } : {}),
         ...(params.targetType === "HOSPITAL" ? { hospitalId: { not: null } } : {}),
@@ -457,14 +483,30 @@ export class DealClosureAgentsService {
 
     const tMining = Date.now();
 
-    // 2. Agent 4: Reconcile Orders and Invoices from Database
-    const orders = await db.order.findMany({
-      include: {
-        invoice: {
-          select: { invoiceNo: true, amount: true, paid: true, createdAt: true },
-        },
-      },
-    });
+    // 2. Agent 4: Reconcile SCOPED, non-cancelled Orders and Invoices for visited accounts
+    const visitedChemistIds = Array.from(new Set(visits.map((v) => v.chemistId).filter(Boolean) as string[]));
+    const visitedDoctorIds = Array.from(new Set(visits.map((v) => v.doctorId).filter(Boolean) as string[]));
+    const orderOr: Array<{ chemistId?: { in: string[] }; doctorId?: { in: string[] } }> = [];
+    if (visitedChemistIds.length > 0) orderOr.push({ chemistId: { in: visitedChemistIds } });
+    if (visitedDoctorIds.length > 0) orderOr.push({ doctorId: { in: visitedDoctorIds } });
+
+    const orders = orderOr.length > 0
+      ? await db.order.findMany({
+          where: {
+            ...empFilter,
+            status: { not: "CANCELLED" },
+            OR: orderOr,
+            ...(params.startDate || params.endDate
+              ? { createdAt: { gte: params.startDate, lt: params.endDate } }
+              : {}),
+          },
+          include: {
+            invoice: {
+              select: { invoiceNo: true, amount: true, grandTotal: true, paid: true, createdAt: true },
+            },
+          },
+        })
+      : [];
 
     const ordersByChemist = new Map<string, typeof orders>();
     const ordersByDoctor = new Map<string, typeof orders>();
@@ -483,8 +525,25 @@ export class DealClosureAgentsService {
 
     const tReconciliation = Date.now();
 
-    // 3. Parallel multi-worker analysis across all visits
-    const opportunities: DealOpportunity[] = visits.map((v) => {
+    // 3. Deduplicate by target account (visits are sorted newest-first, so first occurrence is latest touchpoint)
+    const latestVisitsByTarget = new Map<string, typeof visits[number]>();
+    for (const v of visits) {
+      const targetKey = v.doctorId
+        ? `DOCTOR:${v.doctorId}`
+        : v.chemistId
+        ? `CHEMIST:${v.chemistId}`
+        : v.hospitalId
+        ? `HOSPITAL:${v.hospitalId}`
+        : `VISIT:${v.id}`;
+      if (!latestVisitsByTarget.has(targetKey)) {
+        latestVisitsByTarget.set(targetKey, v);
+      }
+    }
+
+    const dedupedVisits = Array.from(latestVisitsByTarget.values());
+
+    // 4. Parallel multi-worker analysis across unique target accounts
+    const opportunities: DealOpportunity[] = dedupedVisits.map((v) => {
       const targetType: "DOCTOR" | "CHEMIST" | "HOSPITAL" = v.doctorId
         ? "DOCTOR"
         : v.chemistId
@@ -501,11 +560,18 @@ export class DealClosureAgentsService {
         mergeEmployeeTerritories(v.employee)[0]?.name ||
         "General";
 
-      const mrComments = v.feedback || v.lead?.details || "";
+      const combinedText = [v.feedback, v.lead?.details, v.purpose, v.lead?.followUpAction]
+        .filter((s) => Boolean(s && s.trim()))
+        .join(" | ");
+      const mrComments = combinedText;
       const totalSamples = v.samples.reduce((sum, s) => sum + (s.quantity || 0), 0);
+      const sampleProducts = Array.from(
+        new Set(v.samples.map((s) => s.product?.name).filter(Boolean) as string[])
+      );
 
-      // Agent 1: Mine comments & signals
+      // Agent 1: Mine combined comments, lead notes, purpose, and follow-up action
       const { signals, objections, products } = this.mineMrComments(mrComments, v.receptiveness);
+      const mergedProducts = Array.from(new Set([...sampleProducts, ...products]));
 
       // Agent 4: Commercial Orders & Invoices Matching
       const matchedOrders = v.chemistId
@@ -516,9 +582,13 @@ export class DealClosureAgentsService {
 
       const commercial = this.reconcileCommercialHistory(targetType, matchedOrders);
 
-      // Agent 2: Compute closure probability & stage
-      const hasSecondary = Boolean((v.boxesPlaced && v.boxesPlaced > 0) || v.lead?.status === "CONVERTED" || commercial.matchedOrdersCount > 0);
-      const { probability, closureTier, dealStage } = this.calculateClosureProbability(
+      // Agent 2: Compute closure probability & stage (honor LOST/CONVERTED explicitly)
+      const hasSecondary = Boolean(
+        (v.boxesPlaced && v.boxesPlaced > 0) ||
+          v.lead?.status === "CONVERTED" ||
+          commercial.matchedOrdersCount > 0
+      );
+      let { probability, closureTier, dealStage } = this.calculateClosureProbability(
         signals,
         objections,
         v.receptiveness,
@@ -528,15 +598,34 @@ export class DealClosureAgentsService {
         commercial.matchedInvoicesCount > 0
       );
 
+      if (v.lead?.status === "LOST") {
+        probability = 5;
+        closureTier = "LOW";
+        dealStage = "Closed / Lost";
+      } else if (v.lead?.status === "CONVERTED") {
+        probability = Math.max(probability, 95);
+        closureTier = "HIGH";
+        dealStage = commercial.matchedInvoicesCount > 0 ? "Converted & Invoiced" : "Converted / Order Booked";
+      }
+
       // Agent 3: Generate actionable recommendation & priority
-      const { guidance, priorityRank, window } = this.generateActionableGuidance(
+      let { guidance, priorityRank, window } = this.generateActionableGuidance(
         targetType,
         closureTier,
         dealStage,
         signals,
         objections,
-        products
+        mergedProducts
       );
+      if (v.lead?.status === "LOST") {
+        guidance = "Lead marked Lost. Re-engage only during next quarterly review or new scheme launch.";
+        priorityRank = "LOW";
+        window = "Next Quarter Review";
+      } else if (v.lead?.status === "CONVERTED" && commercial.unpaidInvoicesCount > 0) {
+        guidance = "Converted account has open unpaid invoice(s). Prioritize payment collection before next dispatch.";
+        priorityRank = "HIGH";
+        window = "Payment Collection Cycle";
+      }
 
       // Agent 5: Close This Week Prediction
       const weekPrediction = this.predictCloseThisWeek(
@@ -549,15 +638,22 @@ export class DealClosureAgentsService {
         priorityRank,
         dealStage,
         commercial.matchedInvoicesCount > 0,
+        commercial.unpaidInvoicesCount > 0,
         Boolean(v.lead),
         v.lead?.status
       );
 
-      // Estimate deal value
-      const baseVal = targetType === "DOCTOR" ? 3500 : 7000;
-      const boxesMultiplier = (v.boxesPlaced && v.boxesPlaced > 0) ? v.boxesPlaced * 650 : 0;
-      const invoiceMultiplier = commercial.totalInvoicedValue > 0 ? Math.round(commercial.totalInvoicedValue * 0.75) : 0;
-      const estimatedDealValue = baseVal + boxesMultiplier + invoiceMultiplier;
+      // Estimate deal value (anchored on real invoiced value when available, else boxes/samples)
+      const sampleValue = v.samples.reduce(
+        (sum, s) => sum + (s.quantity || 0) * Number(s.product?.ptr ?? 0),
+        0
+      );
+      const estimatedDealValue =
+        commercial.totalInvoicedValue > 0
+          ? Math.round(commercial.totalInvoicedValue)
+          : v.boxesPlaced && v.boxesPlaced > 0
+          ? Math.round(v.boxesPlaced * 650 + sampleValue)
+          : Math.round(sampleValue || (targetType === "DOCTOR" ? 3500 : targetType === "HOSPITAL" ? 12000 : 7000));
 
       return {
         visitId: v.id,
@@ -577,7 +673,7 @@ export class DealClosureAgentsService {
         dealStage,
         closingSignals: signals,
         objectionsIdentified: objections,
-        productInterests: products.length ? products : ["Metamox-CV", "Metacef-O"],
+        productInterests: mergedProducts,
         actionableGuidance: guidance,
         recommendedFollowupWindow: window,
         estimatedDealValue,
@@ -673,6 +769,7 @@ export class DealClosureAgentsService {
       }))
       .sort((a, b) => b.highProbDeals - a.highProbDeals);
 
+    const visibleQueue = params.canCloseThisWeekOnly ? closeThisWeekQueue : sortedQueue;
     const totalDuration = Date.now() - t0;
 
     return {
@@ -691,7 +788,7 @@ export class DealClosureAgentsService {
       newAccountConversionsCount,
       repeatReplenishmentsCount,
 
-      topPriorityQueue: sortedQueue.slice(0, params.limit || 50),
+      topPriorityQueue: visibleQueue.slice(0, params.limit || 50),
       closeThisWeekQueue: closeThisWeekQueue.slice(0, params.limit || 50),
       stageBreakdown,
       mrRankings,
@@ -700,35 +797,35 @@ export class DealClosureAgentsService {
           agentId: "COMMENT_MINING_AGENT",
           agentName: "Comment & Intent Mining Agent",
           status: "ONLINE",
-          latencyMs: tMining - t0,
+          latencyMs: Math.max(0, tMining - t0),
           processedCount: visits.length,
         },
         {
           agentId: "ORDER_INVOICE_RECONCILER",
           agentName: "Order & Invoice Reconciliation Agent",
           status: "ONLINE",
-          latencyMs: tReconciliation - tMining,
+          latencyMs: Math.max(0, tReconciliation - tMining),
           processedCount: orders.length,
         },
         {
           agentId: "DEAL_CLOSURE_SCORER",
           agentName: "Deal Closure & Probability Scoring Agent",
           status: "ONLINE",
-          latencyMs: tScoring - tReconciliation,
+          latencyMs: Math.max(0, tScoring - tReconciliation),
           processedCount: opportunities.length,
         },
         {
           agentId: "PRIORITY_RECOMMENDER",
           agentName: "Priority Follow-up & Tactical Guidance Agent",
           status: "ONLINE",
-          latencyMs: totalDuration - (tScoring - t0),
+          latencyMs: Math.max(0, Date.now() - tScoring),
           processedCount: sortedQueue.length,
         },
         {
           agentId: "CLOSE_THIS_WEEK_PREDICTOR",
           agentName: "Close-This-Week Intent Predictor Agent",
           status: "ONLINE",
-          latencyMs: 1,
+          latencyMs: Math.max(0, Date.now() - tScoring),
           processedCount: closeThisWeekQueue.length,
         },
         {

@@ -39,6 +39,7 @@ const UpdateInvoiceSchema = z.object({
   cases: z.coerce.number().int().min(0).optional().nullable(),
   transport: z.string().optional().nullable(),
   vehicleNo: z.string().optional().nullable(),
+  doctorId: z.string().uuid().nullable().optional(),
   items: z.array(EditInvoiceItemSchema).optional(),
 });
 
@@ -178,6 +179,7 @@ async function updateInvoice(
       parsed.data.dueDate !== undefined ||
       parsed.data.transport !== undefined ||
       parsed.data.vehicleNo !== undefined ||
+      parsed.data.doctorId !== undefined ||
       parsed.data.date !== undefined;
 
     const isAdmin = req.user.role === Role.ADMIN || req.user.role === Role.MD;
@@ -214,7 +216,24 @@ async function updateInvoice(
         }
       }
 
+      if (parsed.data.doctorId) {
+        const docExists = await db.doctor.findUnique({
+          where: { id: parsed.data.doctorId },
+          select: { id: true },
+        });
+        if (!docExists) {
+          return badRequest("Selected prescribing doctor does not exist.");
+        }
+      }
+
       const updated = await db.$transaction(async (tx) => {
+        if (parsed.data.doctorId !== undefined) {
+          await tx.order.update({
+            where: { id: existing.orderId },
+            data: { doctorId: parsed.data.doctorId },
+          });
+        }
+
         let totals: ReturnType<typeof computeInvoiceTotals> | null = null;
 
         if (parsed.data.items && parsed.data.items.length > 0) {
@@ -286,6 +305,15 @@ async function updateInvoice(
               include: {
                 items: { include: { product: true } },
                 chemist: true,
+                doctor: {
+                  select: {
+                    id: true,
+                    fullName: true,
+                    primarySpecialty: true,
+                    clinicAddress: true,
+                    territory: { select: { id: true, name: true } },
+                  },
+                },
                 distributor: true,
               },
             },

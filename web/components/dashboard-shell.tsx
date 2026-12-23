@@ -628,10 +628,12 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               <Link
                 href="/admin/system-config"
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-white font-bold text-xs shadow-md transition-all animate-pulse shrink-0 border border-amber-400/40"
-                title="⚡ Update v1.2.0 Ready: Open System Configuration to review code changes & auto-pull"
+                title={`${updateStatus.commitsCount || 0} new commit(s) ready on origin — Open System Config to review & pull`}
               >
                 <Download size={14} className="shrink-0" />
-                <span className="hidden sm:inline">⚡ Update {updateStatus.targetVersion} Ready</span>
+                <span className="hidden sm:inline">
+                  Update Ready ({updateStatus.commitsCount || 1})
+                </span>
               </Link>
             )}
 

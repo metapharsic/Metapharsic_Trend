@@ -8,9 +8,13 @@ async function fetchCommits(req: AuthedRequest) {
     let branch = "main";
     try {
       const body = await req.json();
-      if (body?.branch) branch = String(body.branch);
+      if (body?.branch) branch = String(body.branch).trim();
     } catch {
       // Body may be empty on POST
+    }
+
+    if (!SoftwareUpdateAgentsService.isValidBranchName(branch)) {
+      return apiError("BAD_REQUEST", "Invalid branch name.", 400);
     }
 
     const result = await SoftwareUpdateAgentsService.fetchRemoteCommits(branch);

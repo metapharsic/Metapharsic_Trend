@@ -556,14 +556,20 @@ async function createVisit(req: AuthedRequest) {
       boxesPlaced,
     } = parsed.data;
 
-    let leadInput: { status?: string; details?: string; followUpAction?: string; followUpDate?: string } | null = null;
+    let leadInput: { status: "NEW" | "IN_PROGRESS" | "CONVERTED" | "LOST"; details?: string; followUpAction?: string; followUpDate?: Date } | null = null;
     const leadJson = formData.get("lead");
     if (leadJson) {
+      let rawLead: unknown;
       try {
-        leadInput = JSON.parse(leadJson.toString());
+        rawLead = JSON.parse(leadJson.toString());
       } catch {
         return badRequest("Invalid lead JSON payload");
       }
+      const leadParsed = CreateVisitSchema.shape.lead.unwrap().safeParse(rawLead);
+      if (!leadParsed.success) {
+        return badRequest("Invalid lead data", leadParsed.error.flatten());
+      }
+      leadInput = leadParsed.data;
     }
 
     let rawSamples: { productId: string; quantity: number }[] = [];
@@ -854,9 +860,8 @@ async function createVisit(req: AuthedRequest) {
       }
     }
 
-    const totalSampleQty = samples.reduce((sum, s) => sum + s.quantity, 0);
-    const resolvedBoxesPlaced =
-      boxesPlaced !== undefined ? boxesPlaced : totalSampleQty > 0 ? totalSampleQty : null;
+    // Never auto-copy sample count into boxesPlaced — samples and display boxes are separate metrics.
+    const resolvedBoxesPlaced = boxesPlaced !== undefined ? boxesPlaced : null;
 
     // 8. Atomic Transaction: Visit + LocationLog + Lead + Samples + Gifts + CompetitorLogs
     const visit = await db.$transaction(async (tx) => {
@@ -904,10 +909,10 @@ async function createVisit(req: AuthedRequest) {
           data: {
             visitId,
             employeeId: employee.id,
-            status: (leadInput.status as "NEW" | "IN_PROGRESS" | "CONVERTED" | "LOST") ?? "NEW",
+            status: leadInput.status ?? "NEW",
             details: leadInput.details,
             followUpAction: leadInput.followUpAction,
-            followUpDate: leadInput.followUpDate ? new Date(leadInput.followUpDate) : undefined,
+            followUpDate: leadInput.followUpDate ?? followUpDate ?? undefined,
           },
         });
       }

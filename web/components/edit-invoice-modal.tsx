@@ -1,9 +1,17 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { X, Plus, Trash2, Save, FileText, User, Truck, AlertCircle, Calendar } from "lucide-react";
+import { X, Plus, Trash2, Save, FileText, User, Truck, AlertCircle, Stethoscope } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
 import { computeInvoiceTotals, round2 } from "@/lib/gst";
+import { SearchableSelect } from "@/components/searchable-select";
+
+interface DoctorOption {
+  id: string;
+  name: string;
+  primarySpecialty?: string;
+  territoryName?: string;
+}
 
 interface Product {
   id: string;
@@ -56,6 +64,8 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
   const [error, setError] = useState<string | null>(null);
 
   const [products, setProducts] = useState<Product[]>([]);
+  const [doctors, setDoctors] = useState<DoctorOption[]>([]);
+  const [doctorId, setDoctorId] = useState<string>("");
 
   // Invoice header & metadata
   const [invoiceNo, setInvoiceNo] = useState("");
@@ -95,11 +105,12 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
     Promise.all([
       apiClient.get(`/api/invoices/${invoiceId}`),
       apiClient.get("/api/products", { params: { limit: 200 } }),
+      apiClient.get("/api/manager/entities", { params: { type: "DOCTOR", limit: 500 } }).catch(() => null),
       isStrictAdmin
         ? apiClient.get("/api/products", { params: { scope: "PCD", limit: 500 } }).catch(() => null)
         : Promise.resolve(null),
     ])
-      .then(([invRes, compRes, pcdRes]) => {
+      .then(([invRes, compRes, docRes, pcdRes]) => {
         const inv = invRes.data.data.invoice;
         const orderItems = inv.order?.items || [];
         const compProds = ((compRes?.data?.data?.products || []) as Product[]).map((p) => ({
@@ -111,6 +122,25 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
           inventoryScope: "PCD" as const,
         }));
         setProducts([...compProds, ...pcdProds]);
+
+        const docRows = (docRes?.data?.data?.entities || []) as Array<{
+          id: string;
+          name: string;
+          primarySpecialty?: string;
+          territoryName?: string;
+        }>;
+        const currentDoc = inv.order?.doctor;
+        const mergedDocs: DoctorOption[] = [...docRows];
+        if (currentDoc?.id && !mergedDocs.some((d) => d.id === currentDoc.id)) {
+          mergedDocs.unshift({
+            id: currentDoc.id,
+            name: currentDoc.fullName || "Doctor",
+            primarySpecialty: currentDoc.primarySpecialty || undefined,
+            territoryName: currentDoc.territory?.name || undefined,
+          });
+        }
+        setDoctors(mergedDocs);
+        setDoctorId(inv.order?.doctorId || currentDoc?.id || "");
 
         setInvoiceNo(inv.invoiceNo || "");
         setInvoiceDate(inv.createdAt ? new Date(inv.createdAt).toISOString().slice(0, 10) : "");
@@ -290,6 +320,7 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
         lrDate: lrDate || null,
         vehicleNo: vehicleNo.trim() || null,
         cases: Number(cases) || 1,
+        doctorId: doctorId || null,
         items: validItems.map((i) => ({
           id: i.id,
           productId: i.productId,
@@ -466,6 +497,26 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
                     onChange={(e) => setPartyDlNo(e.target.value)}
                     className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-mono text-slate-800 focus:ring-2 focus:ring-indigo-500"
                     placeholder="MH-MZ2-XXXXX"
+                  />
+                </div>
+                <div className="sm:col-span-3 pt-1">
+                  <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 mb-1">
+                    <Stethoscope size={13} className="text-indigo-600" />
+                    Prescribing Doctor (Optional)
+                  </label>
+                  <SearchableSelect
+                    value={doctorId}
+                    onChange={(e) => setDoctorId(e.target.value)}
+                    placeholder="Direct Counter Sale (No Doctor)"
+                    searchPlaceholder="Search doctor name, specialty or territory..."
+                    allowClear
+                    options={[
+                      { value: "", label: "Direct Counter Sale (No Doctor)" },
+                      ...doctors.map((d) => ({
+                        value: d.id,
+                        label: `${d.name}${d.primarySpecialty ? ` — ${d.primarySpecialty}` : ""}${d.territoryName ? ` · ${d.territoryName}` : ""}`,
+                      })),
+                    ]}
                   />
                 </div>
               </div>

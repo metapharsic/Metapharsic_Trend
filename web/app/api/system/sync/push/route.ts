@@ -6,16 +6,23 @@ import { SoftwareUpdateAgentsService } from "@/services/software-update-agents.s
 async function pushData(req: AuthedRequest) {
   try {
     let commitMessage: string | undefined;
+    let syncProducts = false;
     try {
       const body = await req.json();
       if (body?.commitMessage && typeof body.commitMessage === "string") {
-        commitMessage = body.commitMessage.trim();
+        commitMessage = body.commitMessage.trim() || undefined;
+      }
+      if (body?.syncProducts === true) {
+        syncProducts = true;
       }
     } catch {
       // Body may be empty
     }
 
-    const result = await SoftwareUpdateAgentsService.oneClickPushData(commitMessage);
+    const result = await SoftwareUpdateAgentsService.oneClickPushData({
+      commitMessage,
+      syncProducts,
+    });
     return ok({ result });
   } catch (err: unknown) {
     console.error("[POST /api/system/sync/push]", err);

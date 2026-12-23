@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
 import {
   ShieldCheck,
   Cpu,
@@ -127,25 +127,58 @@ interface GranularReport {
     cancelledOrdersCount: number;
     totalRevenuePtr: number;
     totalRevenuePts: number;
+    invoicedRevenuePtr?: number;
+    invoicedOrdersCount?: number;
     totalUnitsBooked: number;
+    medicineCategorySplit?: {
+      company: {
+        ordersCount: number;
+        units: number;
+        freeUnits: number;
+        revenuePtr: number;
+        revenuePts: number;
+        invoicedRevenue: number;
+        grossProfit: number;
+        marginPct: number;
+      };
+      pcd: {
+        ordersCount: number;
+        units: number;
+        freeUnits: number;
+        revenuePtr: number;
+        revenuePts: number;
+        invoicedRevenue: number;
+        grossProfit: number;
+        marginPct: number;
+      };
+      mixedOrdersCount: number;
+    };
     skuBreakdown: Array<{
       productId: string;
       productName: string;
       sku: string;
+      inventoryScope?: "COMPANY" | "PCD";
       units: number;
+      freeUnits?: number;
       revenuePtr: number;
       revenuePts: number;
       grossMargin: number;
+      marginPct?: number;
     }>;
     orders: Array<{
       id: string;
       chemistOrDoctorName: string;
       distributorName: string;
       status: string;
+      orderScope?: "COMPANY" | "PCD" | "MIXED";
+      companyValue?: number;
+      pcdValue?: number;
       itemCount: number;
       totalUnits: number;
       totalPtrValue: number;
       createdAt: string;
+      invoiceNo?: string | null;
+      invoicedAmount?: number | null;
     }>;
     collections?: {
       totalCollected: number;
@@ -239,9 +272,12 @@ export default function MultiAgentMrReportPage() {
   const [activeTab, setActiveTab] = useState<
     "council" | "doctors" | "chemists" | "commercial" | "collections" | "timing" | "expenses" | "routing" | "finance"
   >("council");
+  const [salesScopeFilter, setSalesScopeFilter] = useState<"ALL" | "COMPANY" | "PCD">("ALL");
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [lastRefreshed, setLastRefreshed] = useState<string>("");
   const [currentUserRole, setCurrentUserRole] = useState<string | null>(null);
+  const progressTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Timeframe & Scope Filters
   const [selectedPeriod, setSelectedPeriod] = useState<"daily" | "weekly" | "monthly" | "custom" | "all">("daily");
@@ -334,26 +370,34 @@ export default function MultiAgentMrReportPage() {
     }
   }, []);
 
-  // Authorized supervisory management roles include ADMIN, MD, NSM, ZSM, RM, ASM
-  const isManager = !currentUserRole || ["ADMIN", "MD", "NSM", "ZSM", "RM", "ASM"].includes(currentUserRole.toUpperCase());
+  // Fail-closed role check: never assume Admin before token decodes
+  const isManager = Boolean(currentUserRole && ["ADMIN", "MD", "NSM", "ZSM", "RM", "ASM"].includes(currentUserRole.toUpperCase()));
   const isAdmin = isManager;
+  const canDispatch = isAdmin || (currentUserRole?.toUpperCase() === "MR" && whatsAppTarget === "INDIVIDUAL_MR");
 
-  // Trigger Multi-Agent Progress Sequence
+  // Trigger Multi-Agent Progress Sequence (cleans up prior interval on rerun/unmount)
   const runAgentProgressAnimation = useCallback(() => {
+    if (progressTimerRef.current) {
+      clearInterval(progressTimerRef.current);
+      progressTimerRef.current = null;
+    }
     setAgentProgress({ running: true, currentAgentIndex: 0, completedAgents: [], percent: 12 });
 
     let current = 0;
-    const interval = setInterval(() => {
+    progressTimerRef.current = setInterval(() => {
       current++;
       if (current < AGENT_ORDER.length) {
-        setAgentProgress((prev) => ({
+        setAgentProgress({
           running: true,
           currentAgentIndex: current,
-          completedAgents: [...prev.completedAgents, AGENT_ORDER[current - 1]],
+          completedAgents: AGENT_ORDER.slice(0, current),
           percent: Math.round(((current + 1) / AGENT_ORDER.length) * 100),
-        }));
+        });
       } else {
-        clearInterval(interval);
+        if (progressTimerRef.current) {
+          clearInterval(progressTimerRef.current);
+          progressTimerRef.current = null;
+        }
         setAgentProgress({
           running: false,
           currentAgentIndex: -1,
@@ -364,9 +408,17 @@ export default function MultiAgentMrReportPage() {
     }, 180);
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (progressTimerRef.current) clearInterval(progressTimerRef.current);
+    };
+  }, []);
+
   const fetchReports = useCallback(
     async (period = selectedPeriod, start = customStartDate, end = customEndDate) => {
+      if (period === "custom" && (!start || !end)) return;
       setLoading(true);
+      setFetchError(null);
       runAgentProgressAnimation();
       try {
         const params: Record<string, string> = { period };
@@ -378,17 +430,18 @@ export default function MultiAgentMrReportPage() {
         const res = await apiClient.get("/api/mr/reports/multi-agent", { params });
         const data = res.data?.data?.reports || (Array.isArray(res.data?.data) ? res.data.data : res.data?.data ? [res.data.data] : []);
         setReports(data);
-        if (data.length > 0 && (!selectedMrId || !data.some((r: any) => r.mrId === selectedMrId))) {
-          setSelectedMrId(data[0].mrId);
-        }
+        setSelectedMrId((prev) =>
+          data.length === 0 ? "" : prev && data.some((r: any) => r.mrId === prev) ? prev : data[0].mrId
+        );
         setLastRefreshed(new Date().toLocaleTimeString());
-      } catch (err) {
+      } catch (err: any) {
         console.error("Failed to load Multi-Agent reports:", err);
+        setFetchError(err?.response?.data?.error?.message || "Failed to load Multi-Agent Council reports.");
       } finally {
         setLoading(false);
       }
     },
-    [selectedPeriod, customStartDate, customEndDate, selectedMrId, runAgentProgressAnimation]
+    [selectedPeriod, customStartDate, customEndDate, runAgentProgressAnimation]
   );
 
   useEffect(() => {
@@ -458,33 +511,31 @@ export default function MultiAgentMrReportPage() {
     [currentReport, whatsAppTarget, customPhone, selectiveConfig, selectedPeriod, managerDirective, customStartDate, customEndDate]
   );
 
-  // Sync WhatsApp preview whenever report, toggles, target, or manager directive change
+  // Only fetch WhatsApp preview once reports exist (avoids premature executive-digest fetch)
   useEffect(() => {
+    if (!currentReport && !isWhatsAppModalOpen) return;
+    if (reports.length === 0) return;
     const timer = setTimeout(() => {
       fetchWhatsAppPreview(whatsAppTarget, customPhone, selectiveConfig, selectedPeriod, managerDirective);
-    }, 250);
+    }, 300);
     return () => clearTimeout(timer);
-  }, [currentReport?.mrId, isWhatsAppModalOpen, whatsAppTarget, customPhone, selectiveConfig, selectedPeriod, managerDirective, fetchWhatsAppPreview]);
+  }, [currentReport?.mrId, reports.length, isWhatsAppModalOpen, whatsAppTarget, customPhone, selectiveConfig, selectedPeriod, managerDirective, fetchWhatsAppPreview]);
 
   // Keep selectedDispatchMrIds initialized when reports arrive
   useEffect(() => {
     if (reports.length > 0 && selectedDispatchMrIds.length === 0) {
       setSelectedDispatchMrIds(reports.map((r) => r.mrId));
     }
-  }, [reports, selectedDispatchMrIds.length]);
+  }, [reports]);
 
   const handleOpenWhatsAppModal = (target: "ALL_MRS_INDIVIDUALLY" | "INDIVIDUAL_MR" = "ALL_MRS_INDIVIDUALLY") => {
     setWhatsAppTarget(target);
-    if (target === "ALL_MRS_INDIVIDUALLY") {
-      setSelectedPeriod("daily");
-      if (reports.length > 0 && selectedDispatchMrIds.length === 0) {
-        setSelectedDispatchMrIds(reports.map((r) => r.mrId));
-      }
+    if (target === "ALL_MRS_INDIVIDUALLY" && reports.length > 0 && selectedDispatchMrIds.length === 0) {
+      setSelectedDispatchMrIds(reports.map((r) => r.mrId));
     }
     setBatchDispatchResults(null);
     setDispatchStatus(null);
     setIsWhatsAppModalOpen(true);
-    fetchWhatsAppPreview(target, "", selectiveConfig, target === "ALL_MRS_INDIVIDUALLY" ? "daily" : selectedPeriod, managerDirective);
   };
 
   const handleCopyWhatsAppText = async () => {
@@ -499,10 +550,17 @@ export default function MultiAgentMrReportPage() {
   };
 
   const handleDispatchWhatsAppApi = async () => {
-    if (!isAdmin) {
+    if (!canDispatch) {
       setDispatchStatus({
         success: false,
-        message: "Access Denied: Only Administrators have permission to send or broadcast reports.",
+        message: "Access Denied: Administrator or Manager privileges required to broadcast reports.",
+      });
+      return;
+    }
+    if (whatsAppTarget === "ALL_MRS_INDIVIDUALLY" && selectedDispatchMrIds.length === 0) {
+      setDispatchStatus({
+        success: false,
+        message: "Please select at least one MR recipient before dispatching.",
       });
       return;
     }
@@ -519,7 +577,7 @@ export default function MultiAgentMrReportPage() {
         startDate: customStartDate || undefined,
         endDate: customEndDate || undefined,
         customMessage: managerDirective.trim() || undefined,
-        selectedMrIds: whatsAppTarget === "ALL_MRS_INDIVIDUALLY" && selectedDispatchMrIds.length > 0 ? selectedDispatchMrIds : undefined,
+        selectedMrIds: whatsAppTarget === "ALL_MRS_INDIVIDUALLY" ? selectedDispatchMrIds : undefined,
         ...selectiveConfig,
       };
 
@@ -642,6 +700,70 @@ export default function MultiAgentMrReportPage() {
     a.href = url;
     a.download = `MR_MultiAgent_Report_${currentReport.fullName.replace(/\s+/g, "_")}.json`;
     a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const downloadFleetCsv = () => {
+    if (reports.length === 0) return;
+    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const headers = [
+      "MR Name",
+      "Territory",
+      "Dr Visits",
+      "Ch Visits",
+      "Samples",
+      "Our Sales (PTR)",
+      "PCD Sales",
+      "Total Booked",
+      "Invoiced Sales",
+      "Collections",
+      "Avg CQS (/100)",
+      "Attendance Days",
+      "Duty Hours",
+      "Approved Expenses",
+      "Net Profit",
+      "Ledger Status",
+      "Council Score",
+      "Grade",
+    ];
+    const lines = [
+      headers.map(esc).join(","),
+      ...reports.map((rep) => {
+        const dutyHrs = Math.round(
+          ((rep.expenseHrmsSummary.attendanceDetails || []).reduce((s, a) => s + (a.durationMinutes || 0), 0) / 60) * 10
+        ) / 10;
+        const split = rep.commercialSummary.medicineCategorySplit;
+        return [
+          rep.fullName,
+          rep.territories.map((t) => t.name).join("; ") || "Unassigned",
+          rep.dcrSummary.doctorVisits,
+          rep.dcrSummary.chemistVisits,
+          rep.dcrSummary.samplesDistributedQty ?? 0,
+          split?.company.revenuePtr ?? rep.commercialSummary.totalRevenuePtr,
+          split?.pcd.revenuePtr ?? 0,
+          rep.commercialSummary.totalRevenuePtr,
+          rep.commercialSummary.invoicedRevenuePtr ?? 0,
+          rep.commercialSummary.collections?.totalCollected ?? 0,
+          rep.dcrSummary.avgCqsScore ?? "",
+          rep.expenseHrmsSummary.attendanceDaysLogged,
+          dutyHrs,
+          rep.expenseHrmsSummary.totalExpensesApproved,
+          rep.financeSummary.netTerritoryContribution,
+          rep.financeSummary.ledgerBalanceAuditStatus,
+          rep.councilEvaluation.councilScore,
+          rep.councilEvaluation.overallGrade,
+        ]
+          .map(esc)
+          .join(",");
+      }),
+    ];
+    const blob = new Blob([lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `MR_Council_Fleet_Audit_${selectedPeriod}_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -1090,14 +1212,16 @@ export default function MultiAgentMrReportPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => handleOpenWhatsAppModal("ALL_MRS_INDIVIDUALLY")}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-emerald-600 hover:from-amber-400 hover:to-emerald-500 text-white text-xs font-bold shadow-md shadow-emerald-900/30 transition hover:scale-[1.02] active:scale-[0.98]"
-              >
-                <Send className="h-3.5 w-3.5" />
-                <span>Dispatch to All MRs ({reports.length})</span>
-              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => handleOpenWhatsAppModal("ALL_MRS_INDIVIDUALLY")}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-emerald-600 hover:from-amber-400 hover:to-emerald-500 text-white text-xs font-bold shadow-md shadow-emerald-900/30 transition hover:scale-[1.02] active:scale-[0.98]"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>Dispatch to All MRs ({reports.length})</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1109,11 +1233,13 @@ export default function MultiAgentMrReportPage() {
               </button>
 
               <a
-                href={
-                  currentReport?.phone
-                    ? `https://wa.me/${currentReport.phone.replace(/[^0-9]/g, "")}?text=${encodeURIComponent(whatsAppPreviewText)}`
-                    : whatsAppUrl || `https://wa.me/?text=${encodeURIComponent(whatsAppPreviewText)}`
-                }
+                href={(() => {
+                  const digits = (currentReport?.phone || "").replace(/[^0-9]/g, "");
+                  const normalized = digits.length === 10 ? `91${digits}` : digits;
+                  return normalized
+                    ? `https://wa.me/${normalized}?text=${encodeURIComponent(whatsAppPreviewText)}`
+                    : whatsAppUrl || `https://wa.me/?text=${encodeURIComponent(whatsAppPreviewText)}`;
+                })()}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition hover:scale-[1.02]"
@@ -1125,6 +1251,123 @@ export default function MultiAgentMrReportPage() {
           </div>
         </div>
       </div>
+
+      {/* ── ERROR & EMPTY STATES ────────────────────────────────────── */}
+      {fetchError && (
+        <div className="rounded-2xl border border-rose-300 bg-rose-50 px-5 py-3.5 text-xs font-semibold text-rose-800 flex items-center gap-2">
+          <AlertOctagon className="h-4 w-4 shrink-0" />
+          <span>{fetchError}</span>
+        </div>
+      )}
+
+      {!loading && !fetchError && reports.length === 0 && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
+          No MR Multi-Agent Audit reports found for the selected timeframe or scope.
+        </div>
+      )}
+
+      {/* ── FLEET EXECUTIVE COMPARISON MATRIX (Managers with 2+ MRs) ── */}
+      {isAdmin && reports.length > 0 && (
+        <div className="rounded-2xl bg-white dark:bg-slate-900 p-5 shadow-sm border border-slate-200 dark:border-slate-800 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+              Fleet Council Comparison Matrix ({reports.length} MRs) — Our Medicines vs PCD &amp; Full Audit
+            </h3>
+            <button
+              type="button"
+              onClick={downloadFleetCsv}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-slate-700"
+            >
+              <Download className="h-3.5 w-3.5" /> Export Fleet CSV
+            </button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs min-w-[920px]">
+              <thead className="bg-slate-50 dark:bg-slate-800 text-slate-500 uppercase text-[10px]">
+                <tr>
+                  <th className="py-2 px-3">MR Name &amp; Territory</th>
+                  <th className="py-2 px-2 text-center">Dr / Ch</th>
+                  <th className="py-2 px-2 text-right">Our Sales</th>
+                  <th className="py-2 px-2 text-right">PCD Sales</th>
+                  <th className="py-2 px-2 text-right">Invoiced</th>
+                  <th className="py-2 px-2 text-right">Collections</th>
+                  <th className="py-2 px-2 text-center">CQS (/100)</th>
+                  <th className="py-2 px-2 text-center">Days / Hrs</th>
+                  <th className="py-2 px-2 text-right">Expenses</th>
+                  <th className="py-2 px-2 text-right">Net Profit</th>
+                  <th className="py-2 px-2 text-center">Score / Grade</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {reports.map((rep) => {
+                  const split = rep.commercialSummary.medicineCategorySplit;
+                  const dutyHrs = Math.round(
+                    ((rep.expenseHrmsSummary.attendanceDetails || []).reduce((s, a) => s + (a.durationMinutes || 0), 0) / 60) * 10
+                  ) / 10;
+                  return (
+                    <tr
+                      key={rep.mrId}
+                      onClick={() => setSelectedMrId(rep.mrId)}
+                      className={`cursor-pointer transition ${
+                        rep.mrId === currentReport?.mrId
+                          ? "bg-indigo-50/80 dark:bg-indigo-950/40 font-semibold"
+                          : "hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                      }`}
+                    >
+                      <td className="py-2 px-3 text-slate-900 dark:text-white">
+                        <span className="block font-bold">{rep.fullName}</span>
+                        <span className="text-[10px] text-slate-400 block truncate max-w-[170px]">
+                          {rep.territories.map((t) => t.name).join(", ") || "Unassigned"}
+                        </span>
+                      </td>
+                      <td className="py-2 px-2 text-center whitespace-nowrap">
+                        {rep.dcrSummary.doctorVisits} / {rep.dcrSummary.chemistVisits}
+                      </td>
+                      <td className="py-2 px-2 text-right font-mono text-emerald-700 whitespace-nowrap">
+                        ₹{(split?.company.revenuePtr ?? rep.commercialSummary.totalRevenuePtr).toLocaleString("en-IN")}
+                      </td>
+                      <td className="py-2 px-2 text-right font-mono text-purple-700 whitespace-nowrap">
+                        ₹{(split?.pcd.revenuePtr ?? 0).toLocaleString("en-IN")}
+                      </td>
+                      <td className="py-2 px-2 text-right font-mono whitespace-nowrap">
+                        ₹{(rep.commercialSummary.invoicedRevenuePtr ?? 0).toLocaleString("en-IN")}
+                      </td>
+                      <td className="py-2 px-2 text-right font-mono whitespace-nowrap">
+                        ₹{(rep.commercialSummary.collections?.totalCollected || 0).toLocaleString("en-IN")}
+                      </td>
+                      <td className="py-2 px-2 text-center whitespace-nowrap">
+                        {rep.dcrSummary.avgCqsScore != null ? `${rep.dcrSummary.avgCqsScore}/100` : "—"}
+                      </td>
+                      <td className="py-2 px-2 text-center whitespace-nowrap">
+                        {rep.expenseHrmsSummary.attendanceDaysLogged}d / {dutyHrs}h
+                      </td>
+                      <td className="py-2 px-2 text-right font-mono whitespace-nowrap">
+                        ₹{rep.expenseHrmsSummary.totalExpensesApproved.toLocaleString("en-IN")}
+                      </td>
+                      <td className={`py-2 px-2 text-right font-mono font-bold whitespace-nowrap ${rep.financeSummary.netTerritoryContribution >= 0 ? "text-emerald-700" : "text-rose-600"}`}>
+                        ₹{rep.financeSummary.netTerritoryContribution.toLocaleString("en-IN")}
+                      </td>
+                      <td className="py-2 px-2 text-center whitespace-nowrap">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                            rep.councilEvaluation.overallGrade === "A+" || rep.councilEvaluation.overallGrade === "A"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : rep.councilEvaluation.overallGrade === "B"
+                              ? "bg-amber-100 text-amber-800"
+                              : "bg-rose-100 text-rose-800"
+                          }`}
+                        >
+                          {rep.councilEvaluation.overallGrade} ({rep.councilEvaluation.councilScore})
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* ── CURRENT MR PROFILE CARD ─────────────────────────────────── */}
       {currentReport && (
@@ -1167,7 +1410,9 @@ export default function MultiAgentMrReportPage() {
                   ? "bg-emerald-50 text-emerald-600 border-emerald-200 dark:bg-emerald-950/30 dark:border-emerald-800"
                   : currentReport.councilEvaluation.overallGrade === "A"
                   ? "bg-indigo-50 text-indigo-600 border-indigo-200 dark:bg-indigo-950/30 dark:border-indigo-800"
-                  : "bg-amber-50 text-amber-600 border-amber-200 dark:bg-amber-950/30 dark:border-amber-800"
+                  : currentReport.councilEvaluation.overallGrade === "B"
+                  ? "bg-amber-50 text-amber-600 border-amber-200 dark:bg-amber-950/30 dark:border-amber-800"
+                  : "bg-rose-50 text-rose-600 border-rose-200 dark:bg-rose-950/30 dark:border-rose-800"
               }`}
             >
               Grade {currentReport.councilEvaluation.overallGrade}
@@ -1358,6 +1603,17 @@ export default function MultiAgentMrReportPage() {
                       ))}
                     </div>
                   )}
+                  {/* Recommendations */}
+                  {agent.recommendations.length > 0 && (
+                    <div className="space-y-1 pt-1 border-t border-slate-100 dark:border-slate-800">
+                      {agent.recommendations.map((rec, i) => (
+                        <div key={i} className="flex items-start gap-2 text-xs text-indigo-600 dark:text-indigo-400 font-medium">
+                          <Sparkles className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                          <span>{rec}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -1368,7 +1624,7 @@ export default function MultiAgentMrReportPage() {
       {/* ── TAB 2: DOCTOR DETAILING & CALLS ────────────────────────── */}
       {activeTab === "doctors" && currentReport && (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
             <div className="rounded-2xl bg-white dark:bg-slate-900 p-4 border border-slate-200 dark:border-slate-800">
               <span className="text-xs text-slate-400">Total Doctor Visits</span>
               <p className="text-2xl font-black text-slate-900 dark:text-white mt-1">
@@ -1378,56 +1634,77 @@ export default function MultiAgentMrReportPage() {
             <div className="rounded-2xl bg-white dark:bg-slate-900 p-4 border border-slate-200 dark:border-slate-800">
               <span className="text-xs text-slate-400">Avg Call Quality Score (CQS)</span>
               <p className="text-2xl font-black text-indigo-600 dark:text-indigo-400 mt-1">
-                {currentReport.dcrSummary.avgCqsScore ?? "—"}/10
+                {currentReport.dcrSummary.avgCqsScore != null ? `${currentReport.dcrSummary.avgCqsScore}/100` : "—"}
               </p>
             </div>
             <div className="rounded-2xl bg-white dark:bg-slate-900 p-4 border border-slate-200 dark:border-slate-800">
               <span className="text-xs text-slate-400">Samples Placed</span>
               <p className="text-2xl font-black text-emerald-600 dark:text-emerald-400 mt-1">
-                {currentReport.dcrSummary.samplesDistributedQty || 0} units
+                {currentReport.dcrSummary.samplesDistributedQty ?? 0} units
+              </p>
+            </div>
+            <div className="rounded-2xl bg-white dark:bg-slate-900 p-4 border border-slate-200 dark:border-slate-800">
+              <span className="text-xs text-slate-400">Leads Captured</span>
+              <p className="text-2xl font-black text-teal-600 dark:text-teal-400 mt-1">
+                {currentReport.dcrSummary.leadsGeneratedQty ?? 0}
               </p>
             </div>
           </div>
 
           <div className="rounded-2xl bg-white dark:bg-slate-900 shadow-sm border border-slate-200 dark:border-slate-800 overflow-hidden">
             <div className="p-4 border-b border-slate-100 dark:border-slate-800 font-bold text-sm text-slate-900 dark:text-white">
-              Itemized Doctor Visits & Detailing Breakdown
+              Itemized Doctor Visits &amp; Detailing Breakdown
             </div>
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
               {(currentReport.dcrSummary.doctorWiseVisits || []).length === 0 ? (
                 <div className="p-8 text-center text-sm text-slate-400">No doctor visits recorded for this timeframe.</div>
               ) : (
-                (currentReport.dcrSummary.doctorWiseVisits || []).map((doc) => (
-                  <div key={doc.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-sm text-slate-900 dark:text-white">Dr. {doc.doctorName}</span>
-                        {doc.specialty && (
-                          <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[11px] text-slate-600 dark:text-slate-400">
-                            {doc.specialty}
+                (currentReport.dcrSummary.doctorWiseVisits || []).map((doc) => {
+                  const cleanDoc = /^dr\.?\s+/i.test(doc.doctorName) ? doc.doctorName : `Dr. ${doc.doctorName}`;
+                  return (
+                    <div key={doc.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-sm text-slate-900 dark:text-white">{cleanDoc}</span>
+                          {doc.specialty && (
+                            <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[11px] text-slate-600 dark:text-slate-400">
+                              {doc.specialty}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-500">
+                          Purpose: {doc.purpose || "Regular Detailing"} • Logged: {new Date(doc.timestamp).toLocaleDateString("en-IN")}
+                        </p>
+                        {doc.samplesList && doc.samplesList.length > 0 && (
+                          <div className="flex flex-wrap gap-1 pt-0.5">
+                            {doc.samplesList.map((s, si) => (
+                              <span key={si} className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-purple-50 text-purple-700 border border-purple-200">
+                                {s.productName} × {s.quantity}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-3 text-xs font-semibold">
+                        {doc.cqsScore != null && (
+                          <span className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
+                            CQS: {doc.cqsScore}/100
+                          </span>
+                        )}
+                        {doc.durationMinutes != null && <span>{doc.durationMinutes} min</span>}
+                        {doc.boxesPlaced != null && doc.boxesPlaced > 0 && (
+                          <span className="text-teal-700">{doc.boxesPlaced} boxes</span>
+                        )}
+                        {doc.samplesCount > 0 && (
+                          <span className="text-emerald-600 dark:text-emerald-400 font-bold">
+                            {doc.samplesCount} samples
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-slate-500">
-                        Purpose: {doc.purpose || "Regular Detailing"} • Logged: {new Date(doc.timestamp).toLocaleDateString("en-IN")}
-                      </p>
                     </div>
-
-                    <div className="flex items-center gap-4 text-xs font-semibold">
-                      {doc.cqsScore && (
-                        <span className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
-                          CQS: {doc.cqsScore}/10
-                        </span>
-                      )}
-                      {doc.durationMinutes && <span>⏱️ {doc.durationMinutes} mins</span>}
-                      {doc.samplesCount > 0 && (
-                        <span className="text-emerald-600 dark:text-emerald-400 font-bold">
-                          📦 {doc.samplesCount} samples
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
@@ -1475,7 +1752,8 @@ export default function MultiAgentMrReportPage() {
                       </p>
                     </div>
                     <div className="flex items-center gap-4 text-xs font-semibold">
-                      {ch.boxesPlaced ? <span>📦 {ch.boxesPlaced} display boxes</span> : null}
+                      {ch.durationMinutes != null && <span className="text-slate-500">{ch.durationMinutes} min</span>}
+                      {ch.boxesPlaced != null && ch.boxesPlaced > 0 ? <span>{ch.boxesPlaced} display boxes</span> : null}
                       {ch.pobOrderValue > 0 ? (
                         <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
                           POB: ₹{ch.pobOrderValue.toLocaleString("en-IN")}
@@ -1490,76 +1768,174 @@ export default function MultiAgentMrReportPage() {
         </div>
       )}
 
-      {/* ── TAB 4: SECONDARY SALES & SKUS ──────────────────────────── */}
-      {activeTab === "commercial" && currentReport && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-            <div className="rounded-2xl bg-white dark:bg-slate-900 p-4 border border-slate-200 dark:border-slate-800">
-              <span className="text-xs text-slate-400">Gross Sales (PTR)</span>
-              <p className="text-2xl font-black text-slate-900 dark:text-white mt-1">
-                ₹{currentReport.commercialSummary.totalRevenuePtr.toLocaleString("en-IN")}
-              </p>
+      {/* ── TAB 4: SECONDARY SALES (OUR vs PCD & ORDERS) ───────────── */}
+      {activeTab === "commercial" && currentReport && (() => {
+        const split = currentReport.commercialSummary.medicineCategorySplit;
+        const filteredSkus = currentReport.commercialSummary.skuBreakdown.filter((s) =>
+          salesScopeFilter === "ALL" ? true : (s.inventoryScope || "COMPANY") === salesScopeFilter
+        );
+        const filteredOrders = currentReport.commercialSummary.orders.filter((o) =>
+          salesScopeFilter === "ALL"
+            ? true
+            : salesScopeFilter === "PCD"
+            ? o.orderScope === "PCD" || o.orderScope === "MIXED"
+            : o.orderScope !== "PCD"
+        );
+        return (
+          <div className="space-y-6">
+            {/* OUR vs PCD Split Cards */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="rounded-2xl bg-slate-900 text-white p-5 border border-slate-800">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300">Combined Booked / Invoiced</span>
+                <p className="text-2xl font-black font-mono mt-1">
+                  ₹{currentReport.commercialSummary.totalRevenuePtr.toLocaleString("en-IN")}
+                </p>
+                <p className="text-xs text-slate-300 mt-1">
+                  Invoiced: <b className="text-emerald-400">₹{(currentReport.commercialSummary.invoicedRevenuePtr ?? 0).toLocaleString("en-IN")}</b> ({currentReport.commercialSummary.invoicedOrdersCount ?? 0} inv) · {currentReport.commercialSummary.totalOrdersCount} orders
+                </p>
+              </div>
+              <div className="rounded-2xl bg-emerald-50 p-5 border border-emerald-200">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">Our Medicines (Company PTR)</span>
+                <p className="text-2xl font-black font-mono text-emerald-900 mt-1">
+                  ₹{(split?.company.revenuePtr ?? currentReport.commercialSummary.totalRevenuePtr).toLocaleString("en-IN")}
+                </p>
+                <p className="text-xs text-emerald-800 mt-1">
+                  {split?.company.units ?? currentReport.commercialSummary.totalUnitsBooked} units · Profit ₹{(split?.company.grossProfit ?? 0).toLocaleString("en-IN")} ({split?.company.marginPct ?? 0}%)
+                </p>
+              </div>
+              <div className="rounded-2xl bg-purple-50 p-5 border border-purple-200">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-purple-700">PCD Exclusive Medicines</span>
+                <p className="text-2xl font-black font-mono text-purple-900 mt-1">
+                  ₹{(split?.pcd.revenuePtr ?? 0).toLocaleString("en-IN")}
+                </p>
+                <p className="text-xs text-purple-800 mt-1">
+                  {split?.pcd.units ?? 0} units · Profit ₹{(split?.pcd.grossProfit ?? 0).toLocaleString("en-IN")} ({split?.pcd.marginPct ?? 0}%)
+                </p>
+              </div>
             </div>
-            <div className="rounded-2xl bg-white dark:bg-slate-900 p-4 border border-slate-200 dark:border-slate-800">
-              <span className="text-xs text-slate-400">Secondary Orders</span>
-              <p className="text-2xl font-black text-indigo-600 dark:text-indigo-400 mt-1">
-                {currentReport.commercialSummary.totalOrdersCount}
-              </p>
-            </div>
-            <div className="rounded-2xl bg-white dark:bg-slate-900 p-4 border border-slate-200 dark:border-slate-800">
-              <span className="text-xs text-slate-400">Delivered Orders</span>
-              <p className="text-2xl font-black text-emerald-600 dark:text-emerald-400 mt-1">
-                {currentReport.commercialSummary.deliveredOrdersCount}
-              </p>
-            </div>
-            <div className="rounded-2xl bg-white dark:bg-slate-900 p-4 border border-slate-200 dark:border-slate-800">
-              <span className="text-xs text-slate-400">Total Units Booked</span>
-              <p className="text-2xl font-black text-slate-900 dark:text-white mt-1">
-                {currentReport.commercialSummary.totalUnitsBooked}
-              </p>
-            </div>
-          </div>
 
-          {/* SKU Breakdown Table */}
-          <div className="rounded-2xl bg-white dark:bg-slate-900 shadow-sm border border-slate-200 dark:border-slate-800 overflow-hidden">
-            <div className="p-4 border-b border-slate-100 dark:border-slate-800 font-bold text-sm text-slate-900 dark:text-white">
-              Product SKU Sales & Margin Contribution
+            {/* Category Filter Pills */}
+            <div className="flex flex-wrap items-center gap-2">
+              {([
+                { id: "ALL", label: "All Medicines" },
+                { id: "COMPANY", label: "Our Medicines (PTR)" },
+                { id: "PCD", label: "PCD Exclusive" },
+              ] as const).map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setSalesScopeFilter(pill.id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+                    salesScopeFilter === pill.id
+                      ? pill.id === "PCD"
+                        ? "bg-purple-600 text-white border-purple-600"
+                        : pill.id === "COMPANY"
+                        ? "bg-emerald-600 text-white border-emerald-600"
+                        : "bg-slate-900 text-white border-slate-900"
+                      : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 font-semibold border-b border-slate-200 dark:border-slate-800">
-                  <tr>
-                    <th className="p-3.5">Product Name</th>
-                    <th className="p-3.5">SKU Code</th>
-                    <th className="p-3.5 text-right">Units</th>
-                    <th className="p-3.5 text-right">Sales PTR</th>
-                    <th className="p-3.5 text-right">Cost PTS</th>
-                    <th className="p-3.5 text-right">Gross Margin</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {currentReport.commercialSummary.skuBreakdown.map((sku) => (
-                    <tr key={sku.productId} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
-                      <td className="p-3.5 font-medium text-slate-900 dark:text-white">{sku.productName}</td>
-                      <td className="p-3.5 text-slate-500">{sku.sku}</td>
-                      <td className="p-3.5 text-right font-semibold">{sku.units}</td>
-                      <td className="p-3.5 text-right font-bold text-slate-900 dark:text-white">
-                        ₹{Math.round(sku.revenuePtr).toLocaleString("en-IN")}
-                      </td>
-                      <td className="p-3.5 text-right text-slate-500">
-                        ₹{Math.round(sku.revenuePts).toLocaleString("en-IN")}
-                      </td>
-                      <td className="p-3.5 text-right font-bold text-emerald-600 dark:text-emerald-400">
-                        ₹{Math.round(sku.grossMargin).toLocaleString("en-IN")}
-                      </td>
+
+            {/* SKU Breakdown Table */}
+            <div className="rounded-2xl bg-white dark:bg-slate-900 shadow-sm border border-slate-200 dark:border-slate-800 overflow-hidden">
+              <div className="p-4 border-b border-slate-100 dark:border-slate-800 font-bold text-sm text-slate-900 dark:text-white">
+                Product SKU Sales &amp; Margin Contribution ({filteredSkus.length})
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 font-semibold border-b border-slate-200 dark:border-slate-800">
+                    <tr>
+                      <th className="p-3.5">Product Name &amp; Scope</th>
+                      <th className="p-3.5">SKU Code</th>
+                      <th className="p-3.5 text-right">Billed / Free</th>
+                      <th className="p-3.5 text-right">Sales (Billed)</th>
+                      <th className="p-3.5 text-right">Est. Mfg Cost (incl. free)</th>
+                      <th className="p-3.5 text-right">Gross Margin</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {filteredSkus.length === 0 ? (
+                      <tr><td colSpan={6} className="p-6 text-center text-slate-400">No SKU sales recorded for this filter.</td></tr>
+                    ) : (
+                      filteredSkus.map((sku) => (
+                        <tr key={sku.productId} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30">
+                          <td className="p-3.5 font-medium text-slate-900 dark:text-white">
+                            <span className="mr-2">{sku.productName}</span>
+                            <span className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase ${sku.inventoryScope === "PCD" ? "bg-purple-100 text-purple-800" : "bg-emerald-100 text-emerald-800"}`}>
+                              {sku.inventoryScope === "PCD" ? "PCD" : "OUR"}
+                            </span>
+                          </td>
+                          <td className="p-3.5 text-slate-500 font-mono">{sku.sku}</td>
+                          <td className="p-3.5 text-right font-semibold">{sku.units}{sku.freeUnits ? ` + ${sku.freeUnits}F` : ""}</td>
+                          <td className="p-3.5 text-right font-bold text-slate-900 dark:text-white font-mono">
+                            ₹{Math.round(sku.revenuePtr).toLocaleString("en-IN")}
+                          </td>
+                          <td className="p-3.5 text-right text-slate-500 font-mono">
+                            ₹{Math.round(sku.revenuePts).toLocaleString("en-IN")}
+                          </td>
+                          <td className="p-3.5 text-right font-bold text-emerald-600 dark:text-emerald-400 font-mono">
+                            ₹{Math.round(sku.grossMargin).toLocaleString("en-IN")}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Secondary Orders Ledger */}
+            <div className="rounded-2xl bg-white dark:bg-slate-900 shadow-sm border border-slate-200 dark:border-slate-800 overflow-hidden">
+              <div className="p-4 border-b border-slate-100 dark:border-slate-800 font-bold text-sm text-slate-900 dark:text-white">
+                Orders &amp; Invoices Ledger ({filteredOrders.length})
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 font-semibold border-b border-slate-200 dark:border-slate-800">
+                    <tr>
+                      <th className="p-3">Date / Invoice #</th>
+                      <th className="p-3">Chemist / Doctor</th>
+                      <th className="p-3">Distributor</th>
+                      <th className="p-3">Scope</th>
+                      <th className="p-3">Status</th>
+                      <th className="p-3 text-right">Units</th>
+                      <th className="p-3 text-right">Value</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {filteredOrders.length === 0 ? (
+                      <tr><td colSpan={7} className="p-6 text-center text-slate-400">No orders booked for this filter.</td></tr>
+                    ) : (
+                      filteredOrders.map((o) => (
+                        <tr key={o.id} className="hover:bg-slate-50/50">
+                          <td className="p-3">
+                            <span className="font-mono font-bold block">{o.invoiceNo || "Unbilled"}</span>
+                            <span className="text-[10px] text-slate-400">{new Date(o.createdAt).toLocaleDateString("en-IN")}</span>
+                          </td>
+                          <td className="p-3 font-semibold text-slate-800 dark:text-slate-100">{o.chemistOrDoctorName}</td>
+                          <td className="p-3 text-slate-500">{o.distributorName}</td>
+                          <td className="p-3">
+                            <span className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase ${o.orderScope === "PCD" ? "bg-purple-100 text-purple-800" : o.orderScope === "MIXED" ? "bg-indigo-100 text-indigo-800" : "bg-emerald-100 text-emerald-800"}`}>
+                              {o.orderScope === "COMPANY" ? "OUR" : o.orderScope || "OUR"}
+                            </span>
+                          </td>
+                          <td className="p-3 font-semibold text-slate-600">{o.status}</td>
+                          <td className="p-3 text-right font-mono">{o.totalUnits}</td>
+                          <td className="p-3 text-right font-mono font-bold">₹{o.totalPtrValue.toLocaleString("en-IN")}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ── TAB 5: COLLECTIONS DONE ────────────────────────────────── */}
       {activeTab === "collections" && currentReport && (
@@ -1670,23 +2046,32 @@ export default function MultiAgentMrReportPage() {
       {/* ── TAB 7: EXPENSES & CLAIMS ───────────────────────────────── */}
       {activeTab === "expenses" && currentReport && (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+            <div className="rounded-2xl bg-white dark:bg-slate-900 p-4 border border-slate-200 dark:border-slate-800">
+              <span className="text-xs text-slate-400">Total Logged Claims</span>
+              <p className="text-2xl font-black text-slate-900 dark:text-white mt-1">
+                ₹{currentReport.expenseHrmsSummary.totalExpensesLogged.toLocaleString("en-IN")}
+              </p>
+            </div>
             <div className="rounded-2xl bg-white dark:bg-slate-900 p-4 border border-slate-200 dark:border-slate-800">
               <span className="text-xs text-slate-400">Approved Expense Claims</span>
-              <p className="text-2xl font-black text-slate-900 dark:text-white mt-1">
+              <p className="text-2xl font-black text-emerald-600 mt-1">
                 ₹{currentReport.expenseHrmsSummary.totalExpensesApproved.toLocaleString("en-IN")}
               </p>
             </div>
             <div className="rounded-2xl bg-white dark:bg-slate-900 p-4 border border-slate-200 dark:border-slate-800">
-              <span className="text-xs text-slate-400">Expense-to-Sales ROI %</span>
+              <span className="text-xs text-slate-400">Expense % of Sales</span>
               <p className="text-2xl font-black text-indigo-600 dark:text-indigo-400 mt-1">
                 {currentReport.expenseHrmsSummary.expenseToSalesRoiPercent}%
               </p>
             </div>
             <div className="rounded-2xl bg-white dark:bg-slate-900 p-4 border border-slate-200 dark:border-slate-800">
-              <span className="text-xs text-slate-400">Pending Review</span>
-              <p className="text-2xl font-black text-amber-600 dark:text-amber-400 mt-1">
+              <span className="text-xs text-slate-400">Pending / Rejected</span>
+              <p className="text-lg font-black text-amber-600 dark:text-amber-400 mt-1">
                 ₹{currentReport.expenseHrmsSummary.totalExpensesPending.toLocaleString("en-IN")}
+                <span className="text-xs text-rose-500 block font-semibold">
+                  Rej: ₹{currentReport.expenseHrmsSummary.totalExpensesRejected.toLocaleString("en-IN")}
+                </span>
               </p>
             </div>
           </div>
@@ -1732,12 +2117,14 @@ export default function MultiAgentMrReportPage() {
               <p className="text-2xl font-black text-indigo-600 dark:text-indigo-400 mt-1">
                 {currentReport.routingSummary.approvedTourPlansCount} / {currentReport.routingSummary.tourPlansCount}
               </p>
+              <span className="text-[11px] text-slate-400">{currentReport.routingSummary.plannedDaysCount} planned day stops</span>
             </div>
             <div className="rounded-2xl bg-white dark:bg-slate-900 p-4 border border-slate-200 dark:border-slate-800">
-              <span className="text-xs text-slate-400">Mock GPS Spoofing Flags</span>
+              <span className="text-xs text-slate-400">Mock GPS Flags / Telemetry</span>
               <p className={`text-2xl font-black mt-1 ${currentReport.routingSummary.gpsMockFlagsCount > 0 ? "text-rose-600" : "text-slate-900 dark:text-white"}`}>
                 {currentReport.routingSummary.gpsMockFlagsCount}
               </p>
+              <span className="text-[11px] text-slate-400">{currentReport.routingSummary.locationLogsCount} GPS pings audited</span>
             </div>
           </div>
         </div>
@@ -1753,15 +2140,26 @@ export default function MultiAgentMrReportPage() {
             </h3>
             <div className="space-y-3 pt-2">
               <div className="flex items-center justify-between text-sm py-2 border-b border-slate-100 dark:border-slate-800">
-                <span className="text-slate-600 dark:text-slate-400">Gross Sales Revenue (PTR):</span>
+                <span className="text-slate-600 dark:text-slate-400">Gross Sales Revenue (Our + PCD):</span>
                 <span className="font-bold text-slate-900 dark:text-white">
                   ₹{currentReport.financeSummary.grossSalesRevenue.toLocaleString("en-IN")}
+                  {currentReport.commercialSummary.medicineCategorySplit && (
+                    <span className="text-[11px] font-medium text-slate-400 ml-2">
+                      (Our ₹{currentReport.commercialSummary.medicineCategorySplit.company.revenuePtr.toLocaleString("en-IN")} · PCD ₹{currentReport.commercialSummary.medicineCategorySplit.pcd.revenuePtr.toLocaleString("en-IN")})
+                    </span>
+                  )}
                 </span>
               </div>
               <div className="flex items-center justify-between text-sm py-2 border-b border-slate-100 dark:border-slate-800">
-                <span className="text-slate-600 dark:text-slate-400">Cost of Goods Sold (PTS):</span>
+                <span className="text-slate-600 dark:text-slate-400">Cost of Goods Sold (incl. free stock):</span>
                 <span className="font-semibold text-rose-600 dark:text-rose-400">
                   - ₹{currentReport.financeSummary.costOfGoodsSold.toLocaleString("en-IN")}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-sm py-2 border-b border-slate-100 dark:border-slate-800">
+                <span className="text-slate-600 dark:text-slate-400">Double-Entry Ledger Audit Status:</span>
+                <span className={`px-2 py-0.5 rounded text-xs font-bold ${currentReport.financeSummary.ledgerBalanceAuditStatus === "BALANCED" ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"}`}>
+                  {currentReport.financeSummary.ledgerBalanceAuditStatus}
                 </span>
               </div>
               <div className="flex items-center justify-between text-sm py-2 border-b border-slate-100 dark:border-slate-800">
@@ -1884,6 +2282,23 @@ export default function MultiAgentMrReportPage() {
                 ))}
               </div>
             </div>
+
+            {/* Missing Custom Phone Input */}
+            {whatsAppTarget === "CUSTOM_PHONE" && (
+              <div className="space-y-1.5 rounded-2xl bg-slate-50 dark:bg-slate-800/40 p-4 border border-slate-200 dark:border-slate-800">
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider block">
+                  Custom Recipient WhatsApp Number *
+                </label>
+                <input
+                  type="tel"
+                  value={customPhone}
+                  onChange={(e) => setCustomPhone(e.target.value)}
+                  placeholder="e.g. 9876543210 or +919876543210"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-sm font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+                <p className="text-[11px] text-slate-400">10-digit Indian numbers automatically receive the +91 prefix.</p>
+              </div>
+            )}
 
             {/* Target Explanation Banner */}
             {whatsAppTarget === "ALL_MRS_INDIVIDUALLY" && (
@@ -2296,6 +2711,8 @@ export default function MultiAgentMrReportPage() {
                             className={`rounded px-1.5 py-0.2 text-[9px] font-black ${
                               ag.status === "ONLINE_PASS"
                                 ? "bg-emerald-500/20 text-emerald-400"
+                                : ag.status === "ONLINE_ALERT" || ag.status === "ONLINE_FAIL"
+                                ? "bg-rose-500/20 text-rose-400"
                                 : "bg-amber-500/20 text-amber-400"
                             }`}
                           >
@@ -2403,23 +2820,23 @@ export default function MultiAgentMrReportPage() {
                 <span>Open in WhatsApp Web</span>
               </a>
 
-              {isAdmin ? (
+              {canDispatch ? (
                 <button
                   onClick={handleDispatchWhatsAppApi}
-                  disabled={sendingWhatsApp}
+                  disabled={sendingWhatsApp || (whatsAppTarget === "ALL_MRS_INDIVIDUALLY" && selectedDispatchMrIds.length === 0)}
                   className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white px-6 py-3 text-sm font-bold shadow-lg shadow-emerald-900/40 transition-all disabled:opacity-50 hover:scale-[1.02] active:scale-[0.98]"
                 >
                   {sendingWhatsApp ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
                   <span>
                     {whatsAppTarget === "ALL_MRS_INDIVIDUALLY"
-                      ? "⚡ Dispatch to All MRs Individually"
+                      ? `Dispatch to Selected MRs (${selectedDispatchMrIds.length})`
                       : "Send via Cloud API"}
                   </span>
                 </button>
               ) : (
                 <div className="inline-flex items-center gap-2 rounded-xl bg-slate-800 px-4 py-3 text-xs text-amber-300 border border-slate-700">
                   <Lock className="h-4 w-4" />
-                  <span>Admin Permission Required to Dispatch</span>
+                  <span>Admin Permission Required to Broadcast</span>
                 </div>
               )}
             </div>

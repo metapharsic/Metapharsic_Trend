@@ -51,9 +51,14 @@ async function getRmDashboard(req: AuthedRequest) {
     const asms = membersWithRole(team, Role.ASM);
     const mrs = membersWithRole(team, Role.MR);
 
-    // Territories held anywhere in the subtree define the region footprint.
+    // Territories held anywhere in the subtree (both primary 1:N and shared M:N) define the footprint.
     const territories = await db.territory.findMany({
-      where: { employeeId: { in: scopeIds } },
+      where: {
+        OR: [
+          { employeeId: { in: scopeIds } },
+          { employees: { some: { id: { in: scopeIds } } } },
+        ],
+      },
       select: { id: true, name: true, region: true, zone: true },
     });
     const territoryIds = territories.map((t) => t.id);

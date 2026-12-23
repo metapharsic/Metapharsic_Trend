@@ -7,6 +7,7 @@ import { ok, created, badRequest, conflict, apiError, forbidden } from "@/lib/ap
 import { PaginationSchema } from "@/lib/validators";
 import { z } from "zod";
 import bcrypt from "bcrypt";
+import crypto from "crypto";
 
 const cleanOpt = (val?: string | null): string | null => {
   if (val === undefined || val === null) return null;
@@ -87,8 +88,25 @@ async function getEntities(req: AuthedRequest) {
     let entities: any[] = [];
     let total = 0;
 
-    const beatName = searchParams.get("beatName") ?? undefined;
-    const subArea = searchParams.get("subArea") ?? undefined;
+    const beatName = searchParams.get("beatName")?.trim() || undefined;
+    const subArea = searchParams.get("subArea")?.trim() || undefined;
+    const isMr = req.user.role === Role.MR;
+    let mrTerritoryIds: string[] | null = null;
+    if (isMr) {
+      const emp = await db.employee.findUnique({
+        where: { userId: req.user.sub },
+        include: {
+          territories: { select: { id: true } },
+          assignedTerritories: { select: { id: true } },
+        },
+      });
+      mrTerritoryIds = mergeEmployeeTerritories(emp).map((t) => t.id);
+    }
+    const scopedTerritoryFilter = mrTerritoryIds !== null
+      ? (territoryId
+          ? { territoryId: mrTerritoryIds.includes(territoryId) ? territoryId : "__NONE__" }
+          : { territoryId: { in: mrTerritoryIds } })
+      : (territoryId ? { territoryId } : {});
 
     if (type === "DOCTOR") {
       const q = search.trim();
@@ -109,8 +127,8 @@ async function getEntities(req: AuthedRequest) {
               ],
             }
           : {}),
-        ...(territoryId ? { territoryId } : {}),
-        ...(beatName ? { beatName: { contains: beatName, mode: "insensitive" as const } } : {}),
+        ...scopedTerritoryFilter,
+        ...(beatName && beatName !== "ALL" ? { beatName: { equals: beatName, mode: "insensitive" as const } } : {}),
         ...(subArea ? { subArea: { contains: subArea, mode: "insensitive" as const } } : {}),
         ...(filterValue === "UNVISITED"
           ? { visits: { none: {} } }
@@ -128,8 +146,7 @@ async function getEntities(req: AuthedRequest) {
           orderBy: { fullName: "asc" },
           include: {
             territory: { select: { id: true, name: true } },
-            visits: { select: { id: true } },
-            orders: { select: { id: true } },
+            _count: { select: { visits: true, orders: true } },
           },
         }),
         db.doctor.count({ where }),
@@ -153,8 +170,8 @@ async function getEntities(req: AuthedRequest) {
         email: d.email,
         dpsScore: d.dpsScore,
         dpsTier: d.dpsTier,
-        visitsCount: d.visits.length,
-        ordersCount: d.orders.length,
+        visitsCount: d._count.visits,
+        ordersCount: d._count.orders,
       }));
       total = count;
     } else if (type === "CHEMIST") {
@@ -176,8 +193,8 @@ async function getEntities(req: AuthedRequest) {
               ],
             }
           : {}),
-        ...(territoryId ? { territoryId } : {}),
-        ...(beatName ? { beatName: { contains: beatName, mode: "insensitive" as const } } : {}),
+        ...scopedTerritoryFilter,
+        ...(beatName && beatName !== "ALL" ? { beatName: { equals: beatName, mode: "insensitive" as const } } : {}),
         ...(subArea ? { subArea: { contains: subArea, mode: "insensitive" as const } } : {}),
         ...(filterValue === "UNVISITED"
           ? { visits: { none: {} } }
@@ -187,6 +204,8 @@ async function getEntities(req: AuthedRequest) {
           ? { dlCopyUrl: { not: null } }
           : filterValue === "DL_MISSING"
           ? { dlCopyUrl: null }
+          : filterValue === "DL_EXPIRED"
+          ? { dlExpiryDate: { lt: new Date() } }
           : filterValue
           ? { type: filterValue }
           : {}),
@@ -199,35 +218,45 @@ async function getEntities(req: AuthedRequest) {
           orderBy: { name: "asc" },
           include: {
             territory: { select: { id: true, name: true } },
-            visits: { select: { id: true } },
-            orders: { select: { id: true } },
+            _count: { select: { visits: true, orders: true } },
           },
         }),
         db.chemist.count({ where }),
       ]);
-      entities = chemists.map((c) => ({
-        id: c.id,
-        name: c.name,
-        type: "CHEMIST",
-        address: c.address,
-        subArea: c.subArea,
-        beatName: c.beatName,
-        territoryId: c.territoryId,
-        territoryName: c.territory?.name ?? "—",
-        contactPerson: c.contactPerson,
-        licenseNo: c.licenseNo,
-        dlCopyUrl: c.dlCopyUrl,
-        dlExpiryDate: c.dlExpiryDate,
-        dlStatus: c.dlStatus || (c.dlCopyUrl ? "VERIFIED" : "MISSING"),
-        creditLimit: c.creditLimit !== null ? Number(c.creditLimit) : null,
-        billingName: c.billingName,
-        gstNo: c.gstNo,
-        mobile: c.mobile,
-        email: c.email,
-        subType: c.type,
-        visitsCount: c.visits.length,
-        ordersCount: c.orders.length,
-      }));
+      const now = new Date();
+      entities = chemists.map((c) => {
+        const computedDlStatus =
+          c.dlExpiryDate && c.dlExpiryDate < now
+            ? "EXPIRED"
+            : c.dlCopyUrl
+            ? c.dlStatus === "EXPIRED"
+              ? "EXPIRED"
+              : "VERIFIED"
+            : "MISSING";
+        return {
+          id: c.id,
+          name: c.name,
+          type: "CHEMIST",
+          address: c.address,
+          subArea: c.subArea,
+          beatName: c.beatName,
+          territoryId: c.territoryId,
+          territoryName: c.territory?.name ?? "—",
+          contactPerson: c.contactPerson,
+          licenseNo: c.licenseNo,
+          dlCopyUrl: c.dlCopyUrl,
+          dlExpiryDate: c.dlExpiryDate,
+          dlStatus: computedDlStatus,
+          creditLimit: c.creditLimit !== null ? Number(c.creditLimit) : null,
+          billingName: c.billingName,
+          gstNo: c.gstNo,
+          mobile: c.mobile,
+          email: c.email,
+          subType: c.type,
+          visitsCount: c._count.visits,
+          ordersCount: c._count.orders,
+        };
+      });
       total = count;
     } else if (type === "DISTRIBUTOR") {
       const q = search.trim();
@@ -245,7 +274,14 @@ async function getEntities(req: AuthedRequest) {
               ],
             }
           : {}),
-        ...(territoryId ? { territoryId } : {}),
+        ...scopedTerritoryFilter,
+        ...(filterValue === "WITH_GST"
+          ? { gstNo: { not: null } }
+          : filterValue === "MISSING_GST"
+          ? { gstNo: null }
+          : filterValue === "CREDIT_SET"
+          ? { creditLimit: { not: null } }
+          : {}),
       };
       const [distributors, count] = await Promise.all([
         db.distributor.findMany({
@@ -291,8 +327,14 @@ async function getEntities(req: AuthedRequest) {
               ],
             }
           : {}),
-        ...(territoryId ? { territoryId } : {}),
-        ...(filterValue ? { departments: { contains: filterValue, mode: "insensitive" as const } } : {}),
+        ...scopedTerritoryFilter,
+        ...(filterValue === "UNVISITED"
+          ? { visits: { none: {} } }
+          : filterValue === "WITH_BEDS"
+          ? { bedStrength: { gt: 0 } }
+          : filterValue
+          ? { departments: { contains: filterValue, mode: "insensitive" as const } }
+          : {}),
       };
       const [hospitals, count] = await Promise.all([
         db.hospital.findMany({
@@ -319,6 +361,9 @@ async function getEntities(req: AuthedRequest) {
       }));
       total = count;
     } else if (type === "EMPLOYEE") {
+      if (isMr) {
+        return forbidden("Representatives may not browse the full employee directory");
+      }
       const where: any = {
         ...(search
           ? {
@@ -365,67 +410,98 @@ async function getEntities(req: AuthedRequest) {
       });
       total = count;
     } else {
-      const [doctors, chemists] = await Promise.all([
-        db.doctor.findMany({ take: 20 }),
-        db.chemist.findMany({ take: 20 }),
-      ]);
-      entities = [
-        ...doctors.map((d) => ({ id: d.id, name: d.fullName, type: "DOCTOR", address: d.clinicAddress, territoryId: d.territoryId })),
-        ...chemists.map((c) => ({ id: c.id, name: c.name, type: "CHEMIST", address: c.address, territoryId: c.territoryId })),
-      ];
-      total = entities.length;
+      return badRequest(`Invalid entity type: ${type}. Expected DOCTOR, CHEMIST, DISTRIBUTOR, HOSPITAL, or EMPLOYEE.`);
     }
 
-    // Compute Multi-Agent Audit Council Metrics
-    const [docCount, chemCount, distCount, hospCount, empCount, unmappedTerritoryCount, chemWithDlCount] = await Promise.all([
+    // Compute live Multi-Agent Audit Council Metrics from PostgreSQL (zero hardcoded values)
+    const [
+      docCount,
+      chemCount,
+      distCount,
+      hospCount,
+      empCount,
+      totalTerritoryCount,
+      unmappedTerritoryCount,
+      chemWithDlCount,
+      chemExpiredDlCount,
+      distWithGstCount,
+      chemWithCreditOrGstCount,
+      docsMissingPhone,
+      chemsMissingPhone,
+      beatDoctors,
+      beatChemists,
+    ] = await Promise.all([
       db.doctor.count(),
       db.chemist.count(),
       db.distributor.count(),
       db.hospital.count(),
       db.employee.count(),
+      db.territory.count(),
       db.territory.count({ where: { AND: [{ employeeId: null }, { employees: { none: {} } }] } }),
       db.chemist.count({ where: { dlCopyUrl: { not: null } } }),
+      db.chemist.count({ where: { dlExpiryDate: { lt: new Date() } } }),
+      db.distributor.count({ where: { gstNo: { not: null } } }),
+      db.chemist.count({ where: { OR: [{ gstNo: { not: null } }, { creditLimit: { not: null } }] } }),
+      db.doctor.count({ where: { AND: [{ mobile: null }, { whatsApp: null }] } }),
+      db.chemist.count({ where: { mobile: null } }),
+      db.doctor.findMany({ where: { beatName: { not: null } }, select: { beatName: true }, distinct: ["beatName"] }),
+      db.chemist.findMany({ where: { beatName: { not: null } }, select: { beatName: true }, distinct: ["beatName"] }),
     ]);
 
     const grandTotal = docCount + chemCount + distCount + hospCount + empCount;
+    const contactTotal = docCount + chemCount;
+    const missingPhoneTotal = docsMissingPhone + chemsMissingPhone;
+    const realHealthScore = contactTotal > 0 ? Math.round(((contactTotal - missingPhoneTotal) / contactTotal) * 1000) / 10 : 100;
+    const assignedTerritories = Math.max(0, totalTerritoryCount - unmappedTerritoryCount);
+    const terrCoveragePct = totalTerritoryCount > 0 ? Math.round((assignedTerritories / totalTerritoryCount) * 100) : 0;
+    const financeDenom = Math.max(distCount + chemCount, 1);
+    const financeCompliancePct = Math.round(((distWithGstCount + chemWithCreditOrGstCount) / financeDenom) * 100);
+    const availableBeats = Array.from(
+      new Set([
+        ...beatDoctors.map((d) => d.beatName?.trim()).filter(Boolean),
+        ...beatChemists.map((c) => c.beatName?.trim()).filter(Boolean),
+      ] as string[])
+    ).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 
     const multiAgentAudit = {
       dataIntegrityAgent: {
         agent: "DATA_INTEGRITY_AGENT",
-        healthScore: 98.4,
-        deduplicationStatus: "CLEAN",
+        healthScore: realHealthScore,
+        deduplicationStatus: missingPhoneTotal === 0 ? "COMPLETE" : "NEEDS_CONTACT",
         totalProfiles: grandTotal,
-        summary: "Zero collision on master identities; coordinates verified",
+        summary: `${missingPhoneTotal} of ${contactTotal} doctor/chemist profiles missing phone/WhatsApp`,
       },
       fieldDcrAgent: {
         agent: "FIELD_DCR_AGENT",
-        coverageRate: unmappedTerritoryCount === 0 ? "100%" : `${Math.round(((grandTotal - unmappedTerritoryCount) / Math.max(grandTotal, 1)) * 100)}%`,
+        coverageRate: `${terrCoveragePct}%`,
         unmappedTerritories: unmappedTerritoryCount,
-        summary: `${unmappedTerritoryCount} territories unassigned across fleet`,
+        summary: `${assignedTerritories}/${totalTerritoryCount} territories assigned (${unmappedTerritoryCount} vacant)`,
       },
       financeAccountsAgent: {
         agent: "FINANCE_ACCOUNTS_AGENT",
-        complianceRate: "97.2%",
+        complianceRate: `${financeCompliancePct}%`,
         creditMonitored: true,
-        summary: "GSTIN and credit bounds enforced across all distributors and chemists",
+        summary: `${distWithGstCount}/${distCount} distributors with GSTIN · ${chemWithCreditOrGstCount}/${chemCount} chemists with GST/credit set`,
       },
       roleAuthAgent: {
         agent: "ROLE_AUTH_AGENT",
         governanceStatus: "ENFORCED",
         userRole: req.user?.role ?? "MR",
-        summary: "Field MR boundaries and management permissions active",
+        summary: isMr ? "Scoped strictly to your assigned territories" : "Management directory governance active",
       },
       chemistDlCompliance: {
         totalChemists: chemCount,
         chemistsWithDl: chemWithDlCount,
+        expiredDlCount: chemExpiredDlCount,
         complianceRate: `${Math.round((chemWithDlCount / Math.max(chemCount, 1)) * 100)}%`,
-        missingDlCount: chemCount - chemWithDlCount,
+        missingDlCount: Math.max(0, chemCount - chemWithDlCount),
       },
     };
 
     return ok({
       entities,
-      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+      availableBeats,
+      pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
       multiAgentAudit,
     });
   } catch (err: any) {
@@ -504,18 +580,8 @@ async function createEntity(req: AuthedRequest) {
         },
       });
       const ownTerritoryIds = mergeEmployeeTerritories(employee).map((t) => t.id);
-      if (ownTerritoryIds.length > 0 && !ownTerritoryIds.includes(territoryId)) {
-        return badRequest("You may only add entities within your own assigned territories");
-      }
-      if (employee && ownTerritoryIds.length === 0) {
-        await db.employee.update({
-          where: { id: employee.id },
-          data: { assignedTerritories: { connect: { id: territoryId } } },
-        });
-        await db.territory.updateMany({
-          where: { id: territoryId, employeeId: null },
-          data: { employeeId: employee.id },
-        });
+      if (ownTerritoryIds.length === 0 || !ownTerritoryIds.includes(territoryId)) {
+        return forbidden("You may only add entities within your own assigned territories");
       }
     }
 
@@ -538,7 +604,7 @@ async function createEntity(req: AuthedRequest) {
       const empLastName = lastName || (rest.join(" ") || "Staff");
       const empPhone = phone || mobile || "0000000000";
       const empRole = role || Role.MR;
-      const pwd = password || "TrendMR@2026";
+      const pwd = password && password.trim().length >= 6 ? password : crypto.randomBytes(12).toString("base64url");
       const passwordHash = await bcrypt.hash(pwd, 10);
 
       const user = await db.user.create({
@@ -818,5 +884,5 @@ async function createEntity(req: AuthedRequest) {
   }
 }
 
-export const GET = withAuth(getEntities, [Role.MR, Role.MD, Role.NSM, Role.ZSM, Role.RM, Role.ASM, Role.ADMIN]);
+export const GET = withAuth(getEntities, [Role.MR, Role.FINANCE, Role.MD, Role.NSM, Role.ZSM, Role.RM, Role.ASM, Role.ADMIN]);
 export const POST = withAuth(createEntity, [Role.MR, Role.ASM, Role.ADMIN, Role.RM, Role.ZSM, Role.NSM, Role.MD]);

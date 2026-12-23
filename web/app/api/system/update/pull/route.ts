@@ -9,10 +9,14 @@ async function pullUpdates(req: AuthedRequest) {
     let autoSync = false;
     try {
       const body = await req.json();
-      if (body?.branch) branch = String(body.branch);
+      if (body?.branch) branch = String(body.branch).trim();
       if (body?.autoSync !== undefined) autoSync = Boolean(body.autoSync);
     } catch {
       // Body may be empty
+    }
+
+    if (!SoftwareUpdateAgentsService.isValidBranchName(branch)) {
+      return apiError("BAD_REQUEST", "Invalid branch name.", 400);
     }
 
     const result = await SoftwareUpdateAgentsService.pullUpdates({

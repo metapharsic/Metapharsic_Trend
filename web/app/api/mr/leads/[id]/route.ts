@@ -2,7 +2,19 @@ import { db } from "@/lib/db";
 import { Role } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
 import { UpdateLeadSchema } from "@/lib/validators";
+import { asmTeamIds } from "@/lib/team-scope";
 import { ok, forbidden, notFound, apiError, badRequest } from "@/lib/api-response";
+
+const ALLOWED_ROLES: Role[] = [Role.MR, Role.ASM, Role.RM, Role.ZSM, Role.NSM, Role.MD, Role.ADMIN];
+
+async function canAccessLead(user: AuthedRequest["user"], lead: { employeeId: string; employee: { userId: string } }) {
+  if (user.role === Role.MR) {
+    return lead.employee.userId === user.sub;
+  }
+  const team = await asmTeamIds(user);
+  if (team && !team.includes(lead.employeeId)) return false;
+  return true;
+}
 
 async function updateLead(
   req: AuthedRequest,
@@ -10,15 +22,27 @@ async function updateLead(
 ) {
   try {
     const id = String(params.id ?? "");
-    const lead = await db.lead.findUnique({ where: { id }, include: { employee: { select: { userId: true } } } });
+    const lead = await db.lead.findUnique({
+      where: { id },
+      include: { employee: { select: { userId: true } } },
+    });
     if (!lead) return notFound("Lead not found");
-    if (lead.employee.userId !== req.user.sub) return forbidden();
+    if (!(await canAccessLead(req.user, lead))) return forbidden("You may not edit this lead");
 
     const body = await req.json();
     const parsed = UpdateLeadSchema.safeParse(body);
     if (!parsed.success) return badRequest("Validation error", parsed.error.flatten());
 
-    const updated = await db.lead.update({ where: { id }, data: parsed.data });
+    const updated = await db.$transaction(async (tx) => {
+      const next = await tx.lead.update({ where: { id }, data: parsed.data });
+      if (parsed.data.followUpDate !== undefined) {
+        await tx.visit.update({
+          where: { id: lead.visitId },
+          data: { followUpDate: parsed.data.followUpDate },
+        });
+      }
+      return next;
+    });
     return ok({ lead: updated });
   } catch (err) {
     console.error("[PUT /api/mr/leads/[id]]", err);
@@ -32,9 +56,12 @@ async function deleteLead(
 ) {
   try {
     const id = String(params.id ?? "");
-    const lead = await db.lead.findUnique({ where: { id }, include: { employee: { select: { userId: true } } } });
+    const lead = await db.lead.findUnique({
+      where: { id },
+      include: { employee: { select: { userId: true } } },
+    });
     if (!lead) return notFound("Lead not found");
-    if (lead.employee.userId !== req.user.sub) return forbidden();
+    if (!(await canAccessLead(req.user, lead))) return forbidden("You may not delete this lead");
 
     await db.lead.delete({ where: { id } });
     return ok({ success: true });
@@ -44,5 +71,5 @@ async function deleteLead(
   }
 }
 
-export const PUT = withAuth(updateLead, [Role.MR]);
-export const DELETE = withAuth(deleteLead, [Role.MR]);
+export const PUT = withAuth(updateLead, ALLOWED_ROLES);
+export const DELETE = withAuth(deleteLead, ALLOWED_ROLES);

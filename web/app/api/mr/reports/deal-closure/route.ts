@@ -1,16 +1,40 @@
 import { db } from "@/lib/db";
 import { Role } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
+import { asmTeamIds } from "@/lib/team-scope";
 import { ok, badRequest, apiError, forbidden } from "@/lib/api-response";
 import { DealClosureAgentsService } from "@/services/deal-closure-agents.service";
+
+const VALID_TARGETS = new Set(["DOCTOR", "CHEMIST", "HOSPITAL"]);
 
 async function handler(req: AuthedRequest) {
   try {
     const { searchParams } = new URL(req.url);
     const employeeId = searchParams.get("employeeId");
-    const targetType = searchParams.get("targetType");
+    const targetType = searchParams.get("targetType")?.toUpperCase() || undefined;
     const canCloseThisWeekOnly = searchParams.get("canCloseThisWeekOnly") === "true";
-    const limit = searchParams.get("limit") ? Number(searchParams.get("limit")) : 50;
+    const startDateParam = searchParams.get("startDate");
+    const endDateParam = searchParams.get("endDate");
+    const rawLimit = searchParams.get("limit");
+
+    if (targetType && !VALID_TARGETS.has(targetType)) {
+      return badRequest(`Invalid targetType: ${targetType}`);
+    }
+
+    let limit = 50;
+    if (rawLimit !== null && rawLimit !== "") {
+      const parsed = Number(rawLimit);
+      if (!Number.isFinite(parsed) || parsed < 1 || parsed > 200) {
+        return badRequest("limit must be a number between 1 and 200");
+      }
+      limit = Math.floor(parsed);
+    }
+
+    const startDate = startDateParam ? new Date(startDateParam) : undefined;
+    const endDate = endDateParam ? new Date(endDateParam) : undefined;
+    if ((startDate && Number.isNaN(startDate.getTime())) || (endDate && Number.isNaN(endDate.getTime()))) {
+      return badRequest("Invalid startDate or endDate");
+    }
 
     const isManager = ([
       Role.ADMIN,
@@ -21,39 +45,40 @@ async function handler(req: AuthedRequest) {
       Role.ASM,
     ] as Role[]).includes(req.user.role as Role);
 
+    const teamAllowed = await asmTeamIds(req.user);
     let scopeEmployeeId: string | undefined;
+    let scopeEmployeeIds: string[] | undefined;
 
     if (!isManager) {
-      // MR user: always smoothly scope to their own employee record
       const emp = await db.employee.findUnique({
         where: { userId: req.user.sub },
         select: { id: true, userId: true },
       });
       if (!emp) return badRequest("Employee record not found for representative");
-
-      // MR may view their own deal closures, but cannot view another employee's
       if (employeeId && employeeId !== emp.id && employeeId !== emp.userId) {
         return forbidden("You may only view your own deal closure analysis");
       }
-
       scopeEmployeeId = emp.id;
     } else if (employeeId) {
-      // Manager user requesting a specific MR
       const employee = await db.employee.findFirst({
-        where: {
-          OR: [
-            { id: employeeId },
-            { userId: employeeId },
-          ],
-        },
+        where: { OR: [{ id: employeeId }, { userId: employeeId }] },
         select: { id: true },
       });
-      scopeEmployeeId = employee?.id || employeeId;
+      if (!employee) return badRequest("Employee not found");
+      if (teamAllowed && !teamAllowed.includes(employee.id)) {
+        return forbidden("You may only view deal closures for your own team");
+      }
+      scopeEmployeeId = employee.id;
+    } else if (teamAllowed) {
+      scopeEmployeeIds = teamAllowed;
     }
 
     const summary = await DealClosureAgentsService.analyzeDealClosures({
+      startDate,
+      endDate,
       employeeId: scopeEmployeeId,
-      targetType: targetType || undefined,
+      employeeIds: scopeEmployeeIds,
+      targetType,
       canCloseThisWeekOnly,
       limit,
     });

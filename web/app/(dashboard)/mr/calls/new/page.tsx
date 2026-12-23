@@ -243,6 +243,7 @@ function NewCallForm() {
   const [followUpDate, setFollowUpDate] = useState("");
   const [durationMinutes, setDurationMinutes] = useState("");
   const [samplesAvailable, setSamplesAvailable] = useState<SampleOption[]>([]);
+  const [giveSamples, setGiveSamples] = useState(false);
   const [samplesGiven, setSamplesGiven] = useState<Record<string, number>>({});
   const [boxesPlaced, setBoxesPlaced] = useState("");
   const [photo, setPhoto] = useState<File | null>(null);
@@ -525,8 +526,11 @@ function NewCallForm() {
     }
   }, [selected?.id, selected?.phone, selected?.licenseNo, selected?.dlCopyUrl]);
 
-  // Start call session & live timer cleanly when an entity is selected; reset when entity changes
+  // Start call session & live timer cleanly when an entity is selected; reset samples & timer when entity changes
   useEffect(() => {
+    setGiveSamples(false);
+    setSamplesGiven({});
+    setBoxesPlaced("");
     if (!selected) {
       setCallStart(null);
       setElapsedMs(0);
@@ -562,8 +566,8 @@ function NewCallForm() {
   };
 
   const totalSamplesSelected = useMemo(
-    () => Object.values(samplesGiven).reduce((sum, q) => sum + (Number(q) || 0), 0),
-    [samplesGiven]
+    () => (giveSamples ? Object.values(samplesGiven).reduce((sum, q) => sum + (Number(q) || 0), 0) : 0),
+    [giveSamples, samplesGiven]
   );
 
   const liveDistanceMeters = useMemo(() => {
@@ -783,16 +787,18 @@ function NewCallForm() {
       }
     }
 
-    // Validate samples against available stock
-    for (const [productId, qty] of Object.entries(samplesGiven)) {
-      const num = Number(qty);
-      if (!num) continue;
-      if (!Number.isInteger(num) || num < 0) {
-        return setError("Sample quantities must be non-negative whole numbers.");
-      }
-      const stockItem = samplesAvailable.find((s) => s.productId === productId);
-      if (stockItem && num > stockItem.quantity) {
-        return setError(`Sample quantity for ${stockItem.productName} cannot exceed available stock (${stockItem.quantity}).`);
+    // Validate samples against available stock (only when MR explicitly toggled "Samples Given")
+    if (giveSamples) {
+      for (const [productId, qty] of Object.entries(samplesGiven)) {
+        const num = Number(qty);
+        if (!num) continue;
+        if (!Number.isInteger(num) || num < 0) {
+          return setError("Sample quantities must be non-negative whole numbers.");
+        }
+        const stockItem = samplesAvailable.find((s) => s.productId === productId);
+        if (stockItem && num > stockItem.quantity) {
+          return setError(`Sample quantity for ${stockItem.productName} cannot exceed available stock (${stockItem.quantity}).`);
+        }
       }
     }
 
@@ -884,17 +890,18 @@ function NewCallForm() {
 
     if (photo) formData.append("photo", photo);
 
-    const samplesPayload = Object.entries(samplesGiven)
-      .filter(([, quantity]) => Number(quantity) > 0)
-      .map(([productId, quantity]) => ({ productId, quantity: Number(quantity) }));
+    const samplesPayload = giveSamples
+      ? Object.entries(samplesGiven)
+          .filter(([, quantity]) => Number(quantity) > 0)
+          .map(([productId, quantity]) => ({ productId, quantity: Number(quantity) }))
+      : [];
     if (samplesPayload.length > 0) {
       formData.append("samples", JSON.stringify(samplesPayload));
     }
 
+    // Never auto-copy sample count into boxesPlaced — they are separate field metrics.
     if (boxesPlaced !== "") {
       formData.append("boxesPlaced", boxesPlaced);
-    } else if (totalSamplesSelected > 0) {
-      formData.append("boxesPlaced", String(totalSamplesSelected));
     }
 
     if (leadGenerated) {
@@ -1000,6 +1007,7 @@ function NewCallForm() {
     setReceptiveness("");
     setFollowUpDate("");
     setDurationMinutes("");
+    setGiveSamples(false);
     setSamplesGiven({});
     setBoxesPlaced("");
     setContactPhone("");
@@ -2093,46 +2101,64 @@ function NewCallForm() {
               </div>
             </div>
 
-            {/* ── Samples ── */}
+            {/* ── Samples (Collapsed / Off by Default — MR gives samples only occasionally) ── */}
             {samplesAvailable.length > 0 && (
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
-                    Samples Given
-                  </label>
-                  {totalSamplesSelected > 0 && (
-                    <span className="text-xs font-bold text-emerald-700">
-                      Total selected: {totalSamplesSelected} unit(s)
+              <div className="border border-slate-200 rounded-xl p-3 bg-slate-50/60 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <label className="flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={giveSamples}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setGiveSamples(checked);
+                        if (!checked) setSamplesGiven({});
+                      }}
+                      className="w-4 h-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                    />
+                    <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                      Samples Given on This Call (Optional)
                     </span>
-                  )}
+                  </label>
+                  <span className={`text-[11px] font-bold ${totalSamplesSelected > 0 ? "text-emerald-700" : "text-slate-400"}`}>
+                    {giveSamples
+                      ? totalSamplesSelected > 0
+                        ? `Selected: ${totalSamplesSelected} unit(s)`
+                        : "Enter qty only if given"
+                      : "No samples given (default)"}
+                  </span>
                 </div>
-                <div className="space-y-2 border border-slate-100 rounded-lg p-3 max-h-56 overflow-y-auto">
-                  {samplesAvailable.map((s) => (
-                    <div key={s.productId} className="flex items-center justify-between gap-3">
-                      <div>
-                        <p className="text-sm font-semibold text-slate-800">{s.productName}</p>
-                        <p className="text-xs text-slate-400">{s.quantity} remaining in stock</p>
+
+                {giveSamples && (
+                  <div className="space-y-2 bg-white border border-slate-200 rounded-lg p-3 max-h-56 overflow-y-auto">
+                    {samplesAvailable.map((s) => (
+                      <div key={s.productId} className="flex items-center justify-between gap-3">
+                        <div>
+                          <p className="text-sm font-semibold text-slate-800">{s.productName}</p>
+                          <p className="text-xs text-slate-400">{s.quantity} remaining in stock</p>
+                        </div>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={0}
+                          max={s.quantity}
+                          value={samplesGiven[s.productId] ?? ""}
+                          onWheel={(e) => e.currentTarget.blur()}
+                          onChange={(e) => setSampleQty(s.productId, Number(e.target.value), s.quantity)}
+                          placeholder="0"
+                          className="w-20 border border-slate-300 rounded-lg px-2 py-2 text-base sm:text-sm text-right"
+                        />
                       </div>
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        min={0}
-                        max={s.quantity}
-                        value={samplesGiven[s.productId] ?? ""}
-                        onChange={(e) => setSampleQty(s.productId, Number(e.target.value), s.quantity)}
-                        placeholder="0"
-                        className="w-20 border border-slate-300 rounded-lg px-2 py-2 text-base sm:text-sm text-right"
-                      />
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
             {/* ── Box placement ── */}
             <div>
               <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
-                Boxes Placed (Qty)
+                Display Boxes Placed (Qty — separate from samples)
               </label>
               <input
                 type="number"
@@ -2140,8 +2166,9 @@ function NewCallForm() {
                 min={0}
                 max={10000}
                 value={boxesPlaced}
+                onWheel={(e) => e.currentTarget.blur()}
                 onChange={(e) => setBoxesPlaced(e.target.value)}
-                placeholder={totalSamplesSelected > 0 ? `Auto (${totalSamplesSelected})` : "0"}
+                placeholder="0"
                 className="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-base sm:text-sm"
               />
             </div>

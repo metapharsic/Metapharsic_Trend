@@ -11,7 +11,26 @@ import {
 import { sendWhatsAppMessage } from "@/lib/whatsapp";
 import { sendEmail } from "@/lib/mailer";
 import { db } from "@/lib/db";
+import { asmTeamIds } from "@/lib/team-scope";
 import { ReportsService } from "@/src/reports/reports.service";
+
+const DISPATCH_MANAGER_ROLES: Role[] = [Role.ADMIN, Role.MD, Role.NSM, Role.ZSM, Role.RM, Role.ASM];
+
+async function safeSendEmail(to: string, subject: string, body: string) {
+  try {
+    await sendEmail(to, subject, body);
+  } catch (err) {
+    console.error("[multi-agent/whatsapp] email fallback failed:", err);
+  }
+}
+
+function calcDutyHours(report: any): number {
+  const mins = (report?.expenseHrmsSummary?.attendanceDetails || []).reduce(
+    (sum: number, a: any) => sum + (Number(a?.durationMinutes) || 0),
+    0
+  );
+  return Math.round((mins / 60) * 10) / 10;
+}
 
 const SendReportSchema = z.object({
   targetType: z.enum(["INDIVIDUAL_MR", "ALL_MRS", "ALL_MRS_INDIVIDUALLY", "EXECUTIVE_FLEET", "CUSTOM_PHONE", "HISTORY_REQUEST"]),
@@ -87,29 +106,23 @@ async function getMultiAgentWhatsAppPreview(req: AuthedRequest) {
       endDate,
     };
 
-    const isManager = ([
-      Role.ADMIN,
-      Role.MD,
-      Role.NSM,
-      Role.ZSM,
-      Role.RM,
-      Role.ASM,
-      Role.FINANCE,
-      Role.HR,
-      Role.MARKETING,
-      Role.WAREHOUSE,
-    ] as Role[]).includes(req.user.role as Role);
+    const isManager = DISPATCH_MANAGER_ROLES.includes(req.user.role as Role);
+    const teamAllowed = await asmTeamIds(req.user);
 
     if (employeeId) {
-      if (!isManager && req.user.role === Role.MR) {
+      if (!isManager) {
+        // Fix IDOR: verify requested employeeId strictly matches the authenticated MR
         const myReport = await multiAgentCouncil.generateMrReport(req.user.sub, timeFilter);
-        if (!myReport || (myReport.userId !== req.user.sub && myReport.mrId !== employeeId)) {
+        if (!myReport || (myReport.mrId !== employeeId && myReport.userId !== employeeId)) {
           return forbidden("You can only view your own Multi-Agent Council report");
         }
       }
 
       const report = await multiAgentCouncil.generateMrReport(employeeId, timeFilter);
       if (!report) return notFound("MR report could not be generated or MR not found");
+      if (teamAllowed && !teamAllowed.includes(report.mrId)) {
+        return forbidden("You can only view reports for your own team");
+      }
 
       const whatsappText = formatMultiAgentCouncilWhatsAppReport(report, options);
       const recipientPhone = customPhone || report.phone;
@@ -153,7 +166,7 @@ async function getMultiAgentWhatsAppPreview(req: AuthedRequest) {
     }
 
     // Fleet Executive Digest for Managers
-    const allReports = await multiAgentCouncil.generateAllMrReports(timeFilter);
+    const allReports = await multiAgentCouncil.generateAllMrReports(timeFilter, teamAllowed);
     const whatsappText = formatMultiAgentCouncilExecutiveDigest(allReports);
     const cleanPhone = customPhone ? sanitizePhoneForWhatsAppUrl(customPhone) : "";
     const whatsappUrl = cleanPhone
@@ -188,18 +201,8 @@ async function getMultiAgentWhatsAppPreview(req: AuthedRequest) {
   */
 async function dispatchMultiAgentWhatsAppReport(req: AuthedRequest) {
   try {
-    const isManager = ([
-      Role.ADMIN,
-      Role.MD,
-      Role.NSM,
-      Role.ZSM,
-      Role.RM,
-      Role.ASM,
-      Role.FINANCE,
-      Role.HR,
-      Role.MARKETING,
-      Role.WAREHOUSE,
-    ] as Role[]).includes(req.user.role as Role);
+    const isManager = DISPATCH_MANAGER_ROLES.includes(req.user.role as Role);
+    const teamAllowed = await asmTeamIds(req.user);
 
     const body = await req.json();
     const parsed = SendReportSchema.safeParse(body);
@@ -242,8 +245,11 @@ async function dispatchMultiAgentWhatsAppReport(req: AuthedRequest) {
     // CASE A: DISPATCH INDIVIDUAL DAILY REPORT TO ALL MRS
     // ─────────────────────────────────────────────────────────────
     if (targetType === "ALL_MRS_INDIVIDUALLY" || targetType === "ALL_MRS") {
-      let allReports = await multiAgentCouncil.generateAllMrReports(timeFilter);
-      if (selectedMrIds && selectedMrIds.length > 0) {
+      let allReports = await multiAgentCouncil.generateAllMrReports(timeFilter, teamAllowed);
+      if (selectedMrIds) {
+        if (selectedMrIds.length === 0) {
+          return badRequest("Select at least one MR recipient before dispatching.");
+        }
         const idSet = new Set(selectedMrIds);
         allReports = allReports.filter((r) => idSet.has(r.mrId) || idSet.has(r.userId));
       }
@@ -280,7 +286,7 @@ async function dispatchMultiAgentWhatsAppReport(req: AuthedRequest) {
             passCount: 0,
             warnCount: 0,
             failCount: 0,
-            domainScope: (ag as any).domainScope || "Field Operations",
+            domainScope: ag.domain || "Field Operations",
             agentName: ag.agentName,
           };
           prev.totalScore += ag.score;
@@ -305,7 +311,7 @@ async function dispatchMultiAgentWhatsAppReport(req: AuthedRequest) {
             chemistCalls: report.dcrSummary?.chemistVisits || 0,
             salesTodayPtr: report.commercialSummary?.totalRevenuePtr || 0,
             collectionsToday: report.commercialSummary?.collections?.totalCollected || 0,
-            dutyHours: report.expenseHrmsSummary?.attendanceDaysLogged || 0,
+            dutyHours: calcDutyHours(report),
             councilScore: report.councilEvaluation?.councilScore || 0,
             overallGrade: report.councilEvaluation?.overallGrade || "A",
             sent: waRes.sent,
@@ -322,7 +328,7 @@ async function dispatchMultiAgentWhatsAppReport(req: AuthedRequest) {
             chemistCalls: report.dcrSummary?.chemistVisits || 0,
             salesTodayPtr: report.commercialSummary?.totalRevenuePtr || 0,
             collectionsToday: report.commercialSummary?.collections?.totalCollected || 0,
-            dutyHours: report.expenseHrmsSummary?.attendanceDaysLogged || 0,
+            dutyHours: calcDutyHours(report),
             councilScore: report.councilEvaluation?.councilScore || 0,
             overallGrade: report.councilEvaluation?.overallGrade || "A",
             sent: false,
@@ -331,21 +337,35 @@ async function dispatchMultiAgentWhatsAppReport(req: AuthedRequest) {
         }
 
         if (sendEmailToo && report.email) {
-          await sendEmail(report.email, `Trend MR — Personalized Daily Audit Report (${report.fullName})`, messageText);
+          await safeSendEmail(report.email, `Trend MR — Personalized Daily Audit Report (${report.fullName})`, messageText);
         }
+        await ReportsService.logWhatsAppDispatch({
+          senderId: req.user.sub,
+          employeeId: report.mrId,
+          recipientPhone: recipientPhone || "NO_PHONE",
+          recipientName: report.fullName,
+          targetType: "ALL_MRS_INDIVIDUALLY",
+          period,
+          messageText,
+          sent: Boolean(results[results.length - 1]?.sent),
+          status: results[results.length - 1]?.sent ? "DELIVERED" : "FAILED",
+          reason: results[results.length - 1]?.reason,
+          multiAgentScore: report.councilEvaluation?.councilScore,
+          multiAgentGrade: report.councilEvaluation?.overallGrade,
+        }).catch(() => undefined);
       }
 
       // Compile Fleet-wide Multi-Agent Council Domain Status Matrix
       const councilAgentStatuses = Array.from(agentScoreMap.entries()).map(([code, data]) => {
         const avgScore = data.count > 0 ? Math.round(data.totalScore / data.count) : 100;
-        const status = data.failCount > 0 ? "ONLINE_FAIL" : data.warnCount > 0 ? "ONLINE_WARNING" : "ONLINE_PASS";
+        const status = data.failCount > 0 ? "ONLINE_ALERT" : data.warnCount > 0 ? "ONLINE_WARNING" : "ONLINE_PASS";
         return {
           agentCode: code,
           agentName: data.agentName,
           domainScope: data.domainScope,
           status,
           score: avgScore,
-          latencyMs: Math.round((Date.now() - startTime) / allReports.length),
+          latencyMs: allReports.length > 0 ? Math.round((Date.now() - startTime) / allReports.length) : 0,
           findings: [`Evaluated across ${data.count} field MRs.`, `${data.passCount} MRs achieved full compliance.`],
           warnings: data.warnCount > 0 ? [`${data.warnCount} MRs flagged with advisory warnings.`] : [],
         };
@@ -368,9 +388,16 @@ async function dispatchMultiAgentWhatsAppReport(req: AuthedRequest) {
     // CASE B: DISPATCH TO A SINGLE INDIVIDUAL MR
     // ─────────────────────────────────────────────────────────────
     if (targetType === "INDIVIDUAL_MR") {
-      if (!employeeId) return badRequest("employeeId is required for INDIVIDUAL_MR");
-      const report = await multiAgentCouncil.generateMrReport(employeeId, timeFilter);
+      const targetId = isManager ? employeeId : req.user.sub;
+      if (!targetId) return badRequest("employeeId is required for INDIVIDUAL_MR");
+      const report = await multiAgentCouncil.generateMrReport(targetId, timeFilter);
       if (!report) return notFound("MR report not found");
+      if (!isManager && employeeId && employeeId !== report.mrId && employeeId !== report.userId) {
+        return forbidden("You may only dispatch your own Multi-Agent Council report.");
+      }
+      if (teamAllowed && !teamAllowed.includes(report.mrId)) {
+        return forbidden("You may only dispatch reports for your own team.");
+      }
 
       const messageText = formatMultiAgentCouncilWhatsAppReport(report, options);
       const recipientPhone = customPhone || report.phone;
@@ -384,8 +411,22 @@ async function dispatchMultiAgentWhatsAppReport(req: AuthedRequest) {
       const waRes = await sendWhatsAppMessage(recipientPhone, messageText);
 
       if (sendEmailToo && report.email) {
-        await sendEmail(report.email, `Trend MR — Daily Audit Report (${report.fullName})`, messageText);
+        await safeSendEmail(report.email, `Trend MR — Daily Audit Report (${report.fullName})`, messageText);
       }
+      await ReportsService.logWhatsAppDispatch({
+        senderId: req.user.sub,
+        employeeId: report.mrId,
+        recipientPhone,
+        recipientName: report.fullName,
+        targetType: "INDIVIDUAL_MR",
+        period,
+        messageText,
+        sent: waRes.sent,
+        status: waRes.sent ? "DELIVERED" : "FAILED",
+        reason: waRes.reason,
+        multiAgentScore: report.councilEvaluation?.councilScore,
+        multiAgentGrade: report.councilEvaluation?.overallGrade,
+      }).catch(() => undefined);
 
       return ok({
         success: true,
@@ -406,7 +447,7 @@ async function dispatchMultiAgentWhatsAppReport(req: AuthedRequest) {
             chemistCalls: report.dcrSummary?.chemistVisits || 0,
             salesTodayPtr: report.commercialSummary?.totalRevenuePtr || 0,
             collectionsToday: report.commercialSummary?.collections?.totalCollected || 0,
-            dutyHours: report.expenseHrmsSummary?.attendanceDaysLogged || 0,
+            dutyHours: calcDutyHours(report),
             councilScore: report.councilEvaluation?.councilScore || 0,
             overallGrade: report.councilEvaluation?.overallGrade || "A",
             sent: waRes.sent,
@@ -423,7 +464,7 @@ async function dispatchMultiAgentWhatsAppReport(req: AuthedRequest) {
     // CASE C: DISPATCH EXECUTIVE FLEET DIGEST TO MANAGEMENT
     // ─────────────────────────────────────────────────────────────
     if (targetType === "EXECUTIVE_FLEET") {
-      const allReports = await multiAgentCouncil.generateAllMrReports(timeFilter);
+      const allReports = await multiAgentCouncil.generateAllMrReports(timeFilter, teamAllowed);
       const messageText = formatMultiAgentCouncilExecutiveDigest(allReports);
       const results: Array<{ recipient: string; phone?: string | null; sent: boolean; reason?: string; whatsappUrl?: string }> = [];
 
@@ -469,7 +510,7 @@ async function dispatchMultiAgentWhatsAppReport(req: AuthedRequest) {
           });
         }
         if (sendEmailToo && mgr.user?.email) {
-          await sendEmail(mgr.user.email, "Fleet Multi-Agent Executive Council Digest", messageText);
+          await safeSendEmail(mgr.user.email, "Fleet Multi-Agent Executive Council Digest", messageText);
         }
       }
 
@@ -491,12 +532,22 @@ async function dispatchMultiAgentWhatsAppReport(req: AuthedRequest) {
       const cleanPhone = sanitizePhoneForWhatsAppUrl(customPhone);
 
       let messageText = "";
-      if (employeeId) {
+      if (!isManager) {
+        const report = await multiAgentCouncil.generateMrReport(req.user.sub, timeFilter);
+        if (!report) return notFound("MR report not found");
+        if (employeeId && employeeId !== report.mrId && employeeId !== report.userId) {
+          return forbidden("You may only send your own report.");
+        }
+        messageText = formatMultiAgentCouncilWhatsAppReport(report, options);
+      } else if (employeeId) {
         const report = await multiAgentCouncil.generateMrReport(employeeId, timeFilter);
         if (!report) return notFound("MR report not found");
+        if (teamAllowed && !teamAllowed.includes(report.mrId)) {
+          return forbidden("You may only send reports for your own team.");
+        }
         messageText = formatMultiAgentCouncilWhatsAppReport(report, options);
       } else {
-        const allReports = await multiAgentCouncil.generateAllMrReports(timeFilter);
+        const allReports = await multiAgentCouncil.generateAllMrReports(timeFilter, teamAllowed);
         messageText = formatMultiAgentCouncilExecutiveDigest(allReports);
       }
 
@@ -539,11 +590,17 @@ async function dispatchMultiAgentWhatsAppReport(req: AuthedRequest) {
     // CASE E: DISPATCH HISTORICAL INTELLIGENCE REPORT
     // ─────────────────────────────────────────────────────────────
     if (targetType === "HISTORY_REQUEST") {
-      const targetEmpId = employeeId || (req.user.role === Role.MR ? req.user.sub : undefined);
+      const targetEmpId = isManager ? employeeId : req.user.sub;
       if (!targetEmpId) return badRequest("employeeId is required for HISTORY_REQUEST");
 
       const report = await multiAgentCouncil.generateMrReport(targetEmpId, timeFilter);
       if (!report) return notFound("Historical report could not be compiled");
+      if (!isManager && employeeId && employeeId !== report.mrId && employeeId !== report.userId) {
+        return forbidden("You may only request your own historical report.");
+      }
+      if (teamAllowed && !teamAllowed.includes(report.mrId)) {
+        return forbidden("You may only request reports for your own team.");
+      }
 
       const recipientPhone = customPhone || report.phone;
       if (!recipientPhone) return badRequest(`No phone number for ${report.fullName}`);
@@ -557,10 +614,10 @@ async function dispatchMultiAgentWhatsAppReport(req: AuthedRequest) {
         startDateStr,
         endDateStr,
         {
-          totalInvoicedSales: report.commercialSummary?.invoicedRevenuePtr ?? report.commercialSummary?.totalRevenuePtr ?? 0,
+          totalInvoicedSales: report.commercialSummary?.invoicedRevenuePtr || 0,
           totalBookedSales: report.commercialSummary?.totalRevenuePtr || 0,
           totalOrdersCount: report.commercialSummary?.totalOrdersCount || 0,
-          invoicedOrdersCount: report.commercialSummary?.orders?.filter((o: any) => o.invoice != null)?.length || report.commercialSummary?.totalOrdersCount || 0,
+          invoicedOrdersCount: report.commercialSummary?.invoicedOrdersCount || 0,
           totalDoctorCalls: report.dcrSummary?.doctorVisits || 0,
           totalChemistCalls: report.dcrSummary?.chemistVisits || 0,
           totalCollections: report.commercialSummary?.collections?.totalCollected || 0,
@@ -589,7 +646,7 @@ async function dispatchMultiAgentWhatsAppReport(req: AuthedRequest) {
       });
 
       if (sendEmailToo && report.email) {
-        await sendEmail(report.email, `Trend MR — Historical Intelligence Report (${report.fullName})`, historicalText);
+        await safeSendEmail(report.email, `Trend MR — Historical Intelligence Report (${report.fullName})`, historicalText);
       }
 
       return ok({
@@ -622,31 +679,13 @@ async function dispatchMultiAgentWhatsAppReport(req: AuthedRequest) {
 }
 
 export const GET = withAuth(getMultiAgentWhatsAppPreview, [
-  Role.ADMIN,
-  Role.MD,
-  Role.NSM,
-  Role.ZSM,
-  Role.RM,
-  Role.ASM,
+  ...DISPATCH_MANAGER_ROLES,
   Role.MR,
-  Role.FINANCE,
-  Role.HR,
-  Role.MARKETING,
-  Role.WAREHOUSE,
 ]);
 
-// Management roles and MRs authorized for WhatsApp dispatch
+// Management roles and MRs (self-report only) authorized for WhatsApp dispatch
 export const POST = withAuth(dispatchMultiAgentWhatsAppReport, [
-  Role.ADMIN,
-  Role.MD,
-  Role.NSM,
-  Role.ZSM,
-  Role.RM,
-  Role.ASM,
+  ...DISPATCH_MANAGER_ROLES,
   Role.MR,
-  Role.FINANCE,
-  Role.HR,
-  Role.MARKETING,
-  Role.WAREHOUSE,
 ]);
 
