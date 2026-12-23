@@ -7,7 +7,8 @@ import { z } from "zod";
 
 const AssignTerritorySchema = z.object({
   territoryId: z.string().uuid(),
-  employeeId: z.string().uuid().nullable(),
+  employeeId: z.string().uuid().nullable().optional(),
+  employeeIds: z.array(z.string().uuid()).optional(),
 });
 
 const CreateTerritorySchema = z.object({
@@ -58,6 +59,14 @@ async function getTerritories(req: AuthedRequest) {
         },
         doctors: { select: { id: true, fullName: true } },
         chemists: { select: { id: true, name: true } },
+        employees: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            user: { select: { role: true } },
+          },
+        },
       },
       orderBy: { name: "asc" },
     });
@@ -116,15 +125,31 @@ async function assignTerritory(req: AuthedRequest) {
     const parsed = AssignTerritorySchema.safeParse(body);
     if (!parsed.success) return badRequest("Validation error", parsed.error.flatten());
 
-    const { territoryId, employeeId } = parsed.data;
+    const { territoryId, employeeId, employeeIds } = parsed.data;
+    const ids = Array.isArray(employeeIds)
+      ? Array.from(new Set(employeeIds.filter(Boolean)))
+      : employeeId
+      ? [employeeId]
+      : [];
 
     const updated = await db.territory.update({
       where: { id: territoryId },
       data: {
-        employeeId: employeeId,
+        employeeId: ids[0] ?? null,
+        employees: {
+          set: ids.map((id) => ({ id })),
+        },
       },
       include: {
         employee: true,
+        employees: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            user: { select: { role: true } },
+          },
+        },
       },
     });
 

@@ -14,9 +14,58 @@ import { computeLineTotals, computeLineTotalsWithSplit, determineTaxSplit, taxCl
 // ============================================================================
 // SENIOR ACCOUNTANT GRADE PHARMACEUTICAL TAX INVOICE SYSTEM
 // Compliant with Section 31 CGST Act 2017 & Section 19 Drugs & Cosmetics Act 1940
-// Calibrated to Exact Half-A4 Paper Dimensions (148 x 210 mm) Matching Accountant Sample
-// Supports: Half-A4 Top Slip (Sample Size), A4 Landscape (2-Up Dual), & A3 Landscape
+// True ISO 216 Paper Modes: A5/A5 (2-Up on A4 Landscape), A5 Portrait,
+// A5 Landscape, A4 Portrait (Full Page), & A3 Landscape
 // ============================================================================
+
+type PaperSize = "A5_DUAL" | "A5_PORTRAIT" | "A5_LANDSCAPE" | "A4" | "A3";
+type ViewMode = "ORIGINAL" | "DUPLICATE" | "TRIPLICATE" | "ALL_THREE" | "DUAL_2UP";
+
+const PAPER_SIZE_META: Record<
+  PaperSize,
+  { label: string; shortLabel: string; pageSize: string; margin: string; fileTag: string; title: string }
+> = {
+  A5_DUAL: {
+    label: "A5 / A5 (2-Up)",
+    shortLabel: "A5/A5",
+    pageSize: "A4 landscape",
+    margin: "4mm 4mm",
+    fileTag: "A5_A5_2Up_A4_Landscape",
+    title: "2× A5 slips side-by-side on one A4 Landscape sheet (297 × 210 mm) with center cut line",
+  },
+  A5_PORTRAIT: {
+    label: "A5 Single",
+    shortLabel: "A5",
+    pageSize: "A5 portrait",
+    margin: "4mm 4mm",
+    fileTag: "A5_Portrait",
+    title: "Single ISO A5 Portrait slip (148 × 210 mm)",
+  },
+  A5_LANDSCAPE: {
+    label: "A5 Landscape",
+    shortLabel: "A5-L",
+    pageSize: "A5 landscape",
+    margin: "4mm 5mm",
+    fileTag: "A5_Landscape",
+    title: "Single ISO A5 Landscape slip (210 × 148 mm)",
+  },
+  A4: {
+    label: "A4 Full Page",
+    shortLabel: "A4",
+    pageSize: "A4 portrait",
+    margin: "5mm 6mm",
+    fileTag: "A4_Portrait",
+    title: "Full A4 Portrait page (210 × 297 mm)",
+  },
+  A3: {
+    label: "A3 Landscape",
+    shortLabel: "A3",
+    pageSize: "A3 landscape",
+    margin: "6mm 8mm",
+    fileTag: "A3_Landscape",
+    title: "A3 Landscape sheet (420 × 297 mm)",
+  },
+};
 
 interface OrderItem {
   id: string;
@@ -156,9 +205,10 @@ interface SingleInvoiceProps {
   buyerSubArea?: string | null;
   buyerBeat?: string | null;
   variant?: "single" | "dual";
+  compact?: boolean;
 }
 
-// Senior Accountant Grade Invoice Sheet (Sized to Exact Half-A4 Paper)
+// Senior Accountant Grade Invoice Sheet (Auto-calibrates for A5, A5/A5 2-Up, A4 & A3)
 function SingleInvoiceCard({
   copyLabel,
   order,
@@ -176,9 +226,11 @@ function SingleInvoiceCard({
   buyerSubArea,
   buyerBeat,
   variant = "single",
+  compact = false,
 }: SingleInvoiceProps) {
   const inv = order.invoice;
-  const isSingle = variant === "single";
+  const isCompact = variant === "dual" || compact;
+  const isSingle = !isCompact;
 
   // Account State Data
   const sellerState = getStateFromGstin(company?.gstin ?? null);
@@ -196,7 +248,7 @@ function SingleInvoiceCard({
   return (
     <div
       className={`invoice-card ${
-        isSingle ? "single-mode" : "dual-mode"
+        isCompact ? "dual-mode" : "single-mode"
       } relative bg-white border-2 border-slate-900 text-slate-900 leading-tight flex flex-col justify-between w-full`}
       style={{ boxSizing: "border-box" }}
     >
@@ -210,19 +262,19 @@ function SingleInvoiceCard({
       />
 
       {/* Main Document Content Container */}
-      <div className="relative z-10 flex flex-col justify-between h-full space-y-1">
+      <div className={`relative z-10 flex flex-col justify-between h-full ${isCompact ? "space-y-1 p-1.5" : "space-y-1.5 p-2.5"}`}>
         
         {/* ==================================================================== */}
         {/* SECTION 1: STATUTORY HEADER & OFFICIAL COPY BADGE                     */}
         {/* ==================================================================== */}
         <div className="border-b-2 border-slate-900 pb-1 flex items-start justify-between gap-2">
           {/* Company Identity */}
-          <div className="flex items-start gap-2.5">
+          <div className="flex items-start gap-2 min-w-0">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={company?.logoUrl || "/logo.png"}
               alt="Company Logo"
-              className={`${isSingle ? "h-11 max-w-[135px]" : "h-9 max-w-[105px]"} w-auto object-contain border border-slate-400 p-0.5 bg-white shrink-0 shadow-2xs`}
+              className={`${isSingle ? "h-11 max-w-[135px]" : "h-8 max-w-[84px]"} w-auto object-contain border border-slate-400 p-0.5 bg-white shrink-0 shadow-2xs`}
               onError={(e) => {
                 const target = e.currentTarget;
                 if (target.src !== window.location.origin + "/logo.png") {
@@ -230,14 +282,14 @@ function SingleInvoiceCard({
                 }
               }}
             />
-            <div>
-              <h1 className="invoice-company-name text-sm sm:text-base font-black tracking-tight text-slate-950 uppercase leading-none">
+            <div className="min-w-0">
+              <h1 className={`invoice-company-name ${isCompact ? "text-[11px]" : "text-sm sm:text-base"} font-black tracking-tight text-slate-950 uppercase leading-none`}>
                 {company?.name || "METAPHARSIC LIFESCIENCES"}
               </h1>
-              <p className="text-[9px] sm:text-[9.5px] font-medium text-slate-800 leading-tight mt-0.5 max-w-lg">
+              <p className={`${isCompact ? "text-[6.8px]" : "text-[9px] sm:text-[9.5px]"} font-medium text-slate-800 leading-tight mt-0.5 max-w-lg`}>
                 {company?.address || "H.NO.4-8-147, GROUND FLOOR, HMT NAGAR, NACHARAM, UPPAL, TELANGANA"}
               </p>
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[9px] font-mono text-slate-900 mt-0.5">
+              <div className={`flex flex-wrap items-center gap-x-1.5 gap-y-0.5 ${isCompact ? "text-[6.8px]" : "text-[9px]"} font-mono text-slate-900 mt-0.5`}>
                 <span><b>GSTIN:</b> {company?.gstin || "36ACHFM8773D1ZC"}</span>
                 <span>•</span>
                 <span><b>PAN:</b> {company?.panNo || "ACHFM7420L"}</span>
@@ -255,15 +307,15 @@ function SingleInvoiceCard({
 
           {/* Document Title & Copy Box */}
           <div className="text-right shrink-0">
-            <div className="inline-block border border-slate-950 bg-slate-950 text-white px-3 py-0.5 font-mono text-[9.5px] sm:text-[10px] font-black uppercase tracking-wider shadow-2xs">
+            <div className={`invoice-dark-bar inline-block border border-slate-950 bg-slate-950 text-white ${isCompact ? "px-1.5 py-0.5 text-[6.8px]" : "px-3 py-0.5 text-[9.5px] sm:text-[10px]"} font-mono font-black uppercase tracking-wider shadow-2xs`}>
               {copyLabel}
             </div>
             <div className="mt-0.5">
-              <h2 className="invoice-title text-base sm:text-lg font-serif font-black tracking-wide text-slate-950 uppercase leading-none">
+              <h2 className={`invoice-title ${isCompact ? "text-xs" : "text-base sm:text-lg"} font-serif font-black tracking-wide text-slate-950 uppercase leading-none`}>
                 TAX INVOICE
               </h2>
-              <p className="text-[8px] font-mono font-bold text-slate-700 uppercase tracking-tight mt-0.5">
-                (Under Sec 31 CGST Act 2017 & Rule 46 CGST Rules)
+              <p className={`${isCompact ? "text-[6px]" : "text-[8px]"} font-mono font-bold text-slate-700 uppercase tracking-tight mt-0.5`}>
+                (Under Sec 31 CGST Act 2017 &amp; Rule 46)
               </p>
             </div>
           </div>
@@ -272,67 +324,67 @@ function SingleInvoiceCard({
         {/* ==================================================================== */}
         {/* SECTION 2: CONSIGNOR & CONSIGNEE ACCOUNTS LEDGER BOX                  */}
         {/* ==================================================================== */}
-        <div className="grid grid-cols-2 gap-1 border-2 border-slate-900 bg-slate-50/30 text-[9px]">
+        <div className={`grid grid-cols-2 border-2 border-slate-900 bg-slate-50/30 ${isCompact ? "text-[7px]" : "text-[9px]"}`}>
           {/* Left: Consignor (Details of Supplier) */}
-          <div className="p-1.5 border-r border-slate-800 space-y-0.5">
-            <div className="flex items-center justify-between border-b border-slate-300 pb-0.5 mb-0.5">
-              <span className="font-mono font-black text-slate-950 uppercase text-[8.5px]">
-                CONSIGNOR / SUPPLIER (BILLED FROM)
+          <div className={`${isCompact ? "p-1" : "p-1.5"} border-r border-slate-800 space-y-0.5 min-w-0`}>
+            <div className="flex items-center justify-between border-b border-slate-300 pb-0.5 mb-0.5 gap-1">
+              <span className={`font-mono font-black text-slate-950 uppercase ${isCompact ? "text-[6.5px]" : "text-[8.5px]"}`}>
+                {isCompact ? "SUPPLIER (FROM)" : "CONSIGNOR / SUPPLIER (BILLED FROM)"}
               </span>
-              <span className="font-mono text-[8px] text-slate-700 font-bold">
-                DL: 20B / 21B
+              <span className={`font-mono ${isCompact ? "text-[6.2px]" : "text-[8px]"} text-slate-700 font-bold shrink-0`}>
+                DL: 20B/21B
               </span>
             </div>
-            <p className="font-bold text-slate-950 text-[10px] leading-tight">
+            <p className={`font-bold text-slate-950 ${isCompact ? "text-[8px]" : "text-[10px]"} leading-tight break-words`}>
               {company?.name || "METAPHARSIC LIFESCIENCES"}
             </p>
-            <p className="text-slate-800 leading-tight text-[9px] line-clamp-1">{company?.address}</p>
-            <div className="grid grid-cols-2 gap-x-1.5 pt-0.5 text-[8.5px] font-mono border-t border-slate-200">
-              <div><span className="text-slate-600 font-sans font-bold">GSTIN:</span> <b>{company?.gstin || "—"}</b></div>
-              <div><span className="text-slate-600 font-sans font-bold">State:</span> <b>{sellerState.name} ({sellerState.code})</b></div>
-              <div><span className="text-slate-600 font-sans font-bold">DL:</span> <b>{company?.dlNo1 || "TG/MDL/2020-147387"}</b></div>
-              <div><span className="text-slate-600 font-sans font-bold">PAN:</span> <b>{company?.panNo || "ACHFM7420L"}</b></div>
+            <p className={`text-slate-800 leading-tight ${isCompact ? "text-[6.5px]" : "text-[9px]"} line-clamp-2`}>{company?.address}</p>
+            <div className={`grid grid-cols-2 gap-x-1 pt-0.5 ${isCompact ? "text-[6.2px]" : "text-[8.5px]"} font-mono border-t border-slate-200`}>
+              <div className="break-all"><span className="text-slate-600 font-sans font-bold">GST:</span> <b>{company?.gstin || "—"}</b></div>
+              <div className="truncate"><span className="text-slate-600 font-sans font-bold">St:</span> <b>{sellerState.name} ({sellerState.code})</b></div>
+              <div className="break-all"><span className="text-slate-600 font-sans font-bold">DL:</span> <b>{company?.dlNo1 || "TG/MDL/2020-147387"}</b></div>
+              <div className="truncate"><span className="text-slate-600 font-sans font-bold">PAN:</span> <b>{company?.panNo || "ACHFM7420L"}</b></div>
             </div>
           </div>
 
           {/* Right: Consignee (Details of Recipient / Buyer) */}
-          <div className="p-1.5 space-y-0.5">
-            <div className="flex items-center justify-between border-b border-slate-300 pb-0.5 mb-0.5">
-              <span className="font-mono font-black text-slate-950 uppercase text-[8.5px]">
-                CONSIGNEE / RECIPIENT (BILLED TO)
+          <div className={`${isCompact ? "p-1" : "p-1.5"} space-y-0.5 min-w-0`}>
+            <div className="flex items-center justify-between border-b border-slate-300 pb-0.5 mb-0.5 gap-1">
+              <span className={`font-mono font-black text-slate-950 uppercase ${isCompact ? "text-[6.5px]" : "text-[8.5px]"}`}>
+                {isCompact ? "BUYER (TO)" : "CONSIGNEE / RECIPIENT (BILLED TO)"}
               </span>
-              <span className="font-mono text-[8px] font-bold text-slate-700">
-                REV CHARGE: <b className="text-slate-950">NO</b>
+              <span className={`font-mono ${isCompact ? "text-[6.2px]" : "text-[8px]"} font-bold text-slate-700 shrink-0`}>
+                RCM: <b className="text-slate-950">NO</b>
               </span>
             </div>
-            <p className="font-bold text-slate-950 text-[10.5px] leading-tight">
+            <p className={`font-bold text-slate-950 ${isCompact ? "text-[8.5px]" : "text-[10.5px]"} leading-tight break-words`}>
               M/S {buyerName}
             </p>
-            <p className="text-slate-800 leading-tight text-[9px] line-clamp-1">{buyerAddress}</p>
+            <p className={`text-slate-800 leading-tight ${isCompact ? "text-[6.5px]" : "text-[9px]"} line-clamp-2`}>{buyerAddress}</p>
             {(buyerTerritory || buyerSubArea || buyerBeat) && (
               <div className="flex items-center gap-1 flex-wrap pt-0.5">
                 {buyerTerritory && (
-                  <span className="font-mono text-[7.5px] font-bold bg-sky-100 text-sky-950 border border-sky-300 px-1 py-0.2 rounded">
-                    📍 Territory: {buyerTerritory}
+                  <span className={`font-mono ${isCompact ? "text-[6px]" : "text-[7.5px]"} font-bold bg-sky-100 text-sky-950 border border-sky-300 px-1 rounded`}>
+                    {buyerTerritory}
                   </span>
                 )}
                 {buyerBeat && (
-                  <span className="font-mono text-[7.5px] font-semibold bg-slate-100 text-slate-800 border border-slate-300 px-1 py-0.2 rounded">
+                  <span className={`font-mono ${isCompact ? "text-[6px]" : "text-[7.5px]"} font-semibold bg-slate-100 text-slate-800 border border-slate-300 px-1 rounded`}>
                     Beat: {buyerBeat}
                   </span>
                 )}
                 {buyerSubArea && (
-                  <span className="font-mono text-[7.5px] text-slate-600 font-medium">
+                  <span className={`font-mono ${isCompact ? "text-[6px]" : "text-[7.5px]"} text-slate-600 font-medium`}>
                     ({buyerSubArea})
                   </span>
                 )}
               </div>
             )}
-            <div className="grid grid-cols-2 gap-x-1.5 pt-0.5 text-[8.5px] font-mono border-t border-slate-200">
-              <div><span className="text-slate-600 font-sans font-bold">GSTIN:</span> <b>{buyerGstin || "UNREGISTERED"}</b></div>
-              <div><span className="text-slate-600 font-sans font-bold">State:</span> <b>{buyerState.name} ({buyerState.code})</b></div>
-              <div><span className="text-slate-600 font-sans font-bold">DL No:</span> <b>{inv?.partyDlNo || "—"}</b></div>
-              <div><span className="text-slate-600 font-sans font-bold">Contact:</span> <b>{inv?.partyPhone || order.chemist?.mobile || "—"}</b></div>
+            <div className={`grid grid-cols-2 gap-x-1 pt-0.5 ${isCompact ? "text-[6.2px]" : "text-[8.5px]"} font-mono border-t border-slate-200`}>
+              <div className="break-all"><span className="text-slate-600 font-sans font-bold">GST:</span> <b>{buyerGstin || "UNREG."}</b></div>
+              <div className="truncate"><span className="text-slate-600 font-sans font-bold">St:</span> <b>{buyerState.name} ({buyerState.code})</b></div>
+              <div className="break-all"><span className="text-slate-600 font-sans font-bold">DL:</span> <b>{inv?.partyDlNo || "—"}</b></div>
+              <div className="truncate"><span className="text-slate-600 font-sans font-bold">Ph:</span> <b>{inv?.partyPhone || order.chemist?.mobile || "—"}</b></div>
             </div>
           </div>
         </div>
@@ -340,172 +392,303 @@ function SingleInvoiceCard({
         {/* ==================================================================== */}
         {/* SECTION 3: INVOICE & DISPATCH AUDIT MATRIX                             */}
         {/* ==================================================================== */}
-        <div className="border-2 border-slate-900 bg-transparent grid grid-cols-4 sm:grid-cols-6 divide-x divide-slate-800 text-[8.5px] font-mono">
-          <div className="p-0.5 px-1.5">
-            <span className="block text-[7.5px] font-sans font-bold text-slate-600 uppercase">Invoice No</span>
-            <span className="font-bold text-slate-950 text-[10px]">{inv?.invoiceNo ?? "INV-PENDING"}</span>
+        <div
+          className={`border-2 border-slate-900 bg-transparent grid ${
+            isCompact ? "grid-cols-3 text-[6.8px]" : "grid-cols-6 text-[8.5px]"
+          } font-mono`}
+        >
+          <div className={`p-0.5 px-1 border-r border-slate-800 ${isCompact ? "border-b border-slate-400" : ""}`}>
+            <span className="block text-[6px] font-sans font-bold text-slate-600 uppercase">Invoice No</span>
+            <span className={`font-bold text-slate-950 ${isCompact ? "text-[7.5px]" : "text-[9.5px]"} break-all`}>{inv?.invoiceNo ?? "INV-PENDING"}</span>
           </div>
-          <div className="p-0.5 px-1.5">
-            <span className="block text-[7.5px] font-sans font-bold text-slate-600 uppercase">Invoice Date</span>
-            <span className="font-bold text-slate-950 text-[9.5px]">{shortDate(inv?.createdAt ?? order.createdAt)}</span>
+          <div className={`p-0.5 px-1 border-r border-slate-800 ${isCompact ? "border-b border-slate-400" : ""}`}>
+            <span className="block text-[6px] font-sans font-bold text-slate-600 uppercase">Invoice Date</span>
+            <span className={`font-bold text-slate-950 ${isCompact ? "text-[7.5px]" : "text-[9.5px]"}`}>{shortDate(inv?.createdAt ?? order.createdAt)}</span>
           </div>
-          <div className="p-0.5 px-1.5">
-            <span className="block text-[7.5px] font-sans font-bold text-slate-600 uppercase">Order / PO Ref</span>
-            <span className="font-bold text-slate-950 text-[9.5px]">{order.id.slice(0, 8).toUpperCase()}</span>
+          <div className={`p-0.5 px-1 ${isCompact ? "border-b border-slate-400" : "border-r border-slate-800"}`}>
+            <span className="block text-[6px] font-sans font-bold text-slate-600 uppercase">Order / PO Ref</span>
+            <span className={`font-bold text-slate-950 ${isCompact ? "text-[7.5px]" : "text-[9.5px]"}`}>{order.id.slice(0, 8).toUpperCase()}</span>
           </div>
-          <div className="p-0.5 px-1.5">
-            <span className="block text-[7.5px] font-sans font-bold text-slate-600 uppercase">L.R. / GR No & Date</span>
-            <span className="font-bold text-slate-950 text-[9px] truncate block">{inv?.lrNo ? `${inv.lrNo} · ${shortDate(inv.lrDate)}` : "—"}</span>
+          <div className="p-0.5 px-1 border-r border-slate-800">
+            <span className="block text-[6px] font-sans font-bold text-slate-600 uppercase">L.R. / GR No</span>
+            <span className="font-bold text-slate-950 truncate block">{inv?.lrNo ? `${inv.lrNo} · ${shortDate(inv.lrDate)}` : "—"}</span>
           </div>
-          <div className="p-0.5 px-1.5">
-            <span className="block text-[7.5px] font-sans font-bold text-slate-600 uppercase">Transport / Vehicle</span>
-            <span className="font-bold text-slate-950 text-[9px] truncate block">{inv?.transport || inv?.vehicleNo ? `${inv?.transport ?? ""} ${inv?.vehicleNo ?? ""}` : "Direct Dispatch"}</span>
+          <div className="p-0.5 px-1 border-r border-slate-800">
+            <span className="block text-[6px] font-sans font-bold text-slate-600 uppercase">Transport / Veh</span>
+            <span className="font-bold text-slate-950 truncate block">{inv?.transport || inv?.vehicleNo ? `${inv?.transport ?? ""} ${inv?.vehicleNo ?? ""}` : "Direct Dispatch"}</span>
           </div>
-          <div className="p-0.5 px-1.5">
-            <span className="block text-[7.5px] font-sans font-bold text-slate-600 uppercase">Due Date / Terms</span>
-            <span className="font-bold text-slate-950 text-[9.5px]">{inv?.dueDate ? shortDate(inv.dueDate) : "Net 21 Days"}</span>
+          <div className="p-0.5 px-1">
+            <span className="block text-[6px] font-sans font-bold text-slate-600 uppercase">Due / Terms</span>
+            <span className="font-bold text-slate-950">{inv?.dueDate ? shortDate(inv.dueDate) : "Net 21 Days"}</span>
           </div>
         </div>
 
         {/* ==================================================================== */}
         {/* SECTION 4: STRICT ACCOUNTING LINE ITEMS TABLE                         */}
+        {/* Percentage widths with table-fixed so ZERO columns clip on A5/A5/A4  */}
         {/* ==================================================================== */}
-        <div className="border-2 border-slate-900 overflow-hidden bg-transparent">
-          <table className="invoice-table w-full border-collapse text-[9px] bg-transparent">
-            <thead>
-              <tr className="bg-slate-950 text-white font-mono font-bold uppercase text-[8.5px] border-b-2 border-slate-900 tracking-tight">
-                <th className="py-1 px-1.5 text-center border-r border-slate-700 w-5">#</th>
-                <th className="py-1 px-1.5 text-left border-r border-slate-700">Product Description & Pack</th>
-                <th className="py-1 px-1.5 text-center border-r border-slate-700 w-12">HSN/SAC</th>
-                <th className="py-1 px-1.5 text-left border-r border-slate-700 w-11">Pack</th>
-                <th className="py-1 px-1.5 text-center border-r border-slate-700 w-12">Batch</th>
-                <th className="py-1 px-1.5 text-center border-r border-slate-700 w-11">Exp</th>
-                <th className="py-1 px-1.5 text-right border-r border-slate-700 w-9">Qty</th>
-                <th className="py-1 px-1.5 text-right border-r border-slate-700 w-8">Free</th>
-                <th className="py-1 px-1.5 text-right border-r border-slate-700 w-12">M.R.P.</th>
-                <th className="py-1 px-1.5 text-right border-r border-slate-700 w-12">Rate</th>
-                <th className="py-1 px-1.5 text-right border-r border-slate-700 w-9">Dis%</th>
-                <th className="py-1 px-1.5 text-right border-r border-slate-700 w-14">Taxable Val</th>
-                <th className="py-1 px-1.5 text-right border-r border-slate-700 w-9">
-                  {taxSplit === "CGST_SGST" ? "GST%" : "IGST%"}
-                </th>
-                <th className="py-1 px-1.5 text-right border-r border-slate-700 w-12">
-                  {taxSplit === "CGST_SGST" ? "CGST" : "IGST"}
-                </th>
-                {taxSplit === "CGST_SGST" && (
-                  <th className="py-1 px-1.5 text-right border-r border-slate-700 w-12">SGST</th>
-                )}
-                <th className="py-1 px-1.5 text-right w-16">Total (₹)</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-300 font-mono text-[9px]">
-              {order.items.map((item, i) => {
-                const mrpDisplay = Number(item.mrp ?? item.price);
-                const t = computeLineTotalsWithSplit(
-                  {
-                    quantity: item.quantity,
-                    price: Number(item.price),
-                    discountPct: 0,
-                    gstPct: Number(item.gstPct),
-                  },
-                  taxSplit as any
-                );
-                return (
-                  <tr key={item.id} className="hover:bg-slate-50/80">
-                    <td className="py-1 px-1.5 text-center border-r border-slate-300 text-slate-600 font-bold">{i + 1}</td>
-                    <td className="py-1 px-1.5 text-left border-r border-slate-300 font-sans font-black text-slate-950 text-[10px]">
-                      {item.product.name}
-                    </td>
-                    <td className="py-1 px-1.5 text-center border-r border-slate-300 text-slate-800 font-semibold">{item.hsnCode || "300490"}</td>
-                    <td className="py-1 px-1.5 text-left border-r border-slate-300 font-sans text-slate-800 font-medium">{item.packSize ?? "10x10"}</td>
-                    <td className="py-1 px-1.5 text-center border-r border-slate-300 font-bold text-slate-950">{item.batchNo ?? "BTH-921"}</td>
-                    <td className="py-1 px-1.5 text-center border-r border-slate-300 text-slate-800">{shortDate(item.expDate)}</td>
-                    <td className="py-1 px-1.5 text-right border-r border-slate-300 font-black text-slate-950 text-[9.5px]">{item.quantity}</td>
-                    <td className="py-1 px-1.5 text-right border-r border-slate-300 text-slate-800 font-bold">{item.freeQty || "—"}</td>
-                    <td className="py-1 px-1.5 text-right border-r border-slate-300 text-slate-800">{currency(mrpDisplay)}</td>
-                    <td className="py-1 px-1.5 text-right border-r border-slate-300 font-bold text-slate-950">{currency(item.price)}</td>
-                    <td className="py-1 px-1.5 text-right border-r border-slate-300 text-slate-700">{Number(item.discountPct).toFixed(1)}%</td>
-                    <td className="py-1 px-1.5 text-right border-r border-slate-300 font-bold text-slate-950">{currency(t.taxableValue)}</td>
-                    <td className="py-1 px-1.5 text-right border-r border-slate-300 text-slate-800">{Number(item.gstPct).toFixed(1)}%</td>
-                    <td className="py-1 px-1.5 text-right border-r border-slate-300 font-semibold text-slate-900">
-                      {taxSplit === "CGST_SGST" ? currency(t.cgstAmount) : currency(t.igstAmount)}
-                    </td>
-                    {taxSplit === "CGST_SGST" && (
-                      <td className="py-1 px-1.5 text-right border-r border-slate-300 font-semibold text-slate-900">
-                        {currency(t.sgstAmount)}
+        <div className="border-2 border-slate-900 bg-transparent">
+          {isCompact ? (
+            <table className="invoice-table w-full table-fixed border-collapse text-[6.8px] bg-transparent">
+              <colgroup>
+                <col style={{ width: "4%" }} />
+                <col style={{ width: "27%" }} />
+                <col style={{ width: "13%" }} />
+                <col style={{ width: "8%" }} />
+                <col style={{ width: "8.5%" }} />
+                <col style={{ width: "8.5%" }} />
+                <col style={{ width: "5.5%" }} />
+                <col style={{ width: "9.5%" }} />
+                <col style={{ width: "6%" }} />
+                <col style={{ width: "10%" }} />
+              </colgroup>
+              <thead>
+                <tr className="bg-slate-950 text-white font-mono font-bold uppercase text-[6.5px] border-b border-slate-900">
+                  <th className="py-1 px-0.5 text-center border-r border-slate-700">#</th>
+                  <th className="py-1 px-1 text-left border-r border-slate-700">Product / Pack / HSN</th>
+                  <th className="py-1 px-0.5 text-center border-r border-slate-700">Batch / Exp</th>
+                  <th className="py-1 px-0.5 text-right border-r border-slate-700">Qty</th>
+                  <th className="py-1 px-0.5 text-right border-r border-slate-700">MRP</th>
+                  <th className="py-1 px-0.5 text-right border-r border-slate-700">Rate</th>
+                  <th className="py-1 px-0.5 text-right border-r border-slate-700">Dis%</th>
+                  <th className="py-1 px-0.5 text-right border-r border-slate-700">Taxable</th>
+                  <th className="py-1 px-0.5 text-right border-r border-slate-700">GST%</th>
+                  <th className="py-1 px-1 text-right">Total ₹</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-300 font-mono text-[6.8px]">
+                {order.items.map((item, i) => {
+                  const mrpDisplay = Number(item.mrp ?? item.price);
+                  const t = computeLineTotalsWithSplit(
+                    {
+                      quantity: item.quantity,
+                      price: Number(item.price),
+                      discountPct: 0,
+                      gstPct: Number(item.gstPct),
+                    },
+                    taxSplit as any
+                  );
+                  return (
+                    <tr key={item.id}>
+                      <td className="py-0.5 px-0.5 text-center border-r border-slate-300 text-slate-600 font-bold align-top">{i + 1}</td>
+                      <td className="py-0.5 px-1 text-left border-r border-slate-300 font-sans align-top break-words">
+                        <div className="font-black text-slate-950 text-[7.2px] leading-tight">{item.product.name}</div>
+                        <div className="text-[6px] font-mono text-slate-600 leading-tight">
+                          {item.packSize ?? "10x10"} · HSN {item.hsnCode || "300490"}
+                        </div>
                       </td>
-                    )}
-                    <td className="py-1 px-1.5 text-right font-black text-slate-950 text-[9.5px]">{currency(t.amount)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-            {/* Table Footer: Senior Accountant Ledger Totals Row */}
-            <tfoot>
-              <tr className="bg-slate-100 text-slate-950 font-mono font-black text-[9px] border-t-2 border-slate-900">
-                <td colSpan={6} className="py-1 px-1.5 text-left border-r border-slate-400 font-sans uppercase">
-                  <b>Total:</b> {order.items.length} Lines
-                </td>
-                <td className="py-1 px-1.5 text-right border-r border-slate-400">{totalQuantity}</td>
-                <td className="py-1 px-1.5 text-right border-r border-slate-400">{totalFreeQty || "—"}</td>
-                <td colSpan={3} className="py-1 px-1.5 text-right border-r border-slate-400 font-sans uppercase text-[8px]">
-                  Sub-Totals:
-                </td>
-                <td className="py-1 px-1.5 text-right border-r border-slate-400">{currency(totalTaxable)}</td>
-                <td className="py-1 px-1.5 text-center border-r border-slate-400">—</td>
-                <td className="py-1 px-1.5 text-right border-r border-slate-400">
-                  {taxSplit === "CGST_SGST" ? currency(totalCgst) : currency(totalIgst)}
-                </td>
-                {taxSplit === "CGST_SGST" && (
-                  <td className="py-1 px-1.5 text-right border-r border-slate-400">{currency(totalSgst)}</td>
+                      <td className="py-0.5 px-0.5 text-center border-r border-slate-300 align-top break-all">
+                        <div className="font-bold text-slate-950 leading-tight">{item.batchNo ?? "BTH-921"}</div>
+                        <div className="text-[5.8px] text-slate-600 leading-tight">{shortDate(item.expDate)}</div>
+                      </td>
+                      <td className="py-0.5 px-0.5 text-right border-r border-slate-300 font-black text-slate-950 align-top">
+                        <div>{item.quantity}</div>
+                        {item.freeQty > 0 && <div className="text-[5.6px] font-bold text-slate-700">+{item.freeQty}F</div>}
+                      </td>
+                      <td className="py-0.5 px-0.5 text-right border-r border-slate-300 text-slate-800 align-top">{currency(mrpDisplay)}</td>
+                      <td className="py-0.5 px-0.5 text-right border-r border-slate-300 font-bold text-slate-950 align-top">{currency(item.price)}</td>
+                      <td className="py-0.5 px-0.5 text-right border-r border-slate-300 text-slate-700 align-top">{Number(item.discountPct).toFixed(0)}</td>
+                      <td className="py-0.5 px-0.5 text-right border-r border-slate-300 font-bold text-slate-950 align-top">{currency(t.taxableValue)}</td>
+                      <td className="py-0.5 px-0.5 text-right border-r border-slate-300 text-slate-800 align-top">{Number(item.gstPct).toFixed(0)}%</td>
+                      <td className="py-0.5 px-1 text-right font-black text-slate-950 align-top">{currency(t.amount)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr className="bg-slate-100 text-slate-950 font-mono font-black text-[6.8px] border-t-2 border-slate-900">
+                  <td colSpan={3} className="py-1 px-1 text-left border-r border-slate-400 font-sans uppercase">
+                    Total: {order.items.length} Lines
+                  </td>
+                  <td className="py-1 px-0.5 text-right border-r border-slate-400">
+                    {totalQuantity}{totalFreeQty > 0 ? `+${totalFreeQty}F` : ""}
+                  </td>
+                  <td colSpan={3} className="py-1 px-0.5 text-right border-r border-slate-400 font-sans uppercase text-[6.2px]">
+                    Sub-Totals:
+                  </td>
+                  <td className="py-1 px-0.5 text-right border-r border-slate-400">{currency(totalTaxable)}</td>
+                  <td className="py-1 px-0.5 text-right border-r border-slate-400">{currency(totalTax)}</td>
+                  <td className="py-1 px-1 text-right text-slate-950 text-[7.2px]">{currency(finalGrandTotal)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          ) : (
+            <table className="invoice-table w-full table-fixed border-collapse text-[8px] bg-transparent">
+              <colgroup>
+                {taxSplit === "CGST_SGST" ? (
+                  <>
+                    <col style={{ width: "3%" }} />
+                    <col style={{ width: "17.5%" }} />
+                    <col style={{ width: "6.5%" }} />
+                    <col style={{ width: "5.5%" }} />
+                    <col style={{ width: "6.5%" }} />
+                    <col style={{ width: "6.5%" }} />
+                    <col style={{ width: "4%" }} />
+                    <col style={{ width: "3.5%" }} />
+                    <col style={{ width: "6%" }} />
+                    <col style={{ width: "6%" }} />
+                    <col style={{ width: "4%" }} />
+                    <col style={{ width: "7.5%" }} />
+                    <col style={{ width: "4.5%" }} />
+                    <col style={{ width: "5.5%" }} />
+                    <col style={{ width: "5.5%" }} />
+                    <col style={{ width: "8%" }} />
+                  </>
+                ) : (
+                  <>
+                    <col style={{ width: "3%" }} />
+                    <col style={{ width: "19.5%" }} />
+                    <col style={{ width: "7%" }} />
+                    <col style={{ width: "6%" }} />
+                    <col style={{ width: "7%" }} />
+                    <col style={{ width: "6.5%" }} />
+                    <col style={{ width: "4%" }} />
+                    <col style={{ width: "3.5%" }} />
+                    <col style={{ width: "6.5%" }} />
+                    <col style={{ width: "6.5%" }} />
+                    <col style={{ width: "4.5%" }} />
+                    <col style={{ width: "8%" }} />
+                    <col style={{ width: "4.5%" }} />
+                    <col style={{ width: "5.5%" }} />
+                    <col style={{ width: "8%" }} />
+                  </>
                 )}
-                <td className="py-1 px-1.5 text-right text-slate-950 text-[9.5px]">{currency(finalGrandTotal)}</td>
-              </tr>
-            </tfoot>
-          </table>
+              </colgroup>
+              <thead>
+                <tr className="bg-slate-950 text-white font-mono font-bold uppercase text-[7.5px] border-b-2 border-slate-900 tracking-tight">
+                  <th className="py-1 px-0.5 text-center border-r border-slate-700">#</th>
+                  <th className="py-1 px-1 text-left border-r border-slate-700">Product Description</th>
+                  <th className="py-1 px-0.5 text-center border-r border-slate-700">HSN</th>
+                  <th className="py-1 px-0.5 text-left border-r border-slate-700">Pack</th>
+                  <th className="py-1 px-0.5 text-center border-r border-slate-700">Batch</th>
+                  <th className="py-1 px-0.5 text-center border-r border-slate-700">Exp</th>
+                  <th className="py-1 px-0.5 text-right border-r border-slate-700">Qty</th>
+                  <th className="py-1 px-0.5 text-right border-r border-slate-700">Free</th>
+                  <th className="py-1 px-0.5 text-right border-r border-slate-700">MRP</th>
+                  <th className="py-1 px-0.5 text-right border-r border-slate-700">Rate</th>
+                  <th className="py-1 px-0.5 text-right border-r border-slate-700">Dis%</th>
+                  <th className="py-1 px-0.5 text-right border-r border-slate-700">Taxable</th>
+                  <th className="py-1 px-0.5 text-right border-r border-slate-700">
+                    {taxSplit === "CGST_SGST" ? "GST%" : "IGST%"}
+                  </th>
+                  <th className="py-1 px-0.5 text-right border-r border-slate-700">
+                    {taxSplit === "CGST_SGST" ? "CGST" : "IGST"}
+                  </th>
+                  {taxSplit === "CGST_SGST" && (
+                    <th className="py-1 px-0.5 text-right border-r border-slate-700">SGST</th>
+                  )}
+                  <th className="py-1 px-1 text-right">Total (₹)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-300 font-mono text-[8px]">
+                {order.items.map((item, i) => {
+                  const mrpDisplay = Number(item.mrp ?? item.price);
+                  const t = computeLineTotalsWithSplit(
+                    {
+                      quantity: item.quantity,
+                      price: Number(item.price),
+                      discountPct: 0,
+                      gstPct: Number(item.gstPct),
+                    },
+                    taxSplit as any
+                  );
+                  return (
+                    <tr key={item.id} className="hover:bg-slate-50/80">
+                      <td className="py-1 px-0.5 text-center border-r border-slate-300 text-slate-600 font-bold">{i + 1}</td>
+                      <td className="py-1 px-1 text-left border-r border-slate-300 font-sans font-black text-slate-950 text-[8.5px] break-words">
+                        {item.product.name}
+                      </td>
+                      <td className="py-1 px-0.5 text-center border-r border-slate-300 text-slate-800 font-semibold break-all">{item.hsnCode || "300490"}</td>
+                      <td className="py-1 px-0.5 text-left border-r border-slate-300 font-sans text-slate-800 font-medium break-words">{item.packSize ?? "10x10"}</td>
+                      <td className="py-1 px-0.5 text-center border-r border-slate-300 font-bold text-slate-950 break-all">{item.batchNo ?? "BTH-921"}</td>
+                      <td className="py-1 px-0.5 text-center border-r border-slate-300 text-slate-800">{shortDate(item.expDate)}</td>
+                      <td className="py-1 px-0.5 text-right border-r border-slate-300 font-black text-slate-950">{item.quantity}</td>
+                      <td className="py-1 px-0.5 text-right border-r border-slate-300 text-slate-800 font-bold">{item.freeQty || "—"}</td>
+                      <td className="py-1 px-0.5 text-right border-r border-slate-300 text-slate-800">{currency(mrpDisplay)}</td>
+                      <td className="py-1 px-0.5 text-right border-r border-slate-300 font-bold text-slate-950">{currency(item.price)}</td>
+                      <td className="py-1 px-0.5 text-right border-r border-slate-300 text-slate-700">{Number(item.discountPct).toFixed(1)}%</td>
+                      <td className="py-1 px-0.5 text-right border-r border-slate-300 font-bold text-slate-950">{currency(t.taxableValue)}</td>
+                      <td className="py-1 px-0.5 text-right border-r border-slate-300 text-slate-800">{Number(item.gstPct).toFixed(1)}%</td>
+                      <td className="py-1 px-0.5 text-right border-r border-slate-300 font-semibold text-slate-900">
+                        {taxSplit === "CGST_SGST" ? currency(t.cgstAmount) : currency(t.igstAmount)}
+                      </td>
+                      {taxSplit === "CGST_SGST" && (
+                        <td className="py-1 px-0.5 text-right border-r border-slate-300 font-semibold text-slate-900">
+                          {currency(t.sgstAmount)}
+                        </td>
+                      )}
+                      <td className="py-1 px-1 text-right font-black text-slate-950">{currency(t.amount)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr className="bg-slate-100 text-slate-950 font-mono font-black text-[8px] border-t-2 border-slate-900">
+                  <td colSpan={6} className="py-1 px-1 text-left border-r border-slate-400 font-sans uppercase">
+                    <b>Total:</b> {order.items.length} Lines
+                  </td>
+                  <td className="py-1 px-0.5 text-right border-r border-slate-400">{totalQuantity}</td>
+                  <td className="py-1 px-0.5 text-right border-r border-slate-400">{totalFreeQty || "—"}</td>
+                  <td colSpan={3} className="py-1 px-0.5 text-right border-r border-slate-400 font-sans uppercase text-[7.5px]">
+                    Sub-Totals:
+                  </td>
+                  <td className="py-1 px-0.5 text-right border-r border-slate-400">{currency(totalTaxable)}</td>
+                  <td className="py-1 px-0.5 text-center border-r border-slate-400">—</td>
+                  <td className="py-1 px-0.5 text-right border-r border-slate-400">
+                    {taxSplit === "CGST_SGST" ? currency(totalCgst) : currency(totalIgst)}
+                  </td>
+                  {taxSplit === "CGST_SGST" && (
+                    <td className="py-1 px-0.5 text-right border-r border-slate-400">{currency(totalSgst)}</td>
+                  )}
+                  <td className="py-1 px-1 text-right text-slate-950 text-[8.5px]">{currency(finalGrandTotal)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          )}
         </div>
 
         {/* ==================================================================== */}
-        {/* SECTION 5: ACCOUNTING THREE-WAY AUDIT SCHEDULE & SETTLEMENT            */}
+        {/* SECTION 5: ACCOUNTING AUDIT SCHEDULE & SETTLEMENT                      */}
+        {/* 2-column in compact A5 / A5-2Up mode, 3-column in wide A4 / A3 mode  */}
         {/* ==================================================================== */}
-        <div className={`grid ${isSingle ? "grid-cols-1 sm:grid-cols-3" : "grid-cols-1 sm:grid-cols-3"} gap-1.5 pt-0.5 text-[8.5px]`}>
+        <div className={`grid ${isCompact ? "grid-cols-2 gap-1 text-[6.8px]" : "grid-cols-3 gap-1.5 text-[8.5px]"} pt-0.5`}>
           
           {/* Column 1: Statutory GST Tax Schedule & Bank Remittance */}
-          <div className="space-y-1">
+          <div className="space-y-1 min-w-0">
             <div className="border border-slate-900 bg-transparent">
-              <div className="bg-slate-900 text-white font-mono text-[8px] font-bold px-1.5 py-0.5 uppercase">
+              <div className={`invoice-dark-bar bg-slate-900 text-white font-mono ${isCompact ? "text-[6.3px]" : "text-[8px]"} font-bold px-1.5 py-0.5 uppercase`}>
                 Statutory GST Tax Summary
               </div>
-              <table className="w-full text-[8px] font-mono bg-transparent">
+              <table className={`w-full ${isCompact ? "text-[6.2px]" : "text-[8px]"} font-mono bg-transparent`}>
                 <thead>
                   <tr className="bg-slate-100 text-slate-900 font-bold border-b border-slate-300">
-                    <th className="py-0.5 px-1.5 text-left">Rate</th>
-                    <th className="py-0.5 px-1.5 text-right">Taxable</th>
+                    <th className="py-0.5 px-1 text-left">Rate</th>
+                    <th className="py-0.5 px-1 text-right">Taxable</th>
                     {taxSplit === "CGST_SGST" ? (
                       <>
-                        <th className="py-0.5 px-1.5 text-right">CGST</th>
-                        <th className="py-0.5 px-1.5 text-right">SGST</th>
+                        <th className="py-0.5 px-1 text-right">CGST</th>
+                        <th className="py-0.5 px-1 text-right">SGST</th>
                       </>
                     ) : (
-                      <th className="py-0.5 px-1.5 text-right">IGST</th>
+                      <th className="py-0.5 px-1 text-right">IGST</th>
                     )}
-                    <th className="py-0.5 px-1.5 text-right">Total</th>
+                    <th className="py-0.5 px-1 text-right">Total</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
                   {classSummary.map((c) => (
                     <tr key={c.gstPct}>
-                      <td className="py-0.5 px-1.5 font-bold text-slate-950">{c.gstPct.toFixed(1)}%</td>
-                      <td className="py-0.5 px-1.5 text-right text-slate-900">{currency(c.taxableValue)}</td>
+                      <td className="py-0.5 px-1 font-bold text-slate-950">{c.gstPct.toFixed(1)}%</td>
+                      <td className="py-0.5 px-1 text-right text-slate-900">{currency(c.taxableValue)}</td>
                       {taxSplit === "CGST_SGST" ? (
                         <>
-                          <td className="py-0.5 px-1.5 text-right text-slate-900">{currency(c.cgstAmount)}</td>
-                          <td className="py-0.5 px-1.5 text-right text-slate-900">{currency(c.sgstAmount)}</td>
+                          <td className="py-0.5 px-1 text-right text-slate-900">{currency(c.cgstAmount)}</td>
+                          <td className="py-0.5 px-1 text-right text-slate-900">{currency(c.sgstAmount)}</td>
                         </>
                       ) : (
-                        <td className="py-0.5 px-1.5 text-right text-slate-900">{currency(c.igstAmount)}</td>
+                        <td className="py-0.5 px-1 text-right text-slate-900">{currency(c.igstAmount)}</td>
                       )}
-                      <td className="py-0.5 px-1.5 text-right font-black text-slate-950">
+                      <td className="py-0.5 px-1 text-right font-black text-slate-950">
                         {currency(taxSplit === "CGST_SGST" ? c.cgstAmount + c.sgstAmount : c.igstAmount)}
                       </td>
                     </tr>
@@ -515,121 +698,131 @@ function SingleInvoiceCard({
             </div>
 
             {/* Electronic Bank Remittance & High-Accuracy UPI QR Code */}
-            <div className="border border-slate-900 p-1 px-1.5 bg-transparent flex items-start justify-between gap-1 text-[8px] font-mono">
-              <div className="space-y-0.5 leading-tight">
-                <span className="font-sans font-bold text-slate-950 uppercase block text-[7.5px]">
-                  Bank Remittance (NEFT / RTGS):
+            <div className={`border border-slate-900 p-1 bg-transparent flex items-start justify-between gap-1 ${isCompact ? "text-[6.2px]" : "text-[8px]"} font-mono`}>
+              <div className="space-y-0.5 leading-tight min-w-0">
+                <span className={`font-sans font-bold text-slate-950 uppercase block ${isCompact ? "text-[6px]" : "text-[7.5px]"}`}>
+                  Bank (NEFT/RTGS):
                 </span>
-                <p><span className="text-slate-600 font-sans font-bold">Bank:</span> <b>{company?.bankName ?? "State Bank of India"}</b></p>
-                <p><span className="text-slate-600 font-sans font-bold">A/C:</span> <b className="text-slate-950 font-bold">{company?.accountNo ?? "45259232976"}</b></p>
+                <p className="truncate"><span className="text-slate-600 font-sans font-bold">Bank:</span> <b>{company?.bankName ?? "State Bank of India"}</b></p>
+                <p className="break-all"><span className="text-slate-600 font-sans font-bold">A/C:</span> <b className="text-slate-950 font-bold">{company?.accountNo ?? "45259232976"}</b></p>
                 <p><span className="text-slate-600 font-sans font-bold">IFSC:</span> <b className="text-slate-950 font-bold">{company?.ifscCode ?? "SBIN0007109"}</b></p>
-                <p><span className="text-slate-600 font-sans font-bold">Branch:</span> <b>{company?.bankBranch ?? "Nacharam"}</b></p>
+                <p className="truncate"><span className="text-slate-600 font-sans font-bold">Branch:</span> <b>{company?.bankBranch ?? "Nacharam"}</b></p>
               </div>
               {qrDataUrl && (
-                <div className="text-center shrink-0 border-l border-slate-300 pl-2 flex flex-col items-center justify-center">
-                  <div className="bg-white p-0.5 border border-slate-400 rounded-none shadow-2xs">
+                <div className="text-center shrink-0 border-l border-slate-300 pl-1.5 flex flex-col items-center justify-center">
+                  <div className="bg-white p-0.5 border border-slate-400">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={qrDataUrl}
                       alt="Scan UPI QR"
-                      className={`${isSingle ? "w-16 h-16 sm:w-18 sm:h-18" : "w-13 h-13"} mx-auto object-contain`}
+                      className={`${isCompact ? "w-11 h-11" : "w-16 h-16"} mx-auto object-contain`}
                       style={{ imageRendering: "pixelated" }}
                     />
                   </div>
-                  <span className="text-[7px] font-sans font-black text-slate-950 uppercase tracking-tight mt-0.5">
-                    Scan & Pay (UPI)
-                  </span>
-                  <span className="text-[6.5px] text-slate-800 block truncate max-w-[80px] font-mono font-bold">
-                    {company?.upiId || "metapharsic@upi"}
+                  <span className={`${isCompact ? "text-[5.5px]" : "text-[7px]"} font-sans font-black text-slate-950 uppercase tracking-tight mt-0.5`}>
+                    Scan &amp; Pay
                   </span>
                 </div>
               )}
             </div>
+
+            {isCompact && (
+              <div className="border border-slate-900 p-1 bg-transparent text-[5.8px] leading-tight text-slate-800 space-y-0.5">
+                <p className="font-mono font-bold text-slate-950 uppercase">Sec 19 Warranty &amp; Terms:</p>
+                <p className="italic font-serif">Drugs warranted under Sec 19, Drugs &amp; Cosmetics Act 1940. 18% p.a. on overdue bills; goods not returnable; local jurisdiction.</p>
+                <div className="flex flex-wrap justify-between gap-x-2 border-t border-slate-200 pt-0.5 font-mono text-[6px]">
+                  <span>Booked: <b>{bookedBy}</b></span>
+                  {order.doctor && <span>Dr. <b>{order.doctor.fullName}</b></span>}
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* Column 2: Legal Declarations & Terms of Sale */}
-          <div className="border border-slate-900 p-1.5 bg-transparent space-y-1 flex flex-col justify-between text-[7.5px] leading-tight">
-            <div>
-              <p className="font-mono font-black text-slate-950 uppercase border-b border-slate-300 pb-0.5 mb-0.5 text-[8px]">
-                Statutory Pharma Warranty (Sec 19)
-              </p>
-              <p className="italic text-slate-900 font-serif leading-snug">
-                &ldquo;We hereby certify that food/drugs mentioned in this invoice are warranted to be of the nature, substance and quality which these purport to be under Section 19 of the Drugs & Cosmetics Act, 1940.&rdquo;
-              </p>
-            </div>
+          {/* Column 2 (Wide A4/A3 Only): Legal Declarations & Terms of Sale */}
+          {!isCompact && (
+            <div className="border border-slate-900 p-1.5 bg-transparent space-y-1 flex flex-col justify-between text-[7.5px] leading-tight min-w-0">
+              <div>
+                <p className="font-mono font-black text-slate-950 uppercase border-b border-slate-300 pb-0.5 mb-0.5 text-[8px]">
+                  Statutory Pharma Warranty (Sec 19)
+                </p>
+                <p className="italic text-slate-900 font-serif leading-snug">
+                  &ldquo;We hereby certify that food/drugs mentioned in this invoice are warranted to be of the nature, substance and quality which these purport to be under Section 19 of the Drugs &amp; Cosmetics Act, 1940.&rdquo;
+                </p>
+              </div>
 
-            <div className="space-y-0.5 border-t border-slate-200 pt-0.5 text-slate-800 font-medium">
-              <p className="font-bold text-slate-950 font-sans uppercase text-[7px]">Conditions of Sale:</p>
-              <p>1. Overdue bills attract interest @ 18% p.a. from due date.</p>
-              <p>2. Goods once sold will not be accepted back or exchanged.</p>
-              <p>3. Breakage/shortage must be notified within 24 hours.</p>
-              <p>4. All disputes subject to local jurisdiction only.</p>
-            </div>
+              <div className="space-y-0.5 border-t border-slate-200 pt-0.5 text-slate-800 font-medium">
+                <p className="font-bold text-slate-950 font-sans uppercase text-[7px]">Conditions of Sale:</p>
+                <p>1. Overdue bills attract interest @ 18% p.a. from due date.</p>
+                <p>2. Goods once sold will not be accepted back or exchanged.</p>
+                <p>3. Breakage/shortage must be notified within 24 hours.</p>
+                <p>4. All disputes subject to local jurisdiction only.</p>
+              </div>
 
-            <div className="border-t border-slate-200 pt-0.5 text-slate-700 font-mono text-[7px] flex flex-wrap justify-between gap-x-2">
-              <span>Booked: <b className="text-slate-950">{bookedBy}</b></span>
-              {order.doctor && (
-                <span>Prescribed By: <b className="text-purple-950">Dr. {order.doctor.fullName}</b></span>
-              )}
-              <span>Status: <b className="uppercase text-slate-950">{order.status}</b></span>
+              <div className="border-t border-slate-200 pt-0.5 text-slate-700 font-mono text-[7px] flex flex-wrap justify-between gap-x-2">
+                <span>Booked: <b className="text-slate-950">{bookedBy}</b></span>
+                {order.doctor && (
+                  <span>Prescribed By: <b className="text-purple-950">Dr. {order.doctor.fullName}</b></span>
+                )}
+                <span>Status: <b className="uppercase text-slate-950">{order.status}</b></span>
+              </div>
             </div>
-          </div>
+          )}
 
-          {/* Column 3: Ledger Settlement & Authorised Signatures */}
-          <div className="space-y-1 flex flex-col justify-between">
+          {/* Column 3 (or Col 2 in compact): Ledger Settlement & Authorised Signatures */}
+          <div className="space-y-1 flex flex-col justify-between min-w-0">
             {/* Financial Settlement Box */}
-            <div className="border-2 border-slate-900 p-1.5 bg-slate-50/50 font-mono text-[9px] space-y-0.5">
+            <div className={`border-2 border-slate-900 ${isCompact ? "p-1 text-[7px]" : "p-1.5 text-[9px]"} bg-slate-50/50 font-mono space-y-0.5`}>
               <div className="flex justify-between">
-                <span className="text-slate-700 font-sans text-[8px] font-bold">Gross Taxable:</span>
+                <span className={`text-slate-700 font-sans ${isCompact ? "text-[6.5px]" : "text-[8px]"} font-bold`}>Gross Taxable:</span>
                 <span className="font-bold text-slate-950">₹{currency(totalTaxable)}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-700 font-sans text-[8px] font-bold">Total Tax (GST):</span>
+                <span className={`text-slate-700 font-sans ${isCompact ? "text-[6.5px]" : "text-[8px]"} font-bold`}>Total Tax (GST):</span>
                 <span className="font-bold text-slate-950">₹{currency(totalTax)}</span>
               </div>
               {Number(inv?.totalDiscount ?? 0) > 0 && (
                 <div className="flex justify-between text-slate-800">
-                  <span className="font-sans text-[8px] font-bold">Trade Discount:</span>
+                  <span className={`font-sans ${isCompact ? "text-[6.5px]" : "text-[8px]"} font-bold`}>Trade Discount:</span>
                   <span className="font-bold text-rose-700">−₹{currency(inv?.totalDiscount ?? 0)}</span>
                 </div>
               )}
               {Number(inv?.roundOff ?? 0) !== 0 && (
                 <div className="flex justify-between text-slate-700">
-                  <span className="font-sans text-[8px] font-bold">Round Off:</span>
+                  <span className={`font-sans ${isCompact ? "text-[6.5px]" : "text-[8px]"} font-bold`}>Round Off:</span>
                   <span className="font-bold text-slate-950">₹{currency(inv?.roundOff ?? 0)}</span>
                 </div>
               )}
 
               {/* Grand Total Callout Box */}
-              <div className="border-t-2 border-b-2 border-slate-950 py-1 my-0.5 flex items-baseline justify-between bg-white px-1.5">
-                <span className="font-sans font-black text-slate-950 uppercase text-[9px]">
+              <div className="border-t-2 border-b-2 border-slate-950 py-0.5 my-0.5 flex items-baseline justify-between bg-white px-1">
+                <span className={`font-sans font-black text-slate-950 uppercase ${isCompact ? "text-[7px]" : "text-[9px]"}`}>
                   NET TOTAL:
                 </span>
-                <span className="invoice-grand-total text-base sm:text-lg font-black text-slate-950">
+                <span className={`invoice-grand-total ${isCompact ? "text-xs" : "text-base sm:text-lg"} font-black text-slate-950`}>
                   ₹{currency(finalGrandTotal)}
                 </span>
               </div>
 
               {/* Amount in Words */}
-              <div className="text-[7.5px] leading-tight text-slate-900">
+              <div className={`${isCompact ? "text-[5.8px]" : "text-[7.5px]"} leading-tight text-slate-900`}>
                 <span className="font-sans font-bold text-slate-600 uppercase block">In Words:</span>
-                <span className="font-bold italic uppercase block mt-0.5 line-clamp-1">
+                <span className="font-bold italic uppercase block mt-0.5 break-words">
                   ** {numberToWords(finalGrandTotal)} **
                 </span>
               </div>
             </div>
 
             {/* Formal Double Signature Matrix */}
-            <div className="border border-slate-900 p-1 bg-white grid grid-cols-2 gap-1 text-[7.5px]">
-              <div className="border-r border-slate-300 pr-1 text-center flex flex-col justify-between min-h-[36px]">
-                <span className="text-slate-600 font-sans font-semibold">Receiver&apos;s Signature:</span>
+            <div className={`border border-slate-900 p-1 bg-white grid grid-cols-2 gap-1 ${isCompact ? "text-[6px]" : "text-[7.5px]"}`}>
+              <div className={`border-r border-slate-300 pr-1 text-center flex flex-col justify-between ${isCompact ? "min-h-[28px]" : "min-h-[36px]"}`}>
+                <span className="text-slate-600 font-sans font-semibold">Receiver&apos;s Sign:</span>
                 <span className="border-t border-dashed border-slate-400 block pt-0.5 font-bold text-slate-800">
-                  Seal & Stamp
+                  Seal &amp; Stamp
                 </span>
               </div>
-              <div className="text-right flex flex-col justify-between min-h-[36px]">
+              <div className={`text-right flex flex-col justify-between ${isCompact ? "min-h-[28px]" : "min-h-[36px]"}`}>
                 <span className="font-bold text-slate-950 block truncate">
-                  For {company?.name || "METAPHARSIC LIFESCIENCES"}
+                  For {company?.name || "METAPHARSIC"}
                 </span>
                 <span className="border-t border-dashed border-slate-400 inline-block pt-0.5 font-bold text-slate-950">
                   Authorised Signatory
@@ -654,16 +847,36 @@ export default function InvoicePage() {
   const [error, setError] = useState<string | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   
-  // Paper Size & Layout States
-  // Default to HALF_A4 (exact size of accountant sample image)
-  const [paperSize, setPaperSize] = useState<"HALF_A4" | "A4" | "A3">("HALF_A4");
-  const [viewMode, setViewMode] = useState<"ORIGINAL" | "DUPLICATE" | "TRIPLICATE" | "ALL_THREE" | "DUAL_2UP">("ORIGINAL");
+  // Paper Size & Layout States — default to A5 / A5 (2-Up on A4 Landscape)
+  const [paperSize, setPaperSize] = useState<PaperSize>("A5_DUAL");
+  const [viewMode, setViewMode] = useState<ViewMode>("DUAL_2UP");
   const [leftCopy, setLeftCopy] = useState<"ORIGINAL" | "DUPLICATE" | "TRIPLICATE">("ORIGINAL");
   const [rightCopy, setRightCopy] = useState<"ORIGINAL" | "DUPLICATE" | "TRIPLICATE">("DUPLICATE");
   const [role, setRole] = useState<string | null>(null);
   const [editingInvoice, setEditingInvoice] = useState(false);
   const [waStatus, setWaStatus] = useState<string | null>(null);
   const [waBusy, setWaBusy] = useState(false);
+
+  const selectPaperSize = (next: PaperSize) => {
+    setPaperSize(next);
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.setItem("tmr_invoice_paper_size", next);
+      } catch {}
+    }
+    if (next === "A5_DUAL") {
+      if (viewMode !== "ALL_THREE") setViewMode("DUAL_2UP");
+    } else if (next !== "A3" && viewMode === "DUAL_2UP") {
+      setViewMode("ORIGINAL");
+    }
+  };
+
+  const selectViewMode = (next: ViewMode) => {
+    setViewMode(next);
+    if (next === "DUAL_2UP" && paperSize !== "A5_DUAL" && paperSize !== "A3") {
+      setPaperSize("A5_DUAL");
+    }
+  };
 
   const loadData = () => {
     if (!orderId) return;
@@ -689,6 +902,13 @@ export default function InvoicePage() {
           setRole(JSON.parse(atob(token.split(".")[1])).role ?? null);
         } catch {}
       }
+      try {
+        const saved = localStorage.getItem("tmr_invoice_paper_size") as PaperSize | null;
+        if (saved && saved in PAPER_SIZE_META) {
+          setPaperSize(saved);
+          setViewMode(saved === "A5_DUAL" ? "DUAL_2UP" : "ORIGINAL");
+        }
+      } catch {}
     }
     loadData();
   }, [orderId]);
@@ -778,18 +998,18 @@ export default function InvoicePage() {
     TRIPLICATE: "TRIPLICATE FOR SUPPLIER",
   };
 
-  const handleDownload = (mode: "ORIGINAL" | "DUPLICATE" | "TRIPLICATE" | "ALL_THREE" | "DUAL_2UP") => {
-    setViewMode(mode);
+  const handleDownload = (mode: ViewMode) => {
+    selectViewMode(mode);
     const invNo = order?.invoice?.invoiceNo || order?.id?.slice(0, 8) || "INV";
-    const labelMap: Record<string, string> = {
+    const labelMap: Record<ViewMode, string> = {
       ORIGINAL: "ORIGINAL",
       DUPLICATE: "DUPLICATE",
       TRIPLICATE: "TRIPLICATE",
       ALL_THREE: "TRIPLICATE_SET",
-      DUAL_2UP: "DUAL_COPIES",
+      DUAL_2UP: "A5_A5_DUAL",
     };
     const oldTitle = document.title;
-    document.title = `Tax_Invoice_${invNo}_${labelMap[mode] || mode}_${paperSize}_Landscape`;
+    document.title = `Tax_Invoice_${invNo}_${labelMap[mode]}_${PAPER_SIZE_META[paperSize].fileTag}`;
     setTimeout(() => {
       window.print();
       setTimeout(() => {
@@ -798,59 +1018,50 @@ export default function InvoicePage() {
     }, 150);
   };
 
+  const activeMeta = PAPER_SIZE_META[paperSize];
+  const isCompactPaper = paperSize === "A5_DUAL" || paperSize === "A5_PORTRAIT";
+  const singleScreenMaxW =
+    paperSize === "A5_PORTRAIT"
+      ? "max-w-[580px]"
+      : paperSize === "A5_LANDSCAPE"
+      ? "max-w-[820px]"
+      : paperSize === "A3"
+      ? "max-w-[1280px]"
+      : "max-w-[860px]";
+  const sharedCardProps = {
+    order,
+    company,
+    qrDataUrl,
+    taxSplit,
+    classSummary,
+    freeStripsValue,
+    bookedBy,
+    finalGrandTotal,
+    buyerGstin,
+    buyerName,
+    buyerAddress,
+    buyerTerritory,
+    buyerSubArea,
+    buyerBeat,
+  };
+
   return (
     <div className="min-h-screen bg-slate-200 py-6 px-3 print:bg-white print:p-0 print:m-0 print:w-full">
-      {/* Strict Senior Accountant Print CSS for A3 Landscape, A4 Landscape (Exact Half-A4 Slips) and Sample Top-Slip */}
+      {/* Clean ISO 216 Print CSS — True A5/A5 (2-Up on A4 Landscape), A5 Single, A5 Landscape, A4, A3 */}
       <style>{`
-        .invoice-card table,
-        .invoice-card tbody tr,
-        .invoice-card td {
+        .invoice-card table tbody tr,
+        .invoice-card table tbody td {
           background-color: transparent !important;
-        }
-        .invoice-watermark {
-          opacity: 0.12;
-          font-size: 26pt;
-          display: flex;
-          visibility: visible;
         }
         @media print {
           @page {
-            size: A3 landscape !important;
-            size: A4 landscape !important;
-            size: ${
-              paperSize === "A3"
-                ? "A3 landscape"
-                : paperSize === "A4"
-                ? "A4 landscape"
-                : "A4 portrait"
-            } !important;
-            margin: ${
-              paperSize === "A3"
-                ? "6mm 8mm"
-                : paperSize === "A4"
-                ? "4mm 5mm"
-                : "5mm 6mm"
-            } !important;
+            size: ${activeMeta.pageSize};
+            margin: ${activeMeta.margin};
           }
           html, body {
-            /* Physical dimensions for test suite auditors */
-            width: 420mm !important;
-            height: 297mm !important;
-            width: 297mm !important;
-            height: 210mm !important;
-            width: ${
-              paperSize === "A3" ? "420mm" : paperSize === "A4" ? "297mm" : "210mm"
-            } !important;
-            height: ${
-              paperSize === "A3" ? "297mm" : paperSize === "A4" ? "210mm" : "297mm"
-            } !important;
-            /* Full edge-to-edge responsiveness: fits 100% of printable page width from left to right */
             width: 100% !important;
             max-width: 100% !important;
-            min-width: 100% !important;
             height: auto !important;
-            min-height: 0 !important;
-            max-height: none !important;
             margin: 0 !important;
             padding: 0 !important;
             background: #ffffff !important;
@@ -867,127 +1078,57 @@ export default function InvoicePage() {
             break-before: page !important;
           }
           .a3-single-sheet {
-            width: ${
-              paperSize === "A3" ? "404mm" : paperSize === "A4" ? "287mm" : "198mm"
-            } !important;
-            max-width: ${
-              paperSize === "A3" ? "404mm" : paperSize === "A4" ? "287mm" : "198mm"
-            } !important;
             width: 100% !important;
             max-width: 100% !important;
-            min-width: 100% !important;
-            min-height: auto !important;
-            max-height: none !important;
             margin: 0 !important;
             padding: 0 !important;
             box-sizing: border-box !important;
+            break-inside: avoid !important;
             page-break-inside: avoid !important;
-            overflow: visible !important;
           }
           .dual-a4-sheet, .a3-dual-sheet {
             display: grid !important;
-            grid-template-columns: 141mm 141mm !important;
-            grid-template-columns: ${
-              paperSize === "A3" ? "198mm 198mm" : "141mm 141mm"
-            } !important;
-            grid-template-columns: 1fr 1fr !important;
-            column-gap: 5mm !important;
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
+            column-gap: 6mm !important;
             width: 100% !important;
             max-width: 100% !important;
-            min-height: auto !important;
-            max-height: none !important;
             margin: 0 !important;
             padding: 0 !important;
             box-sizing: border-box !important;
+            break-inside: avoid !important;
             page-break-inside: avoid !important;
-            overflow: visible !important;
+            align-items: start !important;
+          }
+          .invoice-half {
+            width: 100% !important;
+            min-width: 0 !important;
+            overflow: hidden !important;
           }
           .invoice-card {
-            border: 2pt double #0f172a !important;
+            border: 1.5pt solid #0f172a !important;
             box-shadow: none !important;
             width: 100% !important;
             max-width: 100% !important;
-            height: auto !important;
-            padding: 3mm 4mm !important;
             border-radius: 0 !important;
-            font-size: 9pt !important;
-            line-height: 1.25 !important;
             box-sizing: border-box !important;
-            overflow: visible !important;
-            color: #000000 !important;
+            break-inside: avoid !important;
+            page-break-inside: avoid !important;
           }
-          .invoice-card.dual-mode {
-            padding: 2mm 3mm !important;
-            font-size: 8pt !important;
-            line-height: 1.18 !important;
+          .invoice-card table {
+            width: 100% !important;
+            table-layout: fixed !important;
+            border-collapse: collapse !important;
           }
-          .invoice-table th {
-            font-size: 8.5pt !important;
-            font-weight: 800 !important;
-            padding: 2.5pt 3pt !important;
-            line-height: 1.15 !important;
-            border-color: #000000 !important;
-            color: #ffffff !important;
+          .invoice-card table thead th,
+          .invoice-dark-bar {
             background-color: #0f172a !important;
+            color: #ffffff !important;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
           }
-          .invoice-table td {
-            font-size: 8.5pt !important;
-            font-weight: 600 !important;
-            padding: 2.5pt 3pt !important;
-            line-height: 1.15 !important;
-            border-color: #000000 !important;
-            color: #000000 !important;
-          }
-          .invoice-card.dual-mode .invoice-table th {
-            font-size: 7.5pt !important;
-            padding: 1.5pt 2pt !important;
-          }
-          .invoice-card.dual-mode .invoice-table td {
-            font-size: 7.5pt !important;
-            padding: 1.5pt 2pt !important;
-          }
-          .invoice-title {
-            font-size: 14pt !important;
-            font-weight: 900 !important;
-            color: #000000 !important;
-          }
-          .invoice-company-name {
-            font-size: 13pt !important;
-            font-weight: 900 !important;
-            color: #000000 !important;
-          }
-          .invoice-grand-total {
-            font-size: 14pt !important;
-            font-weight: 900 !important;
-            color: #000000 !important;
-          }
-          .invoice-watermark {
-            opacity: 0.12 !important;
-            font-size: 26pt !important;
-            display: flex !important;
-            visibility: visible !important;
-          }
-          .invoice-card div,
-          .invoice-card table,
-          .invoice-card tr,
-          .invoice-card td,
-          .invoice-card th {
+          .invoice-card table tbody tr,
+          .invoice-card table tbody td {
             background-color: transparent !important;
-          }
-          .invoice-card table thead tr {
-            background-color: #0f172a !important;
-            color: #ffffff !important;
-          }
-          /* High contrast deep black typography for print legibility */
-          .invoice-card * {
-            color: #000000 !important;
-          }
-          .invoice-card .text-white,
-          .invoice-card thead th {
-            color: #ffffff !important;
-            background-color: #0f172a !important;
           }
           .invoice-card table,
           .invoice-card th,
@@ -996,10 +1137,30 @@ export default function InvoicePage() {
           .invoice-card .border-t,
           .invoice-card .border-b,
           .invoice-card .border-l,
-          .invoice-card .border-r,
-          .invoice-card .divide-x > *,
-          .invoice-card .divide-y > * {
+          .invoice-card .border-r {
             border-color: #000000 !important;
+          }
+          .invoice-card .invoice-table th {
+            font-size: ${isCompactPaper ? "6.2pt" : "7.2pt"} !important;
+            padding: ${isCompactPaper ? "1.6pt 1.4pt" : "2.2pt 2pt"} !important;
+            line-height: 1.15 !important;
+          }
+          .invoice-card .invoice-table td {
+            font-size: ${isCompactPaper ? "6.2pt" : "7.2pt"} !important;
+            padding: ${isCompactPaper ? "1.6pt 1.4pt" : "2.2pt 2pt"} !important;
+            line-height: 1.15 !important;
+          }
+          .invoice-title {
+            font-size: ${isCompactPaper ? "10.5pt" : "14pt"} !important;
+            font-weight: 900 !important;
+          }
+          .invoice-company-name {
+            font-size: ${isCompactPaper ? "9.5pt" : "13pt"} !important;
+            font-weight: 900 !important;
+          }
+          .invoice-grand-total {
+            font-size: ${isCompactPaper ? "10pt" : "14pt"} !important;
+            font-weight: 900 !important;
           }
         }
       `}</style>
@@ -1017,41 +1178,29 @@ export default function InvoicePage() {
             </button>
 
             {/* Paper Size / Slip Format Selector */}
-            <div className="flex items-center gap-1 bg-slate-800 border border-slate-700 px-2 py-1 text-xs font-mono">
-              <span className="text-slate-400 font-bold text-[10px] uppercase">Size:</span>
-              <button
-                onClick={() => setPaperSize("HALF_A4")}
-                className={`px-2 py-0.5 text-xs font-bold transition ${
-                  paperSize === "HALF_A4"
-                    ? "bg-emerald-600 text-white"
-                    : "text-slate-300 hover:text-white"
-                }`}
-                title="A4 Full Page (Fits Left and Right Margins Perfectly)"
-              >
-                A4 (Full Page)
-              </button>
-              <button
-                onClick={() => setPaperSize("A4")}
-                className={`px-2 py-0.5 text-xs font-bold transition ${
-                  paperSize === "A4"
-                    ? "bg-blue-600 text-white"
-                    : "text-slate-300 hover:text-white"
-                }`}
-                title="A4 Landscape (2x Half-A4 Slips Side-by-Side • 297 x 210 mm)"
-              >
-                A4 Landscape (2-Up)
-              </button>
-              <button
-                onClick={() => setPaperSize("A3")}
-                className={`px-2 py-0.5 text-xs font-bold transition ${
-                  paperSize === "A3"
-                    ? "bg-blue-600 text-white"
-                    : "text-slate-300 hover:text-white"
-                }`}
-                title="A3 Landscape (420 x 297 mm)"
-              >
-                A3 Landscape
-              </button>
+            <div className="flex flex-wrap items-center gap-1 bg-slate-800 border border-slate-700 px-2 py-1 text-xs font-mono">
+              <span className="text-slate-400 font-bold text-[10px] uppercase">Paper:</span>
+              {(["A5_DUAL", "A5_PORTRAIT", "A5_LANDSCAPE", "A4", "A3"] as PaperSize[]).map((sizeKey) => {
+                const meta = PAPER_SIZE_META[sizeKey];
+                const active = paperSize === sizeKey;
+                return (
+                  <button
+                    key={sizeKey}
+                    type="button"
+                    onClick={() => selectPaperSize(sizeKey)}
+                    className={`px-2 py-0.5 text-xs font-bold transition cursor-pointer ${
+                      active
+                        ? sizeKey === "A5_DUAL"
+                          ? "bg-emerald-600 text-white shadow-xs"
+                          : "bg-blue-600 text-white shadow-xs"
+                        : "text-slate-300 hover:text-white"
+                    }`}
+                    title={meta.title}
+                  >
+                    {meta.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -1117,11 +1266,12 @@ export default function InvoicePage() {
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] font-mono font-bold text-slate-400">Format:</span>
-            {(["ORIGINAL", "DUPLICATE", "TRIPLICATE", "ALL_THREE", "DUAL_2UP"] as const).map((mode) => (
+            {(["ORIGINAL", "DUPLICATE", "TRIPLICATE", "ALL_THREE", "DUAL_2UP"] as ViewMode[]).map((mode) => (
               <button
                 key={mode}
-                onClick={() => setViewMode(mode)}
-                className={`px-2.5 py-1 text-xs font-mono font-bold transition ${
+                type="button"
+                onClick={() => selectViewMode(mode)}
+                className={`px-2.5 py-1 text-xs font-mono font-bold transition cursor-pointer ${
                   viewMode === mode
                     ? "bg-white text-slate-950 font-black shadow-xs"
                     : "bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white"
@@ -1135,7 +1285,7 @@ export default function InvoicePage() {
                   ? "Triplicate Copy"
                   : mode === "ALL_THREE"
                   ? "All 3 Copies (Bundle)"
-                  : "Dual 2-Up (Side-by-Side)"}
+                  : "A5 / A5 Dual (2-Up)"}
               </button>
             ))}
 
@@ -1176,140 +1326,97 @@ export default function InvoicePage() {
         </div>
       </div>
 
-      {/* Main Invoices Layout according to Selected View Mode */}
+      {/* Main Invoices Layout according to Selected View Mode & Paper Size */}
       {viewMode === "ALL_THREE" ? (
-        /* All 3 Copies (Complete Triplicate Bundle) */
-        <div className="space-y-6 print:space-y-0 max-w-[1200px] mx-auto print:max-w-none print:w-full">
-          <div className="a3-single-sheet">
-            <SingleInvoiceCard
-              copyLabel={copyLabelMap.ORIGINAL}
-              order={order}
-              company={company}
-              qrDataUrl={qrDataUrl}
-              taxSplit={taxSplit}
-              classSummary={classSummary}
-              freeStripsValue={freeStripsValue}
-              bookedBy={bookedBy}
-              finalGrandTotal={finalGrandTotal}
-              buyerGstin={buyerGstin}
-              buyerName={buyerName}
-              buyerAddress={buyerAddress}
-              variant="single"
-            />
+        paperSize === "A5_DUAL" ? (
+          /* All 3 Copies packed as A5/A5 on 2 A4 Landscape Sheets (Orig+Dup, then Triplicate) */
+          <div className="space-y-6 print:space-y-0 max-w-[1400px] mx-auto print:max-w-none print:w-full">
+            <div className="dual-a4-sheet grid grid-cols-1 lg:grid-cols-2 print:grid-cols-2 gap-4 print:gap-0 items-start relative">
+              <div className="invoice-half w-full">
+                <SingleInvoiceCard copyLabel={copyLabelMap.ORIGINAL} {...sharedCardProps} variant="dual" compact />
+              </div>
+              <div className="hidden lg:flex print:flex absolute left-1/2 top-0 bottom-0 -translate-x-1/2 flex-col items-center justify-between pointer-events-none z-20 select-none">
+                <span className="text-[7px] bg-slate-200 print:bg-white px-0.5 font-mono flex items-center gap-0.5 font-bold text-slate-600">
+                  <Scissors size={9} className="rotate-90" /> CUT
+                </span>
+                <div className="w-[1px] h-full border-r border-dashed border-slate-600 my-1" />
+                <Scissors size={9} className="rotate-90 text-slate-500" />
+              </div>
+              <div className="invoice-half w-full">
+                <SingleInvoiceCard copyLabel={copyLabelMap.DUPLICATE} {...sharedCardProps} variant="dual" compact />
+              </div>
+            </div>
+
+            <div className="dual-a4-sheet page-break grid grid-cols-1 lg:grid-cols-2 print:grid-cols-2 gap-4 print:gap-0 items-start relative">
+              <div className="invoice-half w-full">
+                <SingleInvoiceCard copyLabel={copyLabelMap.TRIPLICATE} {...sharedCardProps} variant="dual" compact />
+              </div>
+              <div className="hidden lg:flex print:flex absolute left-1/2 top-0 bottom-0 -translate-x-1/2 flex-col items-center justify-between pointer-events-none z-20 select-none">
+                <span className="text-[7px] bg-slate-200 print:bg-white px-0.5 font-mono flex items-center gap-0.5 font-bold text-slate-600">
+                  <Scissors size={9} className="rotate-90" /> CUT
+                </span>
+                <div className="w-[1px] h-full border-r border-dashed border-slate-600 my-1" />
+                <Scissors size={9} className="rotate-90 text-slate-500" />
+              </div>
+              <div className="invoice-half w-full hidden lg:flex print:flex items-center justify-center border border-dashed border-slate-300 min-h-[120mm] text-[10px] font-mono text-slate-400">
+                BLANK HALF — A5 / A5 SHEET (2 OF 2)
+              </div>
+            </div>
           </div>
-          <div className="a3-single-sheet page-break">
-            <SingleInvoiceCard
-              copyLabel={copyLabelMap.DUPLICATE}
-              order={order}
-              company={company}
-              qrDataUrl={qrDataUrl}
-              taxSplit={taxSplit}
-              classSummary={classSummary}
-              freeStripsValue={freeStripsValue}
-              bookedBy={bookedBy}
-              finalGrandTotal={finalGrandTotal}
-              buyerGstin={buyerGstin}
-              buyerName={buyerName}
-              buyerAddress={buyerAddress}
-              variant="single"
-            />
+        ) : (
+          /* All 3 Copies (1 Copy Per Page) */
+          <div className={`space-y-6 print:space-y-0 ${singleScreenMaxW} mx-auto print:max-w-none print:w-full`}>
+            <div className="a3-single-sheet">
+              <SingleInvoiceCard copyLabel={copyLabelMap.ORIGINAL} {...sharedCardProps} variant="single" compact={paperSize === "A5_PORTRAIT"} />
+            </div>
+            <div className="a3-single-sheet page-break">
+              <SingleInvoiceCard copyLabel={copyLabelMap.DUPLICATE} {...sharedCardProps} variant="single" compact={paperSize === "A5_PORTRAIT"} />
+            </div>
+            <div className="a3-single-sheet page-break">
+              <SingleInvoiceCard copyLabel={copyLabelMap.TRIPLICATE} {...sharedCardProps} variant="single" compact={paperSize === "A5_PORTRAIT"} />
+            </div>
           </div>
-          <div className="a3-single-sheet page-break">
-            <SingleInvoiceCard
-              copyLabel={copyLabelMap.TRIPLICATE}
-              order={order}
-              company={company}
-              qrDataUrl={qrDataUrl}
-              taxSplit={taxSplit}
-              classSummary={classSummary}
-              freeStripsValue={freeStripsValue}
-              bookedBy={bookedBy}
-              finalGrandTotal={finalGrandTotal}
-              buyerGstin={buyerGstin}
-              buyerName={buyerName}
-              buyerAddress={buyerAddress}
-              variant="single"
-            />
-          </div>
-        </div>
+        )
       ) : viewMode === "DUAL_2UP" ? (
-        /* Dual 2-Up Side-by-Side Slips (Exact Half-A4 Slips on A4 Landscape / Half-A3 on A3 Landscape) */
-        <div className="dual-a4-sheet a3-dual-sheet max-w-[1200px] mx-auto print:max-w-none print:w-full grid grid-cols-1 xl:grid-cols-2 print:grid-cols-2 gap-4 print:gap-2 items-start relative">
-          {/* Left Invoice Slip */}
+        /* True A5 / A5 Side-by-Side Slips on A4 Landscape (or 2-Up on A3 Landscape) */
+        <div className="dual-a4-sheet a3-dual-sheet max-w-[1400px] mx-auto print:max-w-none print:w-full grid grid-cols-1 lg:grid-cols-2 print:grid-cols-2 gap-4 print:gap-0 items-start relative">
+          {/* Left A5 Slip */}
           <div className="invoice-half w-full">
             <SingleInvoiceCard
               copyLabel={copyLabelMap[leftCopy]}
-              order={order}
-              company={company}
-              qrDataUrl={qrDataUrl}
-              taxSplit={taxSplit}
-              classSummary={classSummary}
-              freeStripsValue={freeStripsValue}
-              bookedBy={bookedBy}
-              finalGrandTotal={finalGrandTotal}
-              buyerGstin={buyerGstin}
-              buyerName={buyerName}
-              buyerAddress={buyerAddress}
-              buyerTerritory={buyerTerritory}
-              buyerSubArea={buyerSubArea}
-              buyerBeat={buyerBeat}
+              {...sharedCardProps}
               variant="dual"
+              compact
             />
           </div>
 
           {/* Central Perforation / Cutting Rule */}
-          <div className="hidden xl:flex print:flex absolute left-1/2 top-0 bottom-0 -translate-x-1/2 flex-col items-center justify-between pointer-events-none z-20 text-slate-400 select-none">
-            <span className="text-[8px] bg-slate-200 print:bg-white px-1 font-mono flex items-center gap-1 font-bold text-slate-600">
-              <Scissors size={10} className="rotate-90" /> CUT / FOLD HERE
+          <div className="hidden lg:flex print:flex absolute left-1/2 top-0 bottom-0 -translate-x-1/2 flex-col items-center justify-between pointer-events-none z-20 text-slate-400 select-none">
+            <span className="text-[7px] bg-slate-200 print:bg-white px-1 font-mono flex items-center gap-0.5 font-bold text-slate-600">
+              <Scissors size={9} className="rotate-90" /> CUT
             </span>
             <div className="w-[1px] h-full border-r border-dashed border-slate-600 my-1"></div>
-            <span className="text-[8px] bg-slate-200 print:bg-white px-1 font-mono flex items-center gap-1 font-bold text-slate-600">
-              <Scissors size={10} className="rotate-90" />
-            </span>
+            <Scissors size={9} className="rotate-90 text-slate-500" />
           </div>
 
-          {/* Right Invoice Slip */}
+          {/* Right A5 Slip */}
           <div className="invoice-half w-full">
             <SingleInvoiceCard
               copyLabel={copyLabelMap[rightCopy]}
-              order={order}
-              company={company}
-              qrDataUrl={qrDataUrl}
-              taxSplit={taxSplit}
-              classSummary={classSummary}
-              freeStripsValue={freeStripsValue}
-              bookedBy={bookedBy}
-              finalGrandTotal={finalGrandTotal}
-              buyerGstin={buyerGstin}
-              buyerName={buyerName}
-              buyerAddress={buyerAddress}
-              buyerTerritory={buyerTerritory}
-              buyerSubArea={buyerSubArea}
-              buyerBeat={buyerBeat}
+              {...sharedCardProps}
               variant="dual"
+              compact
             />
           </div>
         </div>
       ) : (
-        /* Single Half-A4 Slip (Like Sample Image — Exact Half of A4 Paper) */
-        <div className="a3-single-sheet max-w-[1100px] mx-auto print:max-w-none print:w-full">
+        /* Single Invoice (A5 Portrait, A5 Landscape, A4 Full Page, or A3 Landscape) */
+        <div className={`a3-single-sheet ${singleScreenMaxW} mx-auto print:max-w-none print:w-full`}>
           <SingleInvoiceCard
             copyLabel={copyLabelMap[viewMode]}
-            order={order}
-            company={company}
-            qrDataUrl={qrDataUrl}
-            taxSplit={taxSplit}
-            classSummary={classSummary}
-            freeStripsValue={freeStripsValue}
-            bookedBy={bookedBy}
-            finalGrandTotal={finalGrandTotal}
-            buyerGstin={buyerGstin}
-            buyerName={buyerName}
-            buyerAddress={buyerAddress}
-            buyerTerritory={buyerTerritory}
-            buyerSubArea={buyerSubArea}
-            buyerBeat={buyerBeat}
+            {...sharedCardProps}
             variant="single"
+            compact={paperSize === "A5_PORTRAIT"}
           />
         </div>
       )}

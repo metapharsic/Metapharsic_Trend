@@ -15,8 +15,16 @@ async function handler(req: AuthedRequest) {
 
     const employee = await db.employee.findUnique({
       where: { userId: req.user.sub },
-      include: { territories: { select: { id: true, name: true } } },
+      include: {
+        territories: { select: { id: true, name: true } },
+        assignedTerritories: { select: { id: true, name: true } },
+      },
     });
+
+    const assignedMap = new Map<string, { id: string; name: string }>();
+    for (const t of [...(employee?.territories ?? []), ...(employee?.assignedTerritories ?? [])]) {
+      assignedMap.set(t.id, t);
+    }
 
     // Merge and return all active territories for all users so any MR can pick any area
     const allTerritories = await db.territory.findMany({
@@ -32,7 +40,7 @@ async function handler(req: AuthedRequest) {
 
     return ok({
       territories: allTerritories,
-      assignedTerritories: employee?.territories ?? [],
+      assignedTerritories: Array.from(assignedMap.values()),
     });
   } catch (err) {
     console.error("[GET /api/mr/territories]", err);

@@ -33,6 +33,7 @@ interface Territory {
   zone: string;
   employeeId: string | null;
   employee?: any;
+  employees?: Employee[];
 }
 
 interface Node {
@@ -60,7 +61,7 @@ export default function TerritoriesDashboard() {
   const [newRegion, setNewRegion] = useState("");
   const [newZone, setNewZone] = useState("");
   const [newEmployeeId, setNewEmployeeId] = useState("");
-  const [assignEmployeeId, setAssignEmployeeId] = useState("");
+  const [assignEmployeeIds, setAssignEmployeeIds] = useState<string[]>([]);
   const [editName, setEditName] = useState("");
   const [editRegion, setEditRegion] = useState("");
   const [editZone, setEditZone] = useState("");
@@ -129,11 +130,12 @@ export default function TerritoriesDashboard() {
     try {
       await apiClient.put("/api/manager/territories", {
         territoryId: activeTerritory.id,
-        employeeId: assignEmployeeId || null,
+        employeeIds: assignEmployeeIds,
+        employeeId: assignEmployeeIds[0] ?? null,
       });
       setShowAssignModal(false);
       setActiveTerritory(null);
-      setAssignEmployeeId("");
+      setAssignEmployeeIds([]);
       loadData();
     } catch (err: any) {
       alert(err?.response?.data?.error?.message || "Failed to assign representative");
@@ -263,7 +265,13 @@ export default function TerritoriesDashboard() {
                         <button
                           onClick={() => {
                             setActiveTerritory(t);
-                            setAssignEmployeeId(t.employeeId || "");
+                            const existingIds = Array.from(
+                              new Set([
+                                ...(t.employees?.map((emp) => emp.id) ?? []),
+                                ...(t.employeeId ? [t.employeeId] : []),
+                              ])
+                            );
+                            setAssignEmployeeIds(existingIds);
                             setShowAssignModal(true);
                           }}
                           title="Assign Representative"
@@ -438,25 +446,54 @@ export default function TerritoriesDashboard() {
             </div>
 
             <p className="text-xs text-slate-500">
-              Assign a Medical Representative to manage <strong className="text-slate-800">{activeTerritory.name}</strong>.
+              Assign one or more Medical Representatives to manage <strong className="text-slate-800">{activeTerritory.name}</strong>.
             </p>
 
-            <div className="space-y-1">
-              <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider">Choose Representative</label>
-              <SearchableSelect
-                value={assignEmployeeId}
-                onChange={(e) => setAssignEmployeeId(e.target.value)}
-                placeholder="Vacant (Unassigned)"
-                searchPlaceholder="Search representative..."
-                allowClear
-              >
-                <option value="">Vacant (Unassigned)</option>
-                {mrEmployees.map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.firstName} {e.lastName}
-                  </option>
-                ))}
-              </SearchableSelect>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="block text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                  Choose Representatives ({assignEmployeeIds.length} selected)
+                </label>
+                {assignEmployeeIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setAssignEmployeeIds([])}
+                    className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                  >
+                    Clear all
+                  </button>
+                )}
+              </div>
+              <div className="max-h-56 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100">
+                {mrEmployees.map((e) => {
+                  const checked = assignEmployeeIds.includes(e.id);
+                  return (
+                    <label
+                      key={e.id}
+                      className={`flex items-center gap-2.5 px-3 py-2 text-sm cursor-pointer hover:bg-slate-50 ${
+                        checked ? "bg-blue-50/60" : ""
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(ev) => {
+                          setAssignEmployeeIds((prev) =>
+                            ev.target.checked ? [...prev, e.id] : prev.filter((id) => id !== e.id)
+                          );
+                        }}
+                        className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      <span className="font-medium text-slate-800">
+                        {e.firstName} {e.lastName}
+                      </span>
+                      <span className="ml-auto text-[10px] font-semibold uppercase text-slate-400">
+                        {e.user?.role || "MR"}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
             </div>
 
             <button

@@ -100,6 +100,7 @@ model Employee {
   manager           Employee?         @relation("ManagerToSubordinates", fields: [managerId], references: [id])
   subordinates      Employee[]        @relation("ManagerToSubordinates")
   territories       Territory[]
+  assignedTerritories Territory[]       @relation("TerritoryEmployees")
   visits            Visit[]
   leads             Lead[]
   entityLedgers     EntityLedger[]
@@ -151,6 +152,7 @@ model Territory {
   priority     Int           @default(1) // 1 = Normal, 2 = High (DPS TerritoryPriority factor)
   employeeId   String?
   employee     Employee?     @relation(fields: [employeeId], references: [id])
+  employees    Employee[]    @relation("TerritoryEmployees")
   doctors      Doctor[]
   chemists     Chemist[]
   hospitals    Hospital[]
