@@ -164,8 +164,11 @@ describe("Invoice Print Layout — Full A4 Portrait Pattern Only", () => {
     expect(screen.getByText(/Receiver's Signature:/i)).toBeInTheDocument();
     expect(screen.getByText(/Authorised Signatory/i)).toBeInTheDocument();
 
-    // Strict A4 portrait CSS only; no A5/A3/2-Up buttons
-    expect(container.querySelector("style")?.textContent).toContain("size: A4 portrait;");
+    // Strict A4 landscape CSS with repeating thead & non-clipping full rows; no A5/A3/2-Up buttons
+    const printCss = container.querySelector("style")?.textContent || "";
+    expect(printCss).toContain("size: A4 landscape;");
+    expect(printCss).toContain("display: table-header-group");
+    expect(printCss).not.toMatch(/\.invoice-card\s*\{[^}]*break-inside:\s*avoid/);
     expect(screen.queryByRole("button", { name: /A5/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /A3/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /2-Up/i })).not.toBeInTheDocument();
@@ -184,7 +187,7 @@ describe("Invoice Print Layout — Full A4 Portrait Pattern Only", () => {
 
     expect(await screen.findByText(/INV-1794931499655-9352B8/)).toBeInTheDocument();
     expect(screen.getByText(/INV-1002/)).toBeInTheDocument();
-    expect(screen.getByText(/1 full Tax Invoice per A4 Portrait page/i)).toBeInTheDocument();
+    expect(screen.getByText(/1 full Tax Invoice per A4 Landscape sheet/i)).toBeInTheDocument();
     expect(screen.getAllByText(/Statutory Pharma Warranty \(Sec 19\)/i).length).toBe(2);
     expect(screen.getAllByText(/Bank Remittance \(NEFT \/ RTGS\):/i).length).toBe(2);
     expect(screen.queryByRole("button", { name: /A5/i })).not.toBeInTheDocument();

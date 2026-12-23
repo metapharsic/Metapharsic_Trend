@@ -43,7 +43,7 @@ export function DocumentWatermark({
       ? "hidden print:block fixed inset-0 z-[9999]"
       : "absolute inset-0 z-0";
 
-  const opacityStyle = variant === "invoice" ? 0.11 : variant === "print-only" ? 0.08 : 0.065;
+  const opacityStyle = variant === "invoice" ? 0.055 : variant === "print-only" ? 0.06 : 0.05;
 
   return (
     <div
@@ -68,7 +68,10 @@ export function DocumentWatermark({
 
       {/* Optional centered company emblem seal */}
       {showCenterSeal && (
-        <div className="invoice-watermark absolute inset-0 flex flex-col items-center justify-center opacity-[0.12] -rotate-25 text-slate-900">
+        <div
+          className="invoice-watermark absolute inset-0 flex flex-col items-center justify-center text-slate-900"
+          style={{ opacity: 0.055, transform: "rotate(-20deg)" }}
+        >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={logoUrl || "/logo.png"}

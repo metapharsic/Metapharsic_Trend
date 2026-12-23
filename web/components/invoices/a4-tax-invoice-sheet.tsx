@@ -273,12 +273,12 @@ export function A4TaxInvoiceSheet({
             <p className="font-bold text-slate-950 text-[10px] leading-tight break-words">
               {company?.name || "Metapharsic Lifesciences"}
             </p>
-            <p className="text-slate-800 leading-tight text-[9px] line-clamp-2">{company?.address}</p>
-            <div className="grid grid-cols-2 gap-x-1 pt-0.5 text-[8.5px] font-mono border-t border-slate-200">
+            <p className="text-slate-800 leading-tight text-[9px] break-words">{company?.address}</p>
+            <div className="grid grid-cols-2 gap-x-2 pt-0.5 text-[8.5px] font-mono border-t border-slate-200">
               <div className="break-all"><span className="text-slate-600 font-sans font-bold">GSTIN:</span> <b>{company?.gstin || "—"}</b></div>
-              <div className="truncate"><span className="text-slate-600 font-sans font-bold">State:</span> <b>{sellerState.name} ({sellerState.code})</b></div>
+              <div className="break-words"><span className="text-slate-600 font-sans font-bold">State:</span> <b>{sellerState.name} ({sellerState.code})</b></div>
               <div className="break-all"><span className="text-slate-600 font-sans font-bold">DL:</span> <b>{company?.dlNo1 || "TG/MDL/2026-147387"}</b></div>
-              <div className="truncate"><span className="text-slate-600 font-sans font-bold">PAN:</span> <b>{company?.panNo || "ACHFM7420L"}</b></div>
+              <div className="break-words"><span className="text-slate-600 font-sans font-bold">PAN:</span> <b>{company?.panNo || "ACHFM7420L"}</b></div>
             </div>
           </div>
 
@@ -294,7 +294,7 @@ export function A4TaxInvoiceSheet({
             <p className="font-bold text-slate-950 text-[10.5px] leading-tight break-words">
               M/S {buyerName}
             </p>
-            <p className="text-slate-800 leading-tight text-[9px] line-clamp-2">{buyerAddress}</p>
+            <p className="text-slate-800 leading-tight text-[9px] break-words">{buyerAddress}</p>
             {(buyerTerritory || buyerSubArea || buyerBeat) && (
               <div className="flex items-center gap-1 flex-wrap pt-0.5">
                 {buyerTerritory && (
@@ -314,11 +314,11 @@ export function A4TaxInvoiceSheet({
                 )}
               </div>
             )}
-            <div className="grid grid-cols-2 gap-x-1 pt-0.5 text-[8.5px] font-mono border-t border-slate-200">
+            <div className="grid grid-cols-2 gap-x-2 pt-0.5 text-[8.5px] font-mono border-t border-slate-200">
               <div className="break-all"><span className="text-slate-600 font-sans font-bold">GSTIN:</span> <b>{buyerGstin || "UNREGISTERED"}</b></div>
-              <div className="truncate"><span className="text-slate-600 font-sans font-bold">State:</span> <b>{buyerState.name} ({buyerState.code})</b></div>
+              <div className="break-words"><span className="text-slate-600 font-sans font-bold">State:</span> <b>{buyerState.name} ({buyerState.code})</b></div>
               <div className="break-all"><span className="text-slate-600 font-sans font-bold">DL No:</span> <b>{inv?.partyDlNo || "—"}</b></div>
-              <div className="truncate"><span className="text-slate-600 font-sans font-bold">Contact:</span> <b>{inv?.partyPhone || order.chemist?.mobile || "—"}</b></div>
+              <div className="break-words"><span className="text-slate-600 font-sans font-bold">Contact:</span> <b>{inv?.partyPhone || order.chemist?.mobile || "—"}</b></div>
             </div>
           </div>
         </div>
@@ -339,11 +339,11 @@ export function A4TaxInvoiceSheet({
           </div>
           <div className="p-1 border-r border-slate-800 min-w-0">
             <span className="block text-[6.5px] font-sans font-bold text-slate-600 uppercase">L.R. / GR No &amp; Date</span>
-            <span className="font-bold text-slate-950 truncate block">{inv?.lrNo ? `${inv.lrNo} · ${formatInvoiceDate(inv.lrDate)}` : "—"}</span>
+            <span className="font-bold text-slate-950 break-words block">{inv?.lrNo ? `${inv.lrNo} · ${formatInvoiceDate(inv.lrDate)}` : "—"}</span>
           </div>
           <div className="p-1 border-r border-slate-800 min-w-0">
             <span className="block text-[6.5px] font-sans font-bold text-slate-600 uppercase">Transport / Vehicle</span>
-            <span className="font-bold text-slate-950 truncate block">{inv?.transport || inv?.vehicleNo ? `${inv?.transport ?? ""} ${inv?.vehicleNo ?? ""}`.trim() : "Direct Dispatch"}</span>
+            <span className="font-bold text-slate-950 break-words block">{inv?.transport || inv?.vehicleNo ? `${inv?.transport ?? ""} ${inv?.vehicleNo ?? ""}`.trim() : "Direct Dispatch"}</span>
           </div>
           <div className="p-1 min-w-0">
             <span className="block text-[6.5px] font-sans font-bold text-slate-600 uppercase">Due Date / Terms</span>
@@ -351,23 +351,23 @@ export function A4TaxInvoiceSheet({
           </div>
         </div>
 
-        {/* SECTION 4: FULL LINE ITEMS TABLE */}
+        {/* SECTION 4: FULL LINE ITEMS TABLE (Generous A4 Landscape widths, zero overlap) */}
         <div className="border-2 border-slate-900 bg-transparent">
-          <table className="invoice-table w-full table-fixed border-collapse text-[8px] bg-transparent">
+          <table className="invoice-table w-full table-fixed border-collapse text-[8.5px] bg-transparent">
             <colgroup>
               {taxSplit === "CGST_SGST" ? (
                 <>
-                  <col style={{ width: "3%" }} />
-                  <col style={{ width: "17%" }} />
-                  <col style={{ width: "7%" }} />
-                  <col style={{ width: "5.5%" }} />
-                  <col style={{ width: "6.5%" }} />
+                  <col style={{ width: "2.5%" }} />
+                  <col style={{ width: "16%" }} />
+                  <col style={{ width: "6%" }} />
+                  <col style={{ width: "6%" }} />
+                  <col style={{ width: "8%" }} />
                   <col style={{ width: "6.5%" }} />
                   <col style={{ width: "3.8%" }} />
                   <col style={{ width: "3.5%" }} />
-                  <col style={{ width: "6%" }} />
-                  <col style={{ width: "6%" }} />
-                  <col style={{ width: "4.2%" }} />
+                  <col style={{ width: "6.2%" }} />
+                  <col style={{ width: "6.2%" }} />
+                  <col style={{ width: "4.3%" }} />
                   <col style={{ width: "7.5%" }} />
                   <col style={{ width: "4.5%" }} />
                   <col style={{ width: "5.5%" }} />
@@ -376,51 +376,51 @@ export function A4TaxInvoiceSheet({
                 </>
               ) : (
                 <>
-                  <col style={{ width: "3%" }} />
-                  <col style={{ width: "18.5%" }} />
-                  <col style={{ width: "7.5%" }} />
-                  <col style={{ width: "6%" }} />
-                  <col style={{ width: "7%" }} />
-                  <col style={{ width: "7%" }} />
+                  <col style={{ width: "2.5%" }} />
+                  <col style={{ width: "18%" }} />
+                  <col style={{ width: "6.5%" }} />
+                  <col style={{ width: "6.5%" }} />
+                  <col style={{ width: "8.5%" }} />
+                  <col style={{ width: "6.8%" }} />
                   <col style={{ width: "4%" }} />
-                  <col style={{ width: "3.8%" }} />
-                  <col style={{ width: "6.2%" }} />
-                  <col style={{ width: "6.2%" }} />
-                  <col style={{ width: "4.3%" }} />
+                  <col style={{ width: "3.7%" }} />
+                  <col style={{ width: "6.5%" }} />
+                  <col style={{ width: "6.5%" }} />
+                  <col style={{ width: "4.5%" }} />
                   <col style={{ width: "8%" }} />
-                  <col style={{ width: "4.8%" }} />
-                  <col style={{ width: "5.7%" }} />
+                  <col style={{ width: "4.5%" }} />
+                  <col style={{ width: "5.5%" }} />
                   <col style={{ width: "8%" }} />
                 </>
               )}
             </colgroup>
             <thead>
               <tr className="bg-slate-950 text-white font-mono font-bold uppercase text-[7.2px] border-b-2 border-slate-900 tracking-tight">
-                <th className="py-1.5 px-0.5 text-center border-r border-slate-700">#</th>
-                <th className="py-1.5 px-1 text-left border-r border-slate-700">Product Description &amp; Pack</th>
-                <th className="py-1.5 px-0.5 text-center border-r border-slate-700">HSN/SAC</th>
-                <th className="py-1.5 px-0.5 text-left border-r border-slate-700">Pack</th>
-                <th className="py-1.5 px-0.5 text-center border-r border-slate-700">Batch</th>
-                <th className="py-1.5 px-0.5 text-center border-r border-slate-700">Exp</th>
-                <th className="py-1.5 px-0.5 text-right border-r border-slate-700">Qty</th>
-                <th className="py-1.5 px-0.5 text-right border-r border-slate-700">Free</th>
-                <th className="py-1.5 px-0.5 text-right border-r border-slate-700">M.R.P.</th>
-                <th className="py-1.5 px-0.5 text-right border-r border-slate-700">Rate</th>
-                <th className="py-1.5 px-0.5 text-right border-r border-slate-700">Dis%</th>
-                <th className="py-1.5 px-0.5 text-right border-r border-slate-700">Taxable Val</th>
-                <th className="py-1.5 px-0.5 text-right border-r border-slate-700">
+                <th className="py-1.5 px-1 text-center border-r border-slate-700 whitespace-nowrap">#</th>
+                <th className="py-1.5 px-1.5 text-left border-r border-slate-700">Product Description &amp; Pack</th>
+                <th className="py-1.5 px-1 text-center border-r border-slate-700 whitespace-nowrap">HSN/SAC</th>
+                <th className="py-1.5 px-1 text-left border-r border-slate-700">Pack</th>
+                <th className="py-1.5 px-1 text-center border-r border-slate-700 whitespace-nowrap">Batch</th>
+                <th className="py-1.5 px-1 text-center border-r border-slate-700 whitespace-nowrap">Exp</th>
+                <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">Qty</th>
+                <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">Free</th>
+                <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">M.R.P.</th>
+                <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">Rate</th>
+                <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">Dis%</th>
+                <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">Taxable Val</th>
+                <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">
                   {taxSplit === "CGST_SGST" ? "GST%" : "IGST%"}
                 </th>
-                <th className="py-1.5 px-0.5 text-right border-r border-slate-700">
+                <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">
                   {taxSplit === "CGST_SGST" ? "CGST" : "IGST"}
                 </th>
                 {taxSplit === "CGST_SGST" && (
-                  <th className="py-1.5 px-0.5 text-right border-r border-slate-700">SGST</th>
+                  <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">SGST</th>
                 )}
-                <th className="py-1.5 px-1 text-right">Total (₹)</th>
+                <th className="py-1.5 px-1.5 text-right whitespace-nowrap">Total (₹)</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-300 font-mono text-[8px]">
+            <tbody className="divide-y divide-slate-300 font-mono text-[8.5px]">
               {order.items.map((item, i) => {
                 const mrpDisplay = Number(item.mrp ?? item.price);
                 const t = computeLineTotalsWithSplit(
@@ -433,61 +433,61 @@ export function A4TaxInvoiceSheet({
                   taxSplit as any
                 );
                 return (
-                  <tr key={item.id} className="hover:bg-slate-50/80">
-                    <td className="py-1.5 px-0.5 text-center border-r border-slate-300 text-slate-600 font-bold">{i + 1}</td>
-                    <td className="py-1.5 px-1 text-left border-r border-slate-300 font-sans font-black text-slate-950 text-[8.5px] break-words">
+                  <tr key={item.id} className="invoice-row hover:bg-slate-50/80">
+                    <td className="py-1.5 px-1 text-center border-r border-slate-300 text-slate-600 font-bold whitespace-nowrap tabular-nums align-top">{i + 1}</td>
+                    <td className="py-1.5 px-1.5 text-left border-r border-slate-300 font-sans font-black text-slate-950 text-[8.5px] leading-snug break-words align-top">
                       {item.product.name}
                     </td>
-                    <td className="py-1.5 px-0.5 text-center border-r border-slate-300 text-slate-800 font-semibold break-all">{item.hsnCode || "300490"}</td>
-                    <td className="py-1.5 px-0.5 text-left border-r border-slate-300 font-sans text-slate-800 font-medium break-words">{item.packSize ?? "10x10"}</td>
-                    <td className="py-1.5 px-0.5 text-center border-r border-slate-300 font-bold text-slate-950 break-all">{item.batchNo ?? "BTH-921"}</td>
-                    <td className="py-1.5 px-0.5 text-center border-r border-slate-300 text-slate-800">{formatInvoiceDate(item.expDate)}</td>
-                    <td className="py-1.5 px-0.5 text-right border-r border-slate-300 font-black text-slate-950">{item.quantity}</td>
-                    <td className="py-1.5 px-0.5 text-right border-r border-slate-300 text-slate-800 font-bold">{item.freeQty || "—"}</td>
-                    <td className="py-1.5 px-0.5 text-right border-r border-slate-300 text-slate-800">{formatInvoiceMoney(mrpDisplay)}</td>
-                    <td className="py-1.5 px-0.5 text-right border-r border-slate-300 font-bold text-slate-950">{formatInvoiceMoney(item.price)}</td>
-                    <td className="py-1.5 px-0.5 text-right border-r border-slate-300 text-slate-700">{Number(item.discountPct).toFixed(1)}%</td>
-                    <td className="py-1.5 px-0.5 text-right border-r border-slate-300 font-bold text-slate-950">{formatInvoiceMoney(t.taxableValue)}</td>
-                    <td className="py-1.5 px-0.5 text-right border-r border-slate-300 text-slate-800">{Number(item.gstPct).toFixed(1)}%</td>
-                    <td className="py-1.5 px-0.5 text-right border-r border-slate-300 font-semibold text-slate-900">
+                    <td className="py-1.5 px-1 text-center border-r border-slate-300 text-slate-800 font-semibold whitespace-nowrap tabular-nums align-top">{item.hsnCode || "300490"}</td>
+                    <td className="py-1.5 px-1 text-left border-r border-slate-300 font-sans text-slate-800 font-medium leading-snug break-words align-top">{item.packSize ?? "10x10"}</td>
+                    <td className="py-1.5 px-1 text-center border-r border-slate-300 font-bold text-slate-950 whitespace-nowrap align-top">{item.batchNo ?? "BTH-921"}</td>
+                    <td className="py-1.5 px-1 text-center border-r border-slate-300 text-slate-800 whitespace-nowrap tabular-nums align-top">{formatInvoiceDate(item.expDate)}</td>
+                    <td className="py-1.5 px-1 text-right border-r border-slate-300 font-black text-slate-950 whitespace-nowrap tabular-nums align-top">{item.quantity}</td>
+                    <td className="py-1.5 px-1 text-right border-r border-slate-300 text-slate-800 font-bold whitespace-nowrap tabular-nums align-top">{item.freeQty || "—"}</td>
+                    <td className="py-1.5 px-1 text-right border-r border-slate-300 text-slate-800 whitespace-nowrap tabular-nums align-top">{formatInvoiceMoney(mrpDisplay)}</td>
+                    <td className="py-1.5 px-1 text-right border-r border-slate-300 font-bold text-slate-950 whitespace-nowrap tabular-nums align-top">{formatInvoiceMoney(item.price)}</td>
+                    <td className="py-1.5 px-1 text-right border-r border-slate-300 text-slate-700 whitespace-nowrap tabular-nums align-top">{Number(item.discountPct).toFixed(1)}%</td>
+                    <td className="py-1.5 px-1 text-right border-r border-slate-300 font-bold text-slate-950 whitespace-nowrap tabular-nums align-top">{formatInvoiceMoney(t.taxableValue)}</td>
+                    <td className="py-1.5 px-1 text-right border-r border-slate-300 text-slate-800 whitespace-nowrap tabular-nums align-top">{Number(item.gstPct).toFixed(1)}%</td>
+                    <td className="py-1.5 px-1 text-right border-r border-slate-300 font-semibold text-slate-900 whitespace-nowrap tabular-nums align-top">
                       {taxSplit === "CGST_SGST" ? formatInvoiceMoney(t.cgstAmount) : formatInvoiceMoney(t.igstAmount)}
                     </td>
                     {taxSplit === "CGST_SGST" && (
-                      <td className="py-1.5 px-0.5 text-right border-r border-slate-300 font-semibold text-slate-900">
+                      <td className="py-1.5 px-1 text-right border-r border-slate-300 font-semibold text-slate-900 whitespace-nowrap tabular-nums align-top">
                         {formatInvoiceMoney(t.sgstAmount)}
                       </td>
                     )}
-                    <td className="py-1.5 px-1 text-right font-black text-slate-950">{formatInvoiceMoney(t.amount)}</td>
+                    <td className="py-1.5 px-1.5 text-right font-black text-slate-950 whitespace-nowrap tabular-nums align-top">{formatInvoiceMoney(t.amount)}</td>
                   </tr>
                 );
               })}
             </tbody>
             <tfoot>
-              <tr className="bg-slate-100 text-slate-950 font-mono font-black text-[8px] border-t-2 border-slate-900">
-                <td colSpan={6} className="py-1 px-1 text-left border-r border-slate-400 font-sans uppercase">
+              <tr className="bg-slate-100 text-slate-950 font-mono font-black text-[8.5px] border-t-2 border-slate-900">
+                <td colSpan={6} className="py-1.5 px-1.5 text-left border-r border-slate-400 font-sans uppercase">
                   <b>Total:</b> {order.items.length} Lines
                 </td>
-                <td className="py-1 px-0.5 text-right border-r border-slate-400">{totalQuantity}</td>
-                <td className="py-1 px-0.5 text-right border-r border-slate-400">{totalFreeQty || "—"}</td>
-                <td colSpan={3} className="py-1 px-0.5 text-right border-r border-slate-400 font-sans uppercase text-[7.5px]">
+                <td className="py-1.5 px-1 text-right border-r border-slate-400 whitespace-nowrap tabular-nums">{totalQuantity}</td>
+                <td className="py-1.5 px-1 text-right border-r border-slate-400 whitespace-nowrap tabular-nums">{totalFreeQty || "—"}</td>
+                <td colSpan={3} className="py-1.5 px-1 text-right border-r border-slate-400 font-sans uppercase text-[7.5px] whitespace-nowrap">
                   Sub-Totals:
                 </td>
-                <td className="py-1 px-0.5 text-right border-r border-slate-400">{formatInvoiceMoney(totalTaxable)}</td>
-                <td className="py-1 px-0.5 text-center border-r border-slate-400">—</td>
-                <td className="py-1 px-0.5 text-right border-r border-slate-400">
+                <td className="py-1.5 px-1 text-right border-r border-slate-400 whitespace-nowrap tabular-nums">{formatInvoiceMoney(totalTaxable)}</td>
+                <td className="py-1.5 px-1 text-center border-r border-slate-400">—</td>
+                <td className="py-1.5 px-1 text-right border-r border-slate-400 whitespace-nowrap tabular-nums">
                   {taxSplit === "CGST_SGST" ? formatInvoiceMoney(totalCgst) : formatInvoiceMoney(totalIgst)}
                 </td>
                 {taxSplit === "CGST_SGST" && (
-                  <td className="py-1 px-0.5 text-right border-r border-slate-400">{formatInvoiceMoney(totalSgst)}</td>
+                  <td className="py-1.5 px-1 text-right border-r border-slate-400 whitespace-nowrap tabular-nums">{formatInvoiceMoney(totalSgst)}</td>
                 )}
-                <td className="py-1 px-1 text-right text-slate-950 text-[8.5px]">{formatInvoiceMoney(finalGrandTotal)}</td>
+                <td className="py-1.5 px-1.5 text-right text-slate-950 text-[9px] whitespace-nowrap tabular-nums">{formatInvoiceMoney(finalGrandTotal)}</td>
               </tr>
             </tfoot>
           </table>
         </div>
 
         {/* SECTION 5: 3-COLUMN STATUTORY SUMMARY, WARRANTY/TERMS & SETTLEMENT */}
-        <div className="grid grid-cols-3 gap-1.5 text-[8.5px] pt-0.5">
+        <div className="invoice-footer-block grid grid-cols-3 gap-1.5 text-[8.5px] pt-0.5">
           {/* Column 1: Statutory GST Tax Summary & Bank Remittance + UPI QR */}
           <div className="space-y-1 min-w-0">
             <div className="border border-slate-900 bg-transparent">

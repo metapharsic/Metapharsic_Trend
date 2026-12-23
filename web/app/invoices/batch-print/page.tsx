@@ -97,7 +97,7 @@ function BatchPrintContent() {
         }
         @media print {
           @page {
-            size: A4 portrait;
+            size: A4 landscape;
             margin: 5mm 6mm;
           }
           html, body {
@@ -112,7 +112,6 @@ function BatchPrintContent() {
           .batch-page-group {
             page-break-after: always !important;
             break-after: page !important;
-            break-inside: avoid !important;
           }
           .batch-page-group:last-child {
             page-break-after: auto !important;
@@ -129,6 +128,17 @@ function BatchPrintContent() {
             table-layout: fixed !important;
             border-collapse: collapse !important;
           }
+          .invoice-card thead {
+            display: table-header-group !important;
+          }
+          .invoice-card tfoot {
+            display: table-row-group !important;
+          }
+          .invoice-card tbody tr,
+          .invoice-footer-block {
+            break-inside: avoid !important;
+            page-break-inside: avoid !important;
+          }
           .invoice-card table thead th,
           .invoice-dark-bar {
             background-color: #0f172a !important;
@@ -137,14 +147,14 @@ function BatchPrintContent() {
             print-color-adjust: exact !important;
           }
           .invoice-card .invoice-table th {
-            font-size: 6.8pt !important;
-            padding: 2pt 1.6pt !important;
-            line-height: 1.15 !important;
+            font-size: 7pt !important;
+            padding: 3pt 3pt !important;
+            line-height: 1.2 !important;
           }
           .invoice-card .invoice-table td {
-            font-size: 7pt !important;
-            padding: 2.2pt 1.6pt !important;
-            line-height: 1.15 !important;
+            font-size: 7.4pt !important;
+            padding: 3pt 3pt !important;
+            line-height: 1.25 !important;
           }
           .invoice-title {
             font-size: 14pt !important;
@@ -162,7 +172,7 @@ function BatchPrintContent() {
       `}</style>
 
       {/* Toolbar */}
-      <div className="max-w-[900px] mx-auto mb-6 bg-slate-950 text-white rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 shadow-lg print:hidden">
+      <div className="max-w-[1160px] mx-auto mb-6 bg-slate-950 text-white rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 shadow-lg print:hidden">
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -177,7 +187,7 @@ function BatchPrintContent() {
               Bulk GST Invoice Print Queue ({orders.length})
             </p>
             <p className="text-[11px] text-slate-400">
-              1 full Tax Invoice per A4 Portrait page (210 × 297 mm)
+              1 full Tax Invoice per A4 Landscape sheet (297 × 210 mm)
             </p>
           </div>
         </div>
@@ -197,7 +207,7 @@ function BatchPrintContent() {
           <p className="text-sm font-bold text-slate-700">No invoices selected for bulk printing.</p>
         </div>
       ) : (
-        <div className="max-w-[900px] mx-auto space-y-6 print:max-w-none print:space-y-0">
+        <div className="max-w-[1160px] mx-auto space-y-6 print:max-w-none print:space-y-0">
           {orders.map((order) => {
             const inv = order.invoice;
             const buyerGstin = inv?.partyGstNo ?? order.chemist?.gstNo ?? null;

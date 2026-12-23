@@ -179,7 +179,7 @@ export default function InvoicePage() {
 
   return (
     <div className="min-h-screen bg-slate-200 py-6 px-3 print:bg-white print:p-0 print:m-0 print:w-full">
-      {/* Strict ISO A4 Portrait Print CSS */}
+      {/* Strict ISO A4 Landscape Print CSS — Full Non-Overlapping Rows */}
       <style>{`
         .invoice-card table tbody tr,
         .invoice-card table tbody td {
@@ -187,7 +187,7 @@ export default function InvoicePage() {
         }
         @media print {
           @page {
-            size: A4 portrait;
+            size: A4 landscape;
             margin: 5mm 6mm;
           }
           html, body {
@@ -215,8 +215,6 @@ export default function InvoicePage() {
             margin: 0 !important;
             padding: 0 !important;
             box-sizing: border-box !important;
-            break-inside: avoid !important;
-            page-break-inside: avoid !important;
           }
           .invoice-card {
             border: 1.5pt solid #0f172a !important;
@@ -225,13 +223,22 @@ export default function InvoicePage() {
             max-width: 100% !important;
             border-radius: 0 !important;
             box-sizing: border-box !important;
-            break-inside: avoid !important;
-            page-break-inside: avoid !important;
           }
           .invoice-card table {
             width: 100% !important;
             table-layout: fixed !important;
             border-collapse: collapse !important;
+          }
+          .invoice-card thead {
+            display: table-header-group !important;
+          }
+          .invoice-card tfoot {
+            display: table-row-group !important;
+          }
+          .invoice-card tbody tr,
+          .invoice-footer-block {
+            break-inside: avoid !important;
+            page-break-inside: avoid !important;
           }
           .invoice-card table thead th,
           .invoice-dark-bar {
@@ -255,14 +262,14 @@ export default function InvoicePage() {
             border-color: #000000 !important;
           }
           .invoice-card .invoice-table th {
-            font-size: 6.8pt !important;
-            padding: 2pt 1.6pt !important;
-            line-height: 1.15 !important;
+            font-size: 7pt !important;
+            padding: 3pt 3pt !important;
+            line-height: 1.2 !important;
           }
           .invoice-card .invoice-table td {
-            font-size: 7pt !important;
-            padding: 2.2pt 1.6pt !important;
-            line-height: 1.15 !important;
+            font-size: 7.4pt !important;
+            padding: 3pt 3pt !important;
+            line-height: 1.25 !important;
           }
           .invoice-title {
             font-size: 14pt !important;
@@ -280,7 +287,7 @@ export default function InvoicePage() {
       `}</style>
 
       {/* Toolbar (Screen Only) */}
-      <div className="max-w-[900px] mx-auto mb-4 bg-slate-900 text-white border-2 border-slate-950 p-3 shadow-lg space-y-3 no-print">
+      <div className="max-w-[1160px] mx-auto mb-4 bg-slate-900 text-white border-2 border-slate-950 p-3 shadow-lg space-y-3 no-print">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <button
@@ -290,7 +297,7 @@ export default function InvoicePage() {
               <ArrowLeft size={14} /> Back
             </button>
             <span className="inline-flex items-center gap-1.5 bg-emerald-700/90 border border-emerald-500/60 px-2.5 py-1 text-[11px] font-mono font-bold uppercase tracking-wide">
-              A4 Portrait Only (210 × 297 mm)
+              A4 Landscape (297 × 210 mm)
             </span>
           </div>
 
@@ -379,9 +386,9 @@ export default function InvoicePage() {
         </div>
       </div>
 
-      {/* A4 Sheet Rendering */}
+      {/* A4 Landscape Sheet Rendering */}
       {viewMode === "ALL_THREE" ? (
-        <div className="space-y-6 print:space-y-0 max-w-[900px] mx-auto print:max-w-none print:w-full">
+        <div className="space-y-6 print:space-y-0 max-w-[1160px] mx-auto print:max-w-none print:w-full">
           <div className="a4-sheet">
             <A4TaxInvoiceSheet copyLabel={copyLabelMap.ORIGINAL} {...sharedSheetProps} />
           </div>
@@ -393,7 +400,7 @@ export default function InvoicePage() {
           </div>
         </div>
       ) : (
-        <div className="a4-sheet max-w-[900px] mx-auto print:max-w-none print:w-full">
+        <div className="a4-sheet max-w-[1160px] mx-auto print:max-w-none print:w-full">
           <A4TaxInvoiceSheet copyLabel={copyLabelMap[viewMode]} {...sharedSheetProps} />
         </div>
       )}
