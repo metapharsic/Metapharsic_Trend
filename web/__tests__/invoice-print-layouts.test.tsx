@@ -96,7 +96,7 @@ function buildSampleOrder(id: string, invoiceNo: string, chemistName: string) {
   };
 }
 
-describe("Invoice Print Layouts — A5/A5 (2-Up), A5 Single, A5 Landscape, A4, A3", () => {
+describe("Invoice Print Layouts — A4 Landscape (A5/A5 2-Up) & A5 Option", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     localStorage.clear();
@@ -130,70 +130,60 @@ describe("Invoice Print Layouts — A5/A5 (2-Up), A5 Single, A5 Landscape, A4, A
     });
   });
 
-  it("defaults /invoices/[id] to A5 / A5 (2-Up) on A4 landscape and switches cleanly across all paper sizes & formats", async () => {
+  it("defaults /invoices/[id] to A4 Landscape (A5 / A5), keeps only A5 as optional mode, and falls back from removed sizes", async () => {
+    localStorage.setItem("tmr_invoice_paper_size", "A4");
     const { container } = render(<InvoicePage />);
 
-    // Default A5/A5 (2-Up): renders both Original and Duplicate slips with CUT rule
+    // Stale A4 preference falls back safely to A4 landscape (A5 / A5 2-Up)
     expect((await screen.findAllByText("ORIGINAL FOR RECIPIENT")).length).toBe(1);
     expect(screen.getByText("DUPLICATE FOR TRANSPORTER")).toBeInTheDocument();
     expect(screen.getByText("CUT")).toBeInTheDocument();
     expect(container.querySelector("style")?.textContent).toContain("size: A4 landscape;");
     expect(container.querySelector("style")?.textContent).toContain("margin: 4mm 4mm;");
-    // Tagged doctor & territory appear in compact A5/A5 slip
+
+    // Removed paper options are not offered
+    expect(screen.queryByRole("button", { name: "A5 Landscape" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "A4 Full Page" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "A3 Landscape" })).not.toBeInTheDocument();
+
+    // Tagged doctor & territory appear in A4 Landscape slip
     expect(screen.getAllByText(/Ravi Kumar/).length).toBe(2);
     expect(screen.getAllByText("Uppal & Nacharam").length).toBe(2);
 
-    // Switch to A5 Single -> 1 slip, ISO A5 portrait @page
-    fireEvent.click(screen.getByRole("button", { name: "A5 Single" }));
+    // Switch to A5 option -> 1 slip, ISO A5 portrait @page
+    fireEvent.click(screen.getByRole("button", { name: "A5" }));
     await waitFor(() => {
       expect(container.querySelector("style")?.textContent).toContain("size: A5 portrait;");
     });
     expect(screen.queryByText("DUPLICATE FOR TRANSPORTER")).not.toBeInTheDocument();
     expect(localStorage.getItem("tmr_invoice_paper_size")).toBe("A5_PORTRAIT");
 
-    // Switch to A5 Landscape -> full 16-column table headers visible, ISO A5 landscape @page
-    fireEvent.click(screen.getByRole("button", { name: "A5 Landscape" }));
-    await waitFor(() => {
-      expect(container.querySelector("style")?.textContent).toContain("size: A5 landscape;");
-    });
-    expect(screen.getAllByText("CGST").length).toBe(2);
-    expect(screen.getAllByText("SGST").length).toBe(2);
-
-    // Switch to A4 Full Page
-    fireEvent.click(screen.getByRole("button", { name: "A4 Full Page" }));
-    await waitFor(() => {
-      expect(container.querySelector("style")?.textContent).toContain("size: A4 portrait;");
-    });
-
-    // Switch back to A5 / A5 (2-Up) and open All 3 Copies (Bundle)
-    fireEvent.click(screen.getByRole("button", { name: "A5 / A5 (2-Up)" }));
+    // Switch back to A4 Landscape (A5 / A5) and open All 3 Copies (Bundle)
+    fireEvent.click(screen.getByRole("button", { name: "A4 Landscape (A5 / A5)" }));
     fireEvent.click(screen.getAllByRole("button", { name: "All 3 Copies (Bundle)" })[1]);
     await waitFor(() => {
       expect(screen.getByText("TRIPLICATE FOR SUPPLIER")).toBeInTheDocument();
     });
     expect(screen.getByText("BLANK HALF — A5 / A5 SHEET (2 OF 2)")).toBeInTheDocument();
-    // Territory metadata preserved in ALL_THREE bundle
     expect(screen.getAllByText("Uppal & Nacharam").length).toBe(3);
 
-    // Verify Print invokes window.print() with A5_A5 tag
+    // Verify Print invokes window.print()
     const printSpy = jest.spyOn(window, "print").mockImplementation(() => {});
     fireEvent.click(screen.getByRole("button", { name: /Print \/ Save PDF/i }));
     await waitFor(() => expect(printSpy).toHaveBeenCalled());
     printSpy.mockRestore();
   });
 
-  it("pairs two invoices side-by-side in A5 / A5 (2-Up) on /invoices/batch-print and switches cleanly to A5 Single and A4", async () => {
+  it("pairs two invoices side-by-side on A4 Landscape on /invoices/batch-print with only A5 as optional mode", async () => {
     render(<BatchPrintInvoicesPage />);
 
     expect(await screen.findByText(/INV-1001/)).toBeInTheDocument();
     expect(screen.getByText(/INV-1002/)).toBeInTheDocument();
     expect(screen.getByText(/2 invoices per A4 Landscape sheet \(1 sheet\)/i)).toBeInTheDocument();
     expect(screen.getByText("CUT")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "A4 Full Page" })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "A5 Single" }));
+    fireEvent.click(screen.getByRole("button", { name: "A5" }));
     expect(screen.getByText(/1 invoice per A5 Portrait page/i)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "A4 Full Page" }));
-    expect(screen.getByText(/1 invoice per A4 Portrait page/i)).toBeInTheDocument();
   });
 });

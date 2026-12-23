@@ -73,6 +73,36 @@ export interface AgingBucketSummary {
   overdue30PlusAmount: number;
 }
 
+export interface TerritoryReconciliationRow {
+  territoryId: string;
+  territoryName: string;
+  zone: string;
+  region: string;
+  distributorCount: number;
+  hasMappedDistributor: boolean;
+  chemistInvoiceCount: number;
+  chemistTaxableTotal: number;
+  chemistGrandTotal: number;
+  distributorInvoiceCount: number;
+  distributorTaxableTotal: number;
+  distributorGrandTotal: number;
+  variance: number;
+  crossTerritoryCount: number;
+}
+
+export interface TerritoryReconciliationReport {
+  summary: {
+    totalTerritories: number;
+    territoriesWithoutDistributor: number;
+    totalInvoices: number;
+    crossTerritoryInvoiceCount: number;
+    totalTaxableAmount: number;
+    totalGrandAmount: number;
+    routedMismatchAmount: number;
+  };
+  rows: TerritoryReconciliationRow[];
+}
+
 export interface InvoicingDashboardResult {
   summary: {
     totalInvoicedAmount: number;
@@ -91,6 +121,7 @@ export interface InvoicingDashboardResult {
   cadenceBreakdowns: CadenceBucketSummary[];
   areaBreakdowns: AreaInvoiceBreakdown[];
   personBreakdowns: PersonInvoiceBreakdown[];
+  territoryReconciliation: TerritoryReconciliationReport;
   uninvoicedOrders: Array<{
     id: string;
     orderDate: string;
@@ -229,6 +260,15 @@ export class InvoicingService {
                 name: true,
                 subArea: true,
                 beatName: true,
+                territoryId: true,
+                territory: { select: { id: true, name: true } },
+              },
+            },
+            distributorId: true,
+            distributor: {
+              select: {
+                id: true,
+                name: true,
                 territoryId: true,
                 territory: { select: { id: true, name: true } },
               },
@@ -575,6 +615,124 @@ export class InvoicingService {
 
     const cadenceBreakdowns = Array.from(cadenceMap.values()).sort((a, b) => b.bucketKey.localeCompare(a.bucketKey));
 
+    // ── 7. Strict Territory Reconciliation (By Chemist Territory vs By Distributor Territory) ──
+    const allTerritories = await db.territory.findMany({
+      select: {
+        id: true,
+        name: true,
+        zone: true,
+        region: true,
+        _count: { select: { distributors: true } },
+      },
+      orderBy: { name: "asc" },
+    });
+
+    const reconMap = new Map<string, TerritoryReconciliationRow>();
+    for (const t of allTerritories) {
+      reconMap.set(t.id, {
+        territoryId: t.id,
+        territoryName: t.name,
+        zone: t.zone,
+        region: t.region,
+        distributorCount: t._count.distributors,
+        hasMappedDistributor: t._count.distributors > 0,
+        chemistInvoiceCount: 0,
+        chemistTaxableTotal: 0,
+        chemistGrandTotal: 0,
+        distributorInvoiceCount: 0,
+        distributorTaxableTotal: 0,
+        distributorGrandTotal: 0,
+        variance: 0,
+        crossTerritoryCount: 0,
+      });
+    }
+
+    const ensureReconRow = (id: string, name: string) => {
+      if (!reconMap.has(id)) {
+        reconMap.set(id, {
+          territoryId: id,
+          territoryName: name,
+          zone: "—",
+          region: "—",
+          distributorCount: 0,
+          hasMappedDistributor: false,
+          chemistInvoiceCount: 0,
+          chemistTaxableTotal: 0,
+          chemistGrandTotal: 0,
+          distributorInvoiceCount: 0,
+          distributorTaxableTotal: 0,
+          distributorGrandTotal: 0,
+          variance: 0,
+          crossTerritoryCount: 0,
+        });
+      }
+      return reconMap.get(id)!;
+    };
+
+    let crossTerritoryInvoiceCount = 0;
+    let totalTaxableAmount = 0;
+    let totalGrandAmount = 0;
+    let routedMismatchAmount = 0;
+
+    for (const inv of allInvoices) {
+      const taxable = Number(inv.amount || 0);
+      const grand = Number(inv.grandTotal ?? inv.amount ?? 0);
+      totalTaxableAmount += taxable;
+      totalGrandAmount += grand;
+
+      const cTid = inv.order?.chemist?.territoryId || "unassigned-chemist";
+      const cTname = inv.order?.chemist?.territory?.name || "Unassigned";
+      const dTid = inv.order?.distributor?.territoryId || "unassigned-distributor";
+      const dTname = inv.order?.distributor?.territory?.name || "Unassigned";
+
+      const cRow = ensureReconRow(cTid, cTname);
+      cRow.chemistInvoiceCount += 1;
+      cRow.chemistTaxableTotal += taxable;
+      cRow.chemistGrandTotal += grand;
+
+      const dRow = ensureReconRow(dTid, dTname);
+      dRow.distributorInvoiceCount += 1;
+      dRow.distributorTaxableTotal += taxable;
+      dRow.distributorGrandTotal += grand;
+
+      if (cTid !== dTid) {
+        crossTerritoryInvoiceCount += 1;
+        routedMismatchAmount += grand;
+        cRow.crossTerritoryCount += 1;
+        dRow.crossTerritoryCount += 1;
+      }
+    }
+
+    const reconRows = Array.from(reconMap.values())
+      .map((r) => ({
+        ...r,
+        chemistTaxableTotal: Math.round(r.chemistTaxableTotal * 100) / 100,
+        chemistGrandTotal: Math.round(r.chemistGrandTotal * 100) / 100,
+        distributorTaxableTotal: Math.round(r.distributorTaxableTotal * 100) / 100,
+        distributorGrandTotal: Math.round(r.distributorGrandTotal * 100) / 100,
+        variance: Math.round((r.chemistGrandTotal - r.distributorGrandTotal) * 100) / 100,
+      }))
+      .sort((a, b) => {
+        const diff = Math.abs(b.variance) - Math.abs(a.variance);
+        if (diff !== 0) return diff;
+        const vol = b.chemistGrandTotal + b.distributorGrandTotal - (a.chemistGrandTotal + a.distributorGrandTotal);
+        if (vol !== 0) return vol;
+        return a.territoryName.localeCompare(b.territoryName);
+      });
+
+    const territoryReconciliation: TerritoryReconciliationReport = {
+      summary: {
+        totalTerritories: allTerritories.length,
+        territoriesWithoutDistributor: allTerritories.filter((t) => t._count.distributors === 0).length,
+        totalInvoices: allInvoices.length,
+        crossTerritoryInvoiceCount,
+        totalTaxableAmount: Math.round(totalTaxableAmount * 100) / 100,
+        totalGrandAmount: Math.round(totalGrandAmount * 100) / 100,
+        routedMismatchAmount: Math.round(routedMismatchAmount * 100) / 100,
+      },
+      rows: reconRows,
+    };
+
     const collectionRatePct =
       totalInvoicedAmount > 0 ? Math.round((totalPaidAmount / totalInvoicedAmount) * 1000) / 10 : 0;
 
@@ -600,6 +758,7 @@ export class InvoicingService {
       cadenceBreakdowns,
       areaBreakdowns,
       personBreakdowns,
+      territoryReconciliation,
       uninvoicedOrders: formattedPendingOrders,
     };
   }

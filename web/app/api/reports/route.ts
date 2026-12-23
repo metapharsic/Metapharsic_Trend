@@ -12,6 +12,7 @@ import {
 } from "@/lib/pricing";
 import { CreditAgentsService } from "@/services/credit-agents.service";
 import { PcdService } from "@/services/pcd.service";
+import { InvoicingService } from "@/services/invoicing.service";
 import { mergeEmployeeTerritories, territoryMembershipFilter } from "@/lib/team-scope";
 
 // ADMIN/MD/NSM see company-wide data; ZSM/RM/ASM are scoped to their own
@@ -1474,6 +1475,59 @@ const REPORTS = {
         verifiedByLegal: doc.verifiedByLegal ? "APPROVED" : "UNVERIFIED",
         lockLegalDelete: doc.lockLegalDelete ? "LOCKED" : "OPEN",
       }));
+    },
+  },
+
+  "territory-reconciliation": {
+    category: "Financial & Outstanding",
+    title: "Territory Billing Reconciliation (Chemist vs Distributor)",
+    description: "Reconciles invoiced taxable & grand totals grouped by Chemist territory vs Distributor territory, flagging unmapped distributor territories and cross-territory routed invoices.",
+    run: async (territoryIds: string[] | null, dateRange: { startDate: Date; endDate?: Date }) => {
+      const from = dateRange.startDate.toISOString().slice(0, 10);
+      const to = dateRange.endDate ? dateRange.endDate.toISOString().slice(0, 10) : undefined;
+      const result = await InvoicingService.getInvoicingDashboard({
+        cadence: "ALL",
+        from,
+        to,
+        inventoryScope: "ALL",
+      });
+      return result.territoryReconciliation.rows
+        .filter((r) => !territoryIds || territoryIds.includes(r.territoryId))
+        .map((r) => ({
+          territory: r.territoryName,
+          zone: r.zone,
+          region: r.region,
+          distributorsMapped: r.distributorCount,
+          distributorStatus: r.hasMappedDistributor ? "MAPPED" : "UNMAPPED_0_DIST",
+          chemistInvoices: r.chemistInvoiceCount,
+          chemistTaxableTotal: r.chemistTaxableTotal,
+          chemistGrandTotal: r.chemistGrandTotal,
+          distributorInvoices: r.distributorInvoiceCount,
+          distributorTaxableTotal: r.distributorTaxableTotal,
+          distributorGrandTotal: r.distributorGrandTotal,
+          varianceGrandTotal: r.variance,
+          crossTerritoryInvoices: r.crossTerritoryCount,
+        }));
+    },
+    summary: async (territoryIds: string[] | null, dateRange: { startDate: Date; endDate?: Date }) => {
+      const from = dateRange.startDate.toISOString().slice(0, 10);
+      const to = dateRange.endDate ? dateRange.endDate.toISOString().slice(0, 10) : undefined;
+      const result = await InvoicingService.getInvoicingDashboard({
+        cadence: "ALL",
+        from,
+        to,
+        inventoryScope: "ALL",
+      });
+      const s = result.territoryReconciliation.summary;
+      if (!territoryIds) return s;
+      const scoped = result.territoryReconciliation.rows.filter((r) => territoryIds.includes(r.territoryId));
+      return {
+        totalTerritories: scoped.length,
+        territoriesWithoutDistributor: scoped.filter((r) => !r.hasMappedDistributor).length,
+        totalInvoices: scoped.reduce((sum, r) => sum + r.chemistInvoiceCount, 0),
+        totalGrandAmount: Math.round(scoped.reduce((sum, r) => sum + r.chemistGrandTotal, 0) * 100) / 100,
+        routedMismatchAmount: s.routedMismatchAmount,
+      };
     },
   },
 } as const;

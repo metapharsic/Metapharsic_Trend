@@ -14,7 +14,7 @@ function formatMoney(v: number | string): string {
   );
 }
 
-type BatchPaperSize = "A5_DUAL" | "A5_PORTRAIT" | "A4";
+type BatchPaperSize = "A5_DUAL" | "A5_PORTRAIT";
 
 function BatchPrintContent() {
   const searchParams = useSearchParams();
@@ -88,10 +88,9 @@ function BatchPrintContent() {
     );
   }
 
-  const pageSizeCss =
-    paperSize === "A5_DUAL" ? "A4 landscape" : paperSize === "A5_PORTRAIT" ? "A5 portrait" : "A4 portrait";
-  const pageMarginCss = paperSize === "A4" ? "8mm" : "4mm";
-  const isCompact = paperSize === "A5_DUAL" || paperSize === "A5_PORTRAIT";
+  const pageSizeCss = paperSize === "A5_DUAL" ? "A4 landscape" : "A5 portrait";
+  const pageMarginCss = "4mm";
+  const isCompact = true;
 
   const orderPairs: Array<any[]> = [];
   for (let i = 0; i < orders.length; i += 2) {
@@ -299,9 +298,7 @@ function BatchPrintContent() {
             <p className="text-[11px] text-slate-400">
               {paperSize === "A5_DUAL"
                 ? `2 invoices per A4 Landscape sheet (${orderPairs.length} sheet${orderPairs.length === 1 ? "" : "s"})`
-                : paperSize === "A5_PORTRAIT"
-                ? "1 invoice per A5 Portrait page (148 × 210 mm)"
-                : "1 invoice per A4 Portrait page (210 × 297 mm)"}
+                : "1 invoice per A5 Portrait page (148 × 210 mm)"}
             </p>
           </div>
         </div>
@@ -310,9 +307,8 @@ function BatchPrintContent() {
           <div className="inline-flex rounded-xl bg-white/10 border border-white/15 p-1 gap-1 text-xs font-bold">
             {(
               [
-                { id: "A5_DUAL", label: "A5 / A5 (2-Up)" },
-                { id: "A5_PORTRAIT", label: "A5 Single" },
-                { id: "A4", label: "A4 Full Page" },
+                { id: "A5_DUAL", label: "A4 Landscape (A5 / A5)" },
+                { id: "A5_PORTRAIT", label: "A5" },
               ] as const
             ).map((opt) => (
               <button

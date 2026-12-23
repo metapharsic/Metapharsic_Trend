@@ -14,11 +14,10 @@ import { computeLineTotals, computeLineTotalsWithSplit, determineTaxSplit, taxCl
 // ============================================================================
 // SENIOR ACCOUNTANT GRADE PHARMACEUTICAL TAX INVOICE SYSTEM
 // Compliant with Section 31 CGST Act 2017 & Section 19 Drugs & Cosmetics Act 1940
-// True ISO 216 Paper Modes: A5/A5 (2-Up on A4 Landscape), A5 Portrait,
-// A5 Landscape, A4 Portrait (Full Page), & A3 Landscape
+// True ISO 216 Paper Modes: A4 Landscape (default A5/A5 2-Up) & A5 option
 // ============================================================================
 
-type PaperSize = "A5_DUAL" | "A5_PORTRAIT" | "A5_LANDSCAPE" | "A4" | "A3";
+type PaperSize = "A5_DUAL" | "A5_PORTRAIT";
 type ViewMode = "ORIGINAL" | "DUPLICATE" | "TRIPLICATE" | "ALL_THREE" | "DUAL_2UP";
 
 const PAPER_SIZE_META: Record<
@@ -26,44 +25,20 @@ const PAPER_SIZE_META: Record<
   { label: string; shortLabel: string; pageSize: string; margin: string; fileTag: string; title: string }
 > = {
   A5_DUAL: {
-    label: "A5 / A5 (2-Up)",
-    shortLabel: "A5/A5",
+    label: "A4 Landscape (A5 / A5)",
+    shortLabel: "A4-L",
     pageSize: "A4 landscape",
     margin: "4mm 4mm",
-    fileTag: "A5_A5_2Up_A4_Landscape",
+    fileTag: "A4_Landscape_A5_A5",
     title: "2× A5 slips side-by-side on one A4 Landscape sheet (297 × 210 mm) with center cut line",
   },
   A5_PORTRAIT: {
-    label: "A5 Single",
+    label: "A5",
     shortLabel: "A5",
     pageSize: "A5 portrait",
     margin: "4mm 4mm",
-    fileTag: "A5_Portrait",
+    fileTag: "A5",
     title: "Single ISO A5 Portrait slip (148 × 210 mm)",
-  },
-  A5_LANDSCAPE: {
-    label: "A5 Landscape",
-    shortLabel: "A5-L",
-    pageSize: "A5 landscape",
-    margin: "4mm 5mm",
-    fileTag: "A5_Landscape",
-    title: "Single ISO A5 Landscape slip (210 × 148 mm)",
-  },
-  A4: {
-    label: "A4 Full Page",
-    shortLabel: "A4",
-    pageSize: "A4 portrait",
-    margin: "5mm 6mm",
-    fileTag: "A4_Portrait",
-    title: "Full A4 Portrait page (210 × 297 mm)",
-  },
-  A3: {
-    label: "A3 Landscape",
-    shortLabel: "A3",
-    pageSize: "A3 landscape",
-    margin: "6mm 8mm",
-    fileTag: "A3_Landscape",
-    title: "A3 Landscape sheet (420 × 297 mm)",
   },
 };
 
@@ -866,14 +841,14 @@ export default function InvoicePage() {
     }
     if (next === "A5_DUAL") {
       if (viewMode !== "ALL_THREE") setViewMode("DUAL_2UP");
-    } else if (next !== "A3" && viewMode === "DUAL_2UP") {
+    } else if (viewMode === "DUAL_2UP") {
       setViewMode("ORIGINAL");
     }
   };
 
   const selectViewMode = (next: ViewMode) => {
     setViewMode(next);
-    if (next === "DUAL_2UP" && paperSize !== "A5_DUAL" && paperSize !== "A3") {
+    if (next === "DUAL_2UP" && paperSize !== "A5_DUAL") {
       setPaperSize("A5_DUAL");
     }
   };
@@ -1019,15 +994,9 @@ export default function InvoicePage() {
   };
 
   const activeMeta = PAPER_SIZE_META[paperSize];
-  const isCompactPaper = paperSize === "A5_DUAL" || paperSize === "A5_PORTRAIT";
+  const isCompactPaper = true;
   const singleScreenMaxW =
-    paperSize === "A5_PORTRAIT"
-      ? "max-w-[580px]"
-      : paperSize === "A5_LANDSCAPE"
-      ? "max-w-[820px]"
-      : paperSize === "A3"
-      ? "max-w-[1280px]"
-      : "max-w-[860px]";
+    paperSize === "A5_PORTRAIT" ? "max-w-[580px]" : "max-w-[1120px]";
   const sharedCardProps = {
     order,
     company,
@@ -1047,7 +1016,7 @@ export default function InvoicePage() {
 
   return (
     <div className="min-h-screen bg-slate-200 py-6 px-3 print:bg-white print:p-0 print:m-0 print:w-full">
-      {/* Clean ISO 216 Print CSS — True A5/A5 (2-Up on A4 Landscape), A5 Single, A5 Landscape, A4, A3 */}
+      {/* Clean ISO 216 Print CSS — A4 Landscape (A5/A5 2-Up) & A5 Option */}
       <style>{`
         .invoice-card table tbody tr,
         .invoice-card table tbody td {
@@ -1180,7 +1149,7 @@ export default function InvoicePage() {
             {/* Paper Size / Slip Format Selector */}
             <div className="flex flex-wrap items-center gap-1 bg-slate-800 border border-slate-700 px-2 py-1 text-xs font-mono">
               <span className="text-slate-400 font-bold text-[10px] uppercase">Paper:</span>
-              {(["A5_DUAL", "A5_PORTRAIT", "A5_LANDSCAPE", "A4", "A3"] as PaperSize[]).map((sizeKey) => {
+              {(["A5_DUAL", "A5_PORTRAIT"] as PaperSize[]).map((sizeKey) => {
                 const meta = PAPER_SIZE_META[sizeKey];
                 const active = paperSize === sizeKey;
                 return (

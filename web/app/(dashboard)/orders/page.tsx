@@ -404,6 +404,7 @@ export default function OrdersDashboard() {
   const [selectedTerritoryId, setSelectedTerritoryId] = useState("");
   const [selectedEmployeeId, setSelectedEmployeeId] = useState("");
   const [dimensionView, setDimensionView] = useState<"LIST" | "UNBILLED" | "AREA" | "PERSON" | "TIMELINE">("LIST");
+  const [reconFilter, setReconFilter] = useState<"ALL" | "MISMATCH" | "NO_DIST">("MISMATCH");
   const [invoicingSummary, setInvoicingSummary] = useState<any | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [batchGenerating, setBatchGenerating] = useState(false);
@@ -2234,7 +2235,142 @@ export default function OrdersDashboard() {
 
           {/* ── VIEW: AREA-WISE BREAKDOWN ── */}
           {dimensionView === "AREA" && (
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-200/80 overflow-x-auto">
+            <div className="space-y-4">
+              {invoicingSummary?.territoryReconciliation && (() => {
+                const recon = invoicingSummary.territoryReconciliation;
+                const rSum = recon.summary;
+                const allReconRows: any[] = recon.rows || [];
+                const visibleReconRows = allReconRows.filter((r) => {
+                  if (reconFilter === "MISMATCH") return r.crossTerritoryCount > 0 || r.variance !== 0;
+                  if (reconFilter === "NO_DIST") return !r.hasMappedDistributor;
+                  return true;
+                });
+
+                return (
+                  <div className="bg-white rounded-2xl shadow-sm border border-amber-200/80 overflow-hidden">
+                    <div className="px-6 py-4 border-b border-amber-100 bg-gradient-to-r from-amber-50/70 via-white to-slate-50 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h3 className="text-sm font-display font-bold text-slate-900 flex items-center gap-2">
+                          <ShieldAlert size={16} className="text-amber-600" />
+                          Territory Billing Reconciliation (Chemist vs Distributor)
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          Flags cross-territory routed invoices &amp; territories with 0 mapped distributors (Taxable vs Grand Total incl. GST)
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            ["MISMATCH", `Discrepancies (${allReconRows.filter((r) => r.crossTerritoryCount > 0 || r.variance !== 0).length})`],
+                            ["NO_DIST", `0 Dist (${rSum.territoriesWithoutDistributor})`],
+                            ["ALL", `All (${rSum.totalTerritories})`],
+                          ] as const
+                        ).map(([id, label]) => (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => setReconFilter(id)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                              reconFilter === id
+                                ? "bg-amber-600 text-white border-amber-600"
+                                : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 p-4 border-b border-slate-100 bg-slate-50/50 text-xs">
+                      <div className="rounded-xl bg-white border border-slate-200 px-3 py-2">
+                        <p className="text-[10px] font-bold uppercase text-slate-400">Cross-Territory Invoices</p>
+                        <p className={`text-base font-bold mt-0.5 tabular-nums ${rSum.crossTerritoryInvoiceCount > 0 ? "text-amber-700" : "text-emerald-700"}`}>
+                          {rSum.crossTerritoryInvoiceCount} / {rSum.totalInvoices}
+                        </p>
+                      </div>
+                      <div className="rounded-xl bg-white border border-slate-200 px-3 py-2">
+                        <p className="text-[10px] font-bold uppercase text-slate-400">Routed Variance (incl. GST)</p>
+                        <p className={`text-base font-bold mt-0.5 tabular-nums ${rSum.routedMismatchAmount > 0 ? "text-red-700" : "text-emerald-700"}`}>
+                          {currency(rSum.routedMismatchAmount)}
+                        </p>
+                      </div>
+                      <div className="rounded-xl bg-white border border-slate-200 px-3 py-2">
+                        <p className="text-[10px] font-bold uppercase text-slate-400">Unmapped Distributor Areas</p>
+                        <p className={`text-base font-bold mt-0.5 tabular-nums ${rSum.territoriesWithoutDistributor > 0 ? "text-amber-700" : "text-emerald-700"}`}>
+                          {rSum.territoriesWithoutDistributor} / {rSum.totalTerritories}
+                        </p>
+                      </div>
+                      <div className="rounded-xl bg-white border border-slate-200 px-3 py-2">
+                        <p className="text-[10px] font-bold uppercase text-slate-400">Taxable vs Grand Total</p>
+                        <p className="text-xs font-bold mt-1 text-slate-800 tabular-nums">
+                          {currency(rSum.totalTaxableAmount)} <span className="text-slate-400 font-normal">/</span> {currency(rSum.totalGrandAmount)}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="overflow-x-auto max-h-80 overflow-y-auto">
+                      {visibleReconRows.length === 0 ? (
+                        <div className="px-6 py-8 text-center text-xs text-slate-400">
+                          No territories match the selected filter.
+                        </div>
+                      ) : (
+                        <table className="w-full text-xs min-w-[760px]">
+                          <thead className="sticky top-0 bg-slate-50 z-10 border-b border-slate-200">
+                            <tr className="text-left text-[10px] text-slate-500 uppercase tracking-wider">
+                              <th className="px-4 py-2.5 font-bold">Territory</th>
+                              <th className="px-4 py-2.5 font-bold text-center">Distributors</th>
+                              <th className="px-4 py-2.5 font-bold text-right">By Chemist Terr</th>
+                              <th className="px-4 py-2.5 font-bold text-right">By Distributor Terr</th>
+                              <th className="px-4 py-2.5 font-bold text-right">Variance</th>
+                              <th className="px-4 py-2.5 font-bold text-center">Cross-Terr Inv</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {visibleReconRows.map((r: any) => (
+                              <tr key={r.territoryId} className="hover:bg-amber-50/30">
+                                <td className="px-4 py-2.5">
+                                  <p className="font-bold text-slate-900">{r.territoryName}</p>
+                                  <p className="text-[10px] text-slate-400">{r.region} · {r.zone}</p>
+                                </td>
+                                <td className="px-4 py-2.5 text-center">
+                                  {r.hasMappedDistributor ? (
+                                    <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                      {r.distributorCount} Dist
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                      0 Dist — Unmapped
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="px-4 py-2.5 text-right tabular-nums">
+                                  <p className="font-bold text-slate-900">{currency(r.chemistGrandTotal)}</p>
+                                  <p className="text-[10px] text-slate-400">Taxable {currency(r.chemistTaxableTotal)} · {r.chemistInvoiceCount} inv</p>
+                                </td>
+                                <td className="px-4 py-2.5 text-right tabular-nums">
+                                  <p className="font-bold text-slate-900">{currency(r.distributorGrandTotal)}</p>
+                                  <p className="text-[10px] text-slate-400">Taxable {currency(r.distributorTaxableTotal)} · {r.distributorInvoiceCount} inv</p>
+                                </td>
+                                <td className={`px-4 py-2.5 text-right font-bold tabular-nums ${r.variance > 0 ? "text-emerald-700" : r.variance < 0 ? "text-red-700" : "text-slate-400"}`}>
+                                  {r.variance > 0 ? "+" : ""}{currency(r.variance)}
+                                </td>
+                                <td className="px-4 py-2.5 text-center font-bold tabular-nums">
+                                  <span className={r.crossTerritoryCount > 0 ? "text-amber-700" : "text-slate-400"}>
+                                    {r.crossTerritoryCount}
+                                  </span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              <div className="bg-white rounded-2xl shadow-sm border border-slate-200/80 overflow-x-auto">
               <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
                 <div>
                   <h3 className="text-sm font-display font-bold text-slate-900 flex items-center gap-2">
@@ -2346,6 +2482,7 @@ export default function OrdersDashboard() {
                   </tbody>
                 </table>
               )}
+              </div>
             </div>
           )}
 
