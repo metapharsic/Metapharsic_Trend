@@ -59,6 +59,7 @@ async function getTerritories(req: AuthedRequest) {
         },
         doctors: { select: { id: true, fullName: true } },
         chemists: { select: { id: true, name: true } },
+        distributors: { select: { id: true, name: true } },
         employees: {
           select: {
             id: true,
@@ -109,6 +110,7 @@ async function createTerritory(req: AuthedRequest) {
         region,
         zone,
         employeeId: employeeId || null,
+        ...(employeeId ? { employees: { connect: [{ id: employeeId }] } } : {}),
       },
     });
 

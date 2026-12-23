@@ -2,6 +2,7 @@ import { ExpenseStatus, OrderStatus, Role, TourPlanStatus } from "@prisma/client
 import { db } from "@/lib/db";
 import { startOfIstDay, startOfIstMonth } from "@/lib/date";
 import { achievementPercent, growthPercent, resolveTeam } from "@/lib/hierarchy";
+import { mergeEmployeeTerritories } from "@/lib/team-scope";
 import { ModulesService } from "@/services/modules.service";
 import { CreditAgentsService, type ChemistAgingBreakdown } from "@/services/credit-agents.service";
 import { AdminChemistMovementService } from "@/services/admin-chemist-movement.service";
@@ -588,6 +589,7 @@ export class InternalAiService {
               lastName: true,
               manager: { select: { firstName: true, lastName: true } },
               territories: { select: { id: true, name: true } },
+              assignedTerritories: { select: { id: true, name: true } },
             },
           },
           distributor: {
@@ -645,7 +647,7 @@ export class InternalAiService {
     }
 
     let teamIds: string[] | undefined;
-    const ownTerritoryIds = userRow?.employee?.territories.map((t) => t.id) || [];
+    const ownTerritoryIds = mergeEmployeeTerritories(userRow?.employee).map((t) => t.id);
 
     const addIntentFact = (intent: QuestionIntent, line: string) => {
       if (!intentAnswers[intent]) intentAnswers[intent] = [];

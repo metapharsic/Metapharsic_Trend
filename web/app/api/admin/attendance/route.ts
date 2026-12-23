@@ -2,6 +2,7 @@ import { db } from "@/lib/db";
 import { Role } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
 import { ok, badRequest, apiError } from "@/lib/api-response";
+import { mergeEmployeeTerritories } from "@/lib/team-scope";
 
 async function handler(req: AuthedRequest) {
   try {
@@ -20,7 +21,8 @@ async function handler(req: AuthedRequest) {
         firstName: true,
         lastName: true,
         user: { select: { email: true, role: true, isActive: true } },
-        territories: { select: { name: true } },
+        territories: { select: { id: true, name: true } },
+        assignedTerritories: { select: { id: true, name: true } },
       },
       orderBy: { firstName: "asc" },
     });
@@ -88,7 +90,7 @@ async function handler(req: AuthedRequest) {
         email: emp.user.email,
         role: emp.user.role,
         isActive: emp.user.isActive,
-        territory: emp.territories[0]?.name ?? "Unassigned",
+        territory: mergeEmployeeTerritories(emp)[0]?.name ?? "Unassigned",
         daysPresent: dailyRecords.filter((d) => d.status === "PRESENT").length,
         daysAbsent: dailyRecords.filter((d) => d.status === "ABSENT").length,
         daysOnLeave: dailyRecords.filter((d) => d.status === "LEAVE").length,

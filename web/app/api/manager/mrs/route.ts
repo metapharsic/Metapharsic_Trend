@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 import { Role } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
 import { ok, created, badRequest, conflict, apiError } from "@/lib/api-response";
+import { mergeEmployeeTerritories } from "@/lib/team-scope";
 import bcrypt from "bcrypt";
 import { z } from "zod";
 
@@ -39,6 +40,7 @@ async function getMRs(req: AuthedRequest) {
       include: {
         user: { select: { id: true, email: true, role: true, isActive: true, createdAt: true } },
         territories: { select: { id: true, name: true } },
+        assignedTerritories: { select: { id: true, name: true } },
       },
       orderBy: { firstName: "asc" },
     });
@@ -52,7 +54,7 @@ async function getMRs(req: AuthedRequest) {
       lastName: emp.lastName,
       phone: emp.phone,
       isActive: emp.user.isActive,
-      territories: emp.territories.map((t) => t.name),
+      territories: mergeEmployeeTerritories(emp).map((t) => t.name),
       createdAt: emp.user.createdAt,
     }));
 

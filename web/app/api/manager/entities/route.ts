@@ -1,4 +1,5 @@
 import { creditLimitChangeBlocked } from "@/lib/credit-permission";
+import { mergeEmployeeTerritories, territoryMembershipFilter } from "@/lib/team-scope";
 import { db } from "@/lib/db";
 import { Role } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
@@ -245,7 +246,7 @@ async function getEntities(req: AuthedRequest) {
               ],
             }
           : {}),
-        ...(territoryId ? { territories: { some: { id: territoryId } } } : {}),
+        ...(territoryId ? territoryMembershipFilter([territoryId]) : {}),
         ...(filterValue ? { user: { role: filterValue as Role } } : {}),
       };
       const [employees, count] = await Promise.all([
@@ -257,24 +258,28 @@ async function getEntities(req: AuthedRequest) {
           include: {
             user: { select: { email: true, role: true, isActive: true } },
             territories: { select: { id: true, name: true } },
+            assignedTerritories: { select: { id: true, name: true } },
           },
         }),
         db.employee.count({ where }),
       ]);
-      entities = employees.map((e) => ({
+      entities = employees.map((e) => {
+        const mergedTerrs = mergeEmployeeTerritories(e);
+        return {
         id: e.id,
         name: `${e.firstName} ${e.lastName}`,
         firstName: e.firstName,
         lastName: e.lastName,
         type: "EMPLOYEE",
-        address: e.territories.map((t) => t.name).join(", ") || null,
-        territoryId: e.territories[0]?.id ?? null,
-        territoryName: e.territories.map((t) => t.name).join(", ") || "—",
+        address: mergedTerrs.map((t) => t.name).join(", ") || null,
+        territoryId: mergedTerrs[0]?.id ?? null,
+        territoryName: mergedTerrs.map((t) => t.name).join(", ") || "—",
         role: e.user.role,
         email: e.user.email,
         phone: e.phone,
         isActive: e.user.isActive,
-      }));
+      };
+      });
       total = count;
     } else {
       const [doctors, chemists] = await Promise.all([
@@ -396,16 +401,23 @@ async function createEntity(req: AuthedRequest) {
       }
       const employee = await db.employee.findUnique({
         where: { userId: req.user.sub },
-        include: { territories: { select: { id: true } } },
+        include: {
+          territories: { select: { id: true } },
+          assignedTerritories: { select: { id: true } },
+        },
       });
-      const ownTerritoryIds = employee?.territories.map((t) => t.id) ?? [];
+      const ownTerritoryIds = mergeEmployeeTerritories(employee).map((t) => t.id);
       if (ownTerritoryIds.length > 0 && !ownTerritoryIds.includes(territoryId)) {
         return badRequest("You may only add entities within your own assigned territories");
       }
       if (employee && ownTerritoryIds.length === 0) {
         await db.employee.update({
           where: { id: employee.id },
-          data: { territories: { connect: { id: territoryId } } },
+          data: { assignedTerritories: { connect: { id: territoryId } } },
+        });
+        await db.territory.updateMany({
+          where: { id: territoryId, employeeId: null },
+          data: { employeeId: employee.id },
         });
       }
     }
@@ -443,7 +455,7 @@ async function createEntity(req: AuthedRequest) {
               firstName: empFirstName,
               lastName: empLastName,
               phone: empPhone,
-              ...(territoryId ? { territories: { connect: [{ id: territoryId }] } } : {}),
+              ...(territoryId ? { assignedTerritories: { connect: [{ id: territoryId }] } } : {}),
             },
           },
         },
@@ -451,26 +463,28 @@ async function createEntity(req: AuthedRequest) {
           employee: {
             include: {
               territories: { select: { id: true, name: true } },
+              assignedTerritories: { select: { id: true, name: true } },
             },
           },
         },
       });
 
       if (territoryId && user.employee) {
-        await db.territory.update({
-          where: { id: territoryId },
+        await db.territory.updateMany({
+          where: { id: territoryId, employeeId: null },
           data: { employeeId: user.employee.id },
         });
       }
 
+      const mergedTerritories = mergeEmployeeTerritories(user.employee);
       return created({
         entity: {
           id: user.employee!.id,
           name: `${user.employee!.firstName} ${user.employee!.lastName}`,
           type: "EMPLOYEE",
-          address: user.employee!.territories.map((t) => t.name).join(", ") || null,
-          territoryId: user.employee!.territories[0]?.id ?? null,
-          territoryName: user.employee!.territories[0]?.name ?? "—",
+          address: mergedTerritories.map((t) => t.name).join(", ") || null,
+          territoryId: mergedTerritories[0]?.id ?? null,
+          territoryName: mergedTerritories[0]?.name ?? "—",
           role: user.role,
           email: user.email,
           phone: user.employee!.phone,

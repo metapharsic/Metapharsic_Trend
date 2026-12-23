@@ -1,4 +1,4 @@
-import { asmTeamIds, employeeFilter } from "@/lib/team-scope";
+import { asmTeamIds, employeeFilter, territoryMembershipFilter } from "@/lib/team-scope";
 import { db } from "@/lib/db";
 import { NextRequest } from "next/server";
 import { Role } from "@prisma/client";
@@ -29,7 +29,7 @@ async function handler(req: AuthedRequest) {
         latitude: { not: 0 }, // non-zero coords
         longitude: { not: 0 },
         ...employeeFilter(team, employeeId),
-        ...(territoryId ? { employee: { territories: { some: { id: territoryId } } } } : {}),
+        ...(territoryId ? { employee: territoryMembershipFilter([territoryId]) } : {}),
         ...(startDate || endDate
           ? {
               createdAt: {

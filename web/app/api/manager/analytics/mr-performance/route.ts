@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 import { Role } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
 import { ok, apiError } from "@/lib/api-response";
+import { mergeEmployeeTerritories } from "@/lib/team-scope";
 
 
 async function handler(req: AuthedRequest) {
@@ -32,7 +33,8 @@ async function handler(req: AuthedRequest) {
       },
       include: {
         user: { select: { id: true } },
-        territories: { select: { name: true } },
+        territories: { select: { id: true, name: true } },
+        assignedTerritories: { select: { id: true, name: true } },
       },
     });
 
@@ -69,7 +71,7 @@ async function handler(req: AuthedRequest) {
           mr: {
             id: emp.user.id,
             name: `${emp.firstName} ${emp.lastName}`,
-            territory: emp.territories[0]?.name || "Unassigned",
+            territory: mergeEmployeeTerritories(emp)[0]?.name || "Unassigned",
           },
           metrics: {
             totalVisits,

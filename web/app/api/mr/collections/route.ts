@@ -6,6 +6,7 @@ import { z } from "zod";
 import { postAutoLedger, SYSTEM_ACCOUNT_CODES } from "@/lib/ledger";
 import { CreditAgentsService } from "@/services/credit-agents.service";
 import { CacheService } from "@/services/cache.service";
+import { mergeEmployeeTerritories } from "@/lib/team-scope";
 
 const LogCollectionSchema = z.object({
   chemistId: z.string().uuid(),
@@ -68,7 +69,10 @@ async function logCollection(req: AuthedRequest) {
   try {
     const employee = await db.employee.findUnique({
       where: { userId: req.user.sub },
-      include: { territories: { select: { id: true } } },
+      include: {
+        territories: { select: { id: true } },
+        assignedTerritories: { select: { id: true } },
+      },
     });
     if (!employee) return unauthorized("Employee record not found");
 
@@ -87,7 +91,7 @@ async function logCollection(req: AuthedRequest) {
 
     // Scoping guard for MR: allow if in territory, or MR has orders/invoices/visits, or unassigned
     if (!isManager && req.user.role === Role.MR) {
-      const ownTerritoryIds = employee.territories.map((t) => t.id);
+      const ownTerritoryIds = mergeEmployeeTerritories(employee).map((t) => t.id);
       const hasTerritory = ownTerritoryIds.includes(chemist.territoryId);
 
       if (!hasTerritory && ownTerritoryIds.length > 0) {

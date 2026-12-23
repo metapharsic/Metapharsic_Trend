@@ -6,6 +6,7 @@ import { startOfUtcDay, startOfUtcMonth, addUtcDays } from "@/lib/date";
 import { evaluateGpsStatus, travelDistanceKm, coveragePercent } from "@/lib/field-tracking";
 import { buildNotifications, monthElapsedFraction, RULE_THRESHOLDS } from "@/lib/notifications";
 import { outstandingBalance, creditStatus, round2 } from "@/lib/credit";
+import { mergeEmployeeTerritories } from "@/lib/team-scope";
 
 
 /**
@@ -36,11 +37,17 @@ async function getMrDashboard(req: AuthedRequest) {
     const employee = requestedEmployeeId
       ? await db.employee.findUnique({
           where: { id: requestedEmployeeId },
-          include: { territories: { select: { id: true } } },
+          include: {
+            territories: { select: { id: true } },
+            assignedTerritories: { select: { id: true } },
+          },
         })
       : await db.employee.findUnique({
           where: { userId: req.user.sub },
-          include: { territories: { select: { id: true } } },
+          include: {
+            territories: { select: { id: true } },
+            assignedTerritories: { select: { id: true } },
+          },
         });
 
     if (!employee) {
@@ -49,7 +56,7 @@ async function getMrDashboard(req: AuthedRequest) {
         : unauthorized("Employee record not found");
     }
 
-    const territoryIds = employee.territories.map((t) => t.id);
+    const territoryIds = mergeEmployeeTerritories(employee).map((t) => t.id);
     const today = startOfUtcDay();
     const tomorrow = addUtcDays(today, 1);
     const monthStart = startOfUtcMonth();

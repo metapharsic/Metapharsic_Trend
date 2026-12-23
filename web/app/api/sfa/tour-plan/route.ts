@@ -4,6 +4,7 @@ import { withAuth, AuthedRequest } from "@/lib/with-auth";
 import { ok, unauthorized, badRequest, notFound, forbidden, apiError } from "@/lib/api-response";
 import { TourPlanAgentsService } from "@/services/tour-plan-agents.service";
 import { startOfUtcMonth } from "@/lib/date";
+import { mergeEmployeeTerritories } from "@/lib/team-scope";
 
 async function getTourPlans(req: AuthedRequest) {
   try {
@@ -41,6 +42,7 @@ async function getTourPlans(req: AuthedRequest) {
             firstName: true,
             lastName: true,
             territories: { select: { id: true, name: true } },
+            assignedTerritories: { select: { id: true, name: true } },
           },
         },
         days: {
@@ -76,6 +78,7 @@ async function getTourPlans(req: AuthedRequest) {
                   firstName: true,
                   lastName: true,
                   territories: { select: { id: true, name: true } },
+            assignedTerritories: { select: { id: true, name: true } },
                 },
               },
               days: {
@@ -114,7 +117,8 @@ async function getTourPlans(req: AuthedRequest) {
         where: { user: { role: Role.MR, isActive: true } },
         include: {
           user: { select: { email: true } },
-          territories: { select: { name: true } },
+          territories: { select: { id: true, name: true } },
+          assignedTerritories: { select: { id: true, name: true } },
         },
         orderBy: { firstName: "asc" },
       });
@@ -122,12 +126,20 @@ async function getTourPlans(req: AuthedRequest) {
         id: e.id,
         name: `${e.firstName} ${e.lastName}`.trim(),
         email: e.user.email,
-        territoryName: e.territories.map((t) => t.name).join(", ") || "General Territory",
+        territoryName: mergeEmployeeTerritories(e).map((t) => t.name).join(", ") || "General Territory",
       }));
     }
 
+    const normalizedTourPlans = tourPlans.map((plan) => ({
+      ...plan,
+      employee: {
+        ...plan.employee,
+        territories: mergeEmployeeTerritories(plan.employee),
+      },
+    }));
+
     return ok({
-      tourPlans,
+      tourPlans: normalizedTourPlans,
       evaluations: validEvaluations,
       agentTelemetry,
       mrEmployees,

@@ -12,6 +12,7 @@ import {
 } from "@/lib/pricing";
 import { CreditAgentsService } from "@/services/credit-agents.service";
 import { PcdService } from "@/services/pcd.service";
+import { mergeEmployeeTerritories, territoryMembershipFilter } from "@/lib/team-scope";
 
 // ADMIN/MD/NSM see company-wide data; ZSM/RM/ASM are scoped to their own
 // territories only — mirrors the scoping already enforced on api/mr/dashboard.
@@ -21,9 +22,12 @@ async function getScopeTerritoryIds(req: AuthedRequest): Promise<string[] | null
   if (UNSCOPED_ROLES.has(req.user.role as Role)) return null;
   const employee = await db.employee.findUnique({
     where: { userId: req.user.sub },
-    include: { territories: { select: { id: true } } },
+    include: {
+      territories: { select: { id: true } },
+      assignedTerritories: { select: { id: true } },
+    },
   });
-  return employee ? employee.territories.map((t) => t.id) : [];
+  return employee ? mergeEmployeeTerritories(employee).map((t) => t.id) : [];
 }
 
 /**
@@ -145,7 +149,7 @@ const REPORTS = {
           order: {
             createdAt: { gte: dateRange.startDate, ...(dateRange.endDate ? { lt: dateRange.endDate } : {}) },
             status: { not: OrderStatus.CANCELLED },
-            ...(territoryIds ? { employee: { territories: { some: { id: { in: territoryIds } } } } } : {}),
+            ...(territoryIds ? { employee: territoryMembershipFilter(territoryIds) } : {}),
           },
         },
         include: {
@@ -349,11 +353,12 @@ const REPORTS = {
       const employees = await db.employee.findMany({
         where: {
           user: { role: Role.MR },
-          ...(territoryIds ? { territories: { some: { id: { in: territoryIds } } } } : {}),
+          ...(territoryIds ? territoryMembershipFilter(territoryIds) : {}),
         },
         include: {
           user: { select: { isActive: true } },
-          territories: { select: { name: true } },
+          territories: { select: { id: true, name: true } },
+          assignedTerritories: { select: { id: true, name: true } },
           locationLogs: { orderBy: { recordedAt: "desc" }, take: 1 },
           visits: {
             where: {
@@ -389,7 +394,7 @@ const REPORTS = {
       });
 
       return employees.map((emp) => {
-        const territoryName = emp.territories[0]?.name || "Unassigned";
+        const territoryName = mergeEmployeeTerritories(emp)[0]?.name || "Unassigned";
 
         let lat = 0;
         let lng = 0;
@@ -585,7 +590,7 @@ const REPORTS = {
       const visits = await db.visit.findMany({
         where: {
           createdAt: { gte: dateRange.startDate, ...(dateRange.endDate ? { lt: dateRange.endDate } : {}) },
-          ...(territoryIds ? { employee: { territories: { some: { id: { in: territoryIds } } } } } : {}),
+          ...(territoryIds ? { employee: territoryMembershipFilter(territoryIds) } : {}),
         },
         include: {
           employee: { select: { firstName: true, lastName: true } },
@@ -708,7 +713,7 @@ const REPORTS = {
           order: {
             createdAt: { gte: dateRange.startDate, ...(dateRange.endDate ? { lt: dateRange.endDate } : {}) },
             status: OrderStatus.DELIVERED,
-            ...(territoryIds ? { employee: { territories: { some: { id: { in: territoryIds } } } } } : {}),
+            ...(territoryIds ? { employee: territoryMembershipFilter(territoryIds) } : {}),
           },
         },
         select: {
@@ -791,7 +796,7 @@ const REPORTS = {
         where: {
           createdAt: { gte: dateRange.startDate, ...(dateRange.endDate ? { lt: dateRange.endDate } : {}) },
           status: ExpenseStatus.APPROVED,
-          ...(territoryIds ? { employee: { territories: { some: { id: { in: territoryIds } } } } } : {}),
+          ...(territoryIds ? { employee: territoryMembershipFilter(territoryIds) } : {}),
         },
         _sum: { amount: true },
       });
@@ -807,11 +812,12 @@ const REPORTS = {
       const employees = await db.employee.findMany({
         where: {
           user: { role: Role.MR, isActive: true },
-          ...(territoryIds ? { territories: { some: { id: { in: territoryIds } } } } : {}),
+          ...(territoryIds ? territoryMembershipFilter(territoryIds) : {}),
         },
         include: {
           user: { select: { id: true } },
-          territories: { select: { name: true } },
+          territories: { select: { id: true, name: true } },
+          assignedTerritories: { select: { id: true, name: true } },
           orders: {
             where: {
               createdAt: { gte: dateRange.startDate, ...(dateRange.endDate ? { lt: dateRange.endDate } : {}) },
@@ -852,7 +858,7 @@ const REPORTS = {
 
         return {
           mrName: `${emp.firstName} ${emp.lastName}`,
-          territory: emp.territories[0]?.name || "Unassigned",
+          territory: mergeEmployeeTerritories(emp)[0]?.name || "Unassigned",
           salesValue: totalSales,
           profit: totalProfit,
           expenses: totalExpenses,
@@ -1027,7 +1033,7 @@ const REPORTS = {
         by: ["employeeId"],
         where: {
           createdAt: { gte: dateRange.startDate, ...(dateRange.endDate ? { lt: dateRange.endDate } : {}) },
-          ...(territoryIds ? { employee: { territories: { some: { id: { in: territoryIds } } } } } : {}),
+          ...(territoryIds ? { employee: territoryMembershipFilter(territoryIds) } : {}),
         },
         _count: { _all: true },
       });
@@ -1054,10 +1060,11 @@ const REPORTS = {
       const employees = await db.employee.findMany({
         where: {
           user: { role: Role.MR, isActive: true },
-          ...(territoryIds ? { territories: { some: { id: { in: territoryIds } } } } : {}),
+          ...(territoryIds ? territoryMembershipFilter(territoryIds) : {}),
         },
         include: {
-          territories: { select: { name: true } },
+          territories: { select: { id: true, name: true } },
+          assignedTerritories: { select: { id: true, name: true } },
           tourPlans: {
             where: { createdAt: { gte: dateRange.startDate } },
             include: { days: true },
@@ -1078,7 +1085,7 @@ const REPORTS = {
 
         return {
           mr: `${emp.firstName} ${emp.lastName}`,
-          territory: emp.territories[0]?.name || "General",
+          territory: mergeEmployeeTerritories(emp)[0]?.name || "General",
           plannedDays: plannedDaysCount || 22,
           actualVisits: actualVisitsCount,
           planStatus: approvalStatus,
@@ -1094,7 +1101,7 @@ const REPORTS = {
     description: "Allocated sample inventory versus doctor distributions and field balances.",
     run: async (territoryIds: string[] | null) => {
       const sampleInventories = await db.sampleInventory.findMany({
-        where: territoryIds ? { employee: { territories: { some: { id: { in: territoryIds } } } } } : undefined,
+        where: territoryIds ? { employee: territoryMembershipFilter(territoryIds) } : undefined,
         include: {
           product: { select: { name: true, sku: true, ptr: true } },
           employee: { select: { firstName: true, lastName: true } },
@@ -1182,7 +1189,7 @@ const REPORTS = {
       const invoices = await db.invoice.findMany({
         where: {
           createdAt: { gte: dateRange.startDate, ...(dateRange.endDate ? { lt: dateRange.endDate } : {}) },
-          ...(territoryIds ? { order: { employee: { territories: { some: { id: { in: territoryIds } } } } } } : {}),
+          ...(territoryIds ? { order: { employee: territoryMembershipFilter(territoryIds) } } : {}),
         },
         include: {
           order: {
@@ -1228,7 +1235,7 @@ const REPORTS = {
       const expenses = await db.expense.findMany({
         where: {
           createdAt: { gte: dateRange.startDate, ...(dateRange.endDate ? { lt: dateRange.endDate } : {}) },
-          ...(territoryIds ? { employee: { territories: { some: { id: { in: territoryIds } } } } } : {}),
+          ...(territoryIds ? { employee: territoryMembershipFilter(territoryIds) } : {}),
         },
         include: { employee: { select: { firstName: true, lastName: true } } },
       });
@@ -1255,7 +1262,7 @@ const REPORTS = {
           status: {
             in: [ExpenseStatus.PENDING_ASM, ExpenseStatus.PENDING_RM, ExpenseStatus.PENDING_FINANCE],
           },
-          ...(territoryIds ? { employee: { territories: { some: { id: { in: territoryIds } } } } } : {}),
+          ...(territoryIds ? { employee: territoryMembershipFilter(territoryIds) } : {}),
         },
         include: { employee: { select: { firstName: true, lastName: true } } },
         orderBy: { createdAt: "asc" },
@@ -1334,7 +1341,7 @@ const REPORTS = {
     description: "Employee curriculum progress, quiz assessments, and completion rates.",
     run: async (territoryIds: string[] | null) => {
       const enrollments = await db.lMSEnrollment.findMany({
-        where: territoryIds ? { employee: { territories: { some: { id: { in: territoryIds } } } } } : undefined,
+        where: territoryIds ? { employee: territoryMembershipFilter(territoryIds) } : undefined,
         include: {
           employee: { select: { firstName: true, lastName: true } },
           course: { select: { title: true } },

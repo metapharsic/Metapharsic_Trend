@@ -9,6 +9,7 @@ import { startOfUtcDay, startOfUtcMonth, addUtcDays } from "@/lib/date";
 import { outstandingBalance, creditStatus } from "@/lib/credit";
 import { RULE_THRESHOLDS } from "@/lib/notifications";
 import { CacheService } from "./cache.service";
+import { mergeEmployeeTerritories } from "@/lib/team-scope";
 
 export class DashboardService {
   /**
@@ -618,7 +619,8 @@ export class DashboardService {
         ...(managerId ? { managerId } : {}),
       },
       include: {
-        territories: { select: { name: true } },
+        territories: { select: { id: true, name: true } },
+        assignedTerritories: { select: { id: true, name: true } },
       },
       orderBy: { firstName: "asc" },
     });
@@ -668,7 +670,7 @@ export class DashboardService {
         return {
           employeeId: mr.id,
           employeeName: `${mr.firstName} ${mr.lastName}`,
-          territoryName: mr.territories[0]?.name ?? "Unassigned",
+          territoryName: mergeEmployeeTerritories(mr)[0]?.name ?? "Unassigned",
           sales: {
             target,
             achieved: achievedToday,

@@ -34,6 +34,9 @@ interface Territory {
   employeeId: string | null;
   employee?: any;
   employees?: Employee[];
+  doctors?: { id: string; fullName: string }[];
+  chemists?: { id: string; name: string }[];
+  distributors?: { id: string; name: string }[];
 }
 
 interface Node {
@@ -240,27 +243,79 @@ export default function TerritoriesDashboard() {
             <p className="text-slate-400 text-center py-10 text-sm">No territories configured in the database.</p>
           ) : (
             territories.map((t) => {
-              let mgrLabel = "Vacant";
+              const repMap = new Map<string, { id: string; firstName: string; lastName: string; role?: string }>();
               if (t.employee) {
-                mgrLabel = `${t.employee.firstName} ${t.employee.lastName} (MR)`;
-                if (t.employee.manager) {
-                  mgrLabel += ` | ASM: ${t.employee.manager.firstName} ${t.employee.manager.lastName}`;
+                repMap.set(t.employee.id, {
+                  id: t.employee.id,
+                  firstName: t.employee.firstName,
+                  lastName: t.employee.lastName,
+                  role: t.employee.user?.role || "MR",
+                });
+              }
+              for (const emp of t.employees ?? []) {
+                if (emp?.id && !repMap.has(emp.id)) {
+                  repMap.set(emp.id, {
+                    id: emp.id,
+                    firstName: emp.firstName,
+                    lastName: emp.lastName,
+                    role: emp.user?.role || "MR",
+                  });
                 }
               }
+              const assignedReps = Array.from(repMap.values());
+              const asmName = t.employee?.manager
+                ? `${t.employee.manager.firstName} ${t.employee.manager.lastName}`.trim()
+                : null;
+              const drCount = t.doctors?.length ?? 0;
+              const chCount = t.chemists?.length ?? 0;
+              const distCount = t.distributors?.length ?? 0;
+
               return (
                 <div key={t.id} className="border border-slate-100 rounded-xl overflow-hidden bg-white">
-                  <div className="bg-slate-50/50 p-4 flex items-center justify-between hover:bg-slate-100 transition-colors">
-                    <div className="flex items-center gap-3">
-                      <MapPin size={18} className="text-blue-500" />
-                      <div>
-                        <span className="font-semibold text-slate-900 text-sm">{t.name}</span>
+                  <div className="bg-slate-50/50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-100 transition-colors">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <MapPin size={18} className="text-blue-500 mt-0.5 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-slate-900 text-sm">{t.name}</span>
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                            {drCount} Dr · {chCount} Ch
+                          </span>
+                          <span
+                            className={`inline-flex items-center text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
+                              distCount === 0
+                                ? "bg-amber-50 text-amber-800 border-amber-200"
+                                : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            }`}
+                          >
+                            {distCount} Dist
+                          </span>
+                        </div>
                         <p className="text-xs text-slate-500 mt-0.5">Zone: {t.zone} | Region: {t.region}</p>
                       </div>
                     </div>
-                    <div className="flex items-center gap-6">
-                      <span className={`text-xs font-semibold ${mgrLabel.includes("Vacant") ? "text-red-500" : "text-slate-600"}`}>
-                        {mgrLabel}
-                      </span>
+                    <div className="flex flex-wrap items-center gap-4">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {assignedReps.length === 0 ? (
+                          <span className="text-xs font-semibold text-red-500">Vacant</span>
+                        ) : (
+                          <>
+                            {assignedReps.map((rep) => (
+                              <span
+                                key={rep.id}
+                                className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-md bg-blue-50 text-blue-800 border border-blue-100"
+                              >
+                                {rep.firstName} {rep.lastName} ({rep.role || "MR"})
+                              </span>
+                            ))}
+                            {asmName && (
+                              <span className="text-xs text-slate-500 font-medium">
+                                ASM: {asmName}
+                              </span>
+                            )}
+                          </>
+                        )}
+                      </div>
                       <div className="flex items-center gap-1">
                         <button
                           onClick={() => {

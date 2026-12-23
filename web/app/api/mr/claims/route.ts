@@ -2,6 +2,7 @@ import { db } from "@/lib/db";
 import { Role, ClaimStatus } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
 import { ok, created, badRequest, notFound, unauthorized, forbidden, apiError } from "@/lib/api-response";
+import { mergeEmployeeTerritories } from "@/lib/team-scope";
 import { z } from "zod";
 
 const CreateClaimSchema = z.object({
@@ -30,13 +31,19 @@ async function createClaim(req: AuthedRequest) {
 
     let employee = await db.employee.findUnique({
       where: { userId: req.user.sub },
-      include: { territories: { select: { id: true } } },
+      include: {
+        territories: { select: { id: true } },
+        assignedTerritories: { select: { id: true } },
+      },
     });
 
     if (!employee && isManager) {
       // If manager has no direct employee record, assign to first active manager employee or fallback
       employee = await db.employee.findFirst({
-        include: { territories: { select: { id: true } } },
+        include: {
+          territories: { select: { id: true } },
+          assignedTerritories: { select: { id: true } },
+        },
       });
     }
 
@@ -52,7 +59,7 @@ async function createClaim(req: AuthedRequest) {
     });
     if (!chemist) return notFound("Chemist not found");
 
-    const ownTerritoryIds = employee.territories.map((t) => t.id);
+    const ownTerritoryIds = mergeEmployeeTerritories(employee).map((t) => t.id);
     if (!isManager && ownTerritoryIds.length > 0 && !ownTerritoryIds.includes(chemist.territoryId)) {
       return badRequest("You may only raise claims for chemists in your own assigned territories");
     }

@@ -2,6 +2,7 @@ import { db } from "@/lib/db";
 import { Role, TourPlanStatus } from "@prisma/client";
 import { startOfUtcDay, startOfUtcMonth, addUtcDays } from "@/lib/date";
 import { parseCollectionPlanMarker, type TourEntityCollectionPlan } from "@/lib/tour-collection";
+import { mergeEmployeeTerritories } from "@/lib/team-scope";
 
 export interface AgentTelemetry {
   name: string;
@@ -118,7 +119,7 @@ export class TourPlanAgentsService {
 
     const employee = await client.employee.findUnique({
       where: { id: params.employeeId },
-      include: { territories: true },
+      include: { territories: true, assignedTerritories: true },
     });
 
     if (!employee) {
@@ -148,7 +149,7 @@ export class TourPlanAgentsService {
     }
 
     // Determine territories to use
-    let territories = employee.territories;
+    let territories = mergeEmployeeTerritories(employee);
     if (!territories || territories.length === 0) {
       // Fallback to active territories in database
       territories = await client.territory.findMany({ take: 10 });
@@ -308,6 +309,7 @@ export class TourPlanAgentsService {
             firstName: true,
             lastName: true,
             territories: { select: { id: true, name: true } },
+            assignedTerritories: { select: { id: true, name: true } },
           },
         },
         days: {
@@ -468,11 +470,12 @@ export class TourPlanAgentsService {
       };
     });
 
-    const empTerritories = plan.employee.territories?.map((t: any) => t.name) ?? [];
+    const mergedEmpTerritories = mergeEmployeeTerritories(plan.employee);
+    const empTerritories = mergedEmpTerritories.map((t: any) => t.name);
     const dayTerritoryNames = Array.from(new Set(dayEntries.map((d) => d.territoryName).filter(Boolean)));
     const allTerritories = Array.from(new Set([...empTerritories, ...dayTerritoryNames]));
     const primaryTerritoryName = empTerritories[0] || dayTerritoryNames[0] || "General Territory";
-    const primaryTerritoryId = plan.employee.territories?.[0]?.id || dayEntries[0]?.territoryId || "";
+    const primaryTerritoryId = mergedEmpTerritories[0]?.id || dayEntries[0]?.territoryId || "";
 
     const totalDaysPlanned = dayEntries.length;
     const totalDoctorCalls = dayEntries.filter((d) => d.entityType !== "CHEMIST" && d.plannedDoctorId).length;

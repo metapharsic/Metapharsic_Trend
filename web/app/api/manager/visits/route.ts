@@ -2,6 +2,7 @@ import { db } from "@/lib/db";
 import { NextRequest } from "next/server";
 import { Role } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
+import { territoryMembershipFilter } from "@/lib/team-scope";
 import { ok, apiError } from "@/lib/api-response";
 import { PaginationSchema } from "@/lib/validators";
 import { photoUrl } from "@/lib/upload";
@@ -36,7 +37,7 @@ async function handler(req: AuthedRequest) {
       ...(employeeId ? { employeeId } : {}),
       ...(doctorId ? { doctorId } : {}),
       ...(chemistId ? { chemistId } : {}),
-      ...(territoryId ? { employee: { territories: { some: { id: territoryId } } } } : {}),
+      ...(territoryId ? { employee: territoryMembershipFilter([territoryId]) } : {}),
       ...(anomalyFlag !== null ? { anomalyFlag: anomalyFlag === "true" } : {}),
       ...(receptiveness ? { receptiveness } : {}),
       ...(startDate || endDate

@@ -4,6 +4,8 @@ import { withAuth, AuthedRequest } from "@/lib/with-auth";
 import { ok, badRequest, conflict, apiError } from "@/lib/api-response";
 import { z } from "zod";
 import bcrypt from "bcrypt";
+import { mergeEmployeeTerritories } from "@/lib/team-scope";
+import { UserProvisioningAgentsService } from "@/services/user-provisioning-agents.service";
 
 const CreateUserSchema = z.object({
   email: z.string().email(),
@@ -59,13 +61,25 @@ async function getUsers(req: AuthedRequest) {
             assignedTasks: true,
             manager: { select: { id: true, firstName: true, lastName: true, user: { select: { role: true } } } },
             territories: { select: { id: true, name: true, region: true, zone: true } },
+            assignedTerritories: { select: { id: true, name: true, region: true, zone: true } },
           },
         },
       },
       orderBy: [{ role: "asc" }, { createdAt: "desc" }],
     });
 
-    return ok({ users });
+    const normalizedUsers = users.map((u) => {
+      if (!u.employee) return u;
+      return {
+        ...u,
+        employee: {
+          ...u.employee,
+          territories: mergeEmployeeTerritories(u.employee),
+        },
+      };
+    });
+
+    return ok({ users: normalizedUsers });
   } catch (err) {
     console.error("[GET /api/users]", err);
     return apiError("INTERNAL_SERVER_ERROR", "Failed to fetch users", 500);
@@ -82,34 +96,68 @@ async function createUser(req: AuthedRequest) {
 
     const passwordHash = await bcrypt.hash(password, 12);
 
-    const user = await db.user.create({
-      data: {
-        email,
-        passwordHash,
-        role,
-        isActive: true,
-        ...(role !== Role.DOCTOR && role !== Role.DISTRIBUTOR
-          ? {
-              employee: {
-                create: {
-                  firstName,
-                  lastName,
-                  phone,
-                  ...(managerId ? { managerId } : {}),
-                  ...(territoryIds && territoryIds.length > 0
-                    ? { territories: { connect: territoryIds.map((id) => ({ id })) } }
-                    : {}),
+    const user = await db.$transaction(async (tx) => {
+      const created = await tx.user.create({
+        data: {
+          email,
+          passwordHash,
+          role,
+          isActive: true,
+          ...(role !== Role.DOCTOR && role !== Role.DISTRIBUTOR
+            ? {
+                employee: {
+                  create: {
+                    firstName,
+                    lastName,
+                    phone,
+                    ...(managerId ? { managerId } : {}),
+                  },
                 },
-              },
-            }
-          : {}),
-      },
-      include: {
-        employee: { select: { id: true, firstName: true, lastName: true, phone: true, territories: { select: { id: true, name: true } } } },
-      },
+              }
+            : {}),
+        },
+        include: {
+          employee: { select: { id: true, firstName: true, lastName: true, phone: true } },
+        },
+      });
+
+      if (created.employee && territoryIds && territoryIds.length > 0) {
+        await UserProvisioningAgentsService.alignEmployeeTerritories(
+          created.employee.id,
+          territoryIds,
+          tx
+        );
+      }
+
+      return tx.user.findUnique({
+        where: { id: created.id },
+        include: {
+          employee: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              phone: true,
+              territories: { select: { id: true, name: true } },
+              assignedTerritories: { select: { id: true, name: true } },
+            },
+          },
+        },
+      });
     });
 
-    return ok({ user });
+    const normalizedUser =
+      user && user.employee
+        ? {
+            ...user,
+            employee: {
+              ...user.employee,
+              territories: mergeEmployeeTerritories(user.employee),
+            },
+          }
+        : user;
+
+    return ok({ user: normalizedUser });
   } catch (err: any) {
     if (err?.code === "P2002") return conflict("A user with this email already exists");
     console.error("[POST /api/users]", err);

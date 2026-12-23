@@ -5,6 +5,7 @@ import {
   TourPlanStatus,
 } from "@prisma/client";
 import { resolveTeam, membersWithRole } from "@/lib/hierarchy";
+import { mergeEmployeeTerritories, territoryMembershipFilter } from "@/lib/team-scope";
 import {
   aggregateTeamCommandData,
   resolveTeamCommandPeriod,
@@ -207,7 +208,7 @@ export async function getTeamCommandSnapshot(
       ...(allowedMrIdSet ? { id: { in: [...allowedMrIdSet] } } : {}),
       ...(requestedEmployeeIds ? { id: { in: requestedEmployeeIds } } : {}),
       ...(effectiveTerritoryIds.length > 0
-        ? { territories: { some: { id: { in: effectiveTerritoryIds } } } }
+        ? territoryMembershipFilter(effectiveTerritoryIds)
         : {}),
     },
     select: {
@@ -234,6 +235,10 @@ export async function getTeamCommandSnapshot(
         select: { id: true, name: true, region: true, zone: true },
         orderBy: { name: "asc" },
       },
+      assignedTerritories: {
+        select: { id: true, name: true, region: true, zone: true },
+        orderBy: { name: "asc" },
+      },
     },
     orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
   });
@@ -244,7 +249,13 @@ export async function getTeamCommandSnapshot(
         ? {
             OR: [
               { employeeId: { in: [...allowedMrIdSet] } },
-              ...(callerEmployee ? [{ employeeId: callerEmployee.id }] : []),
+              { employees: { some: { id: { in: [...allowedMrIdSet] } } } },
+              ...(callerEmployee
+                ? [
+                    { employeeId: callerEmployee.id },
+                    { employees: { some: { id: callerEmployee.id } } },
+                  ]
+                : []),
             ],
           }
         : undefined,
@@ -264,7 +275,7 @@ export async function getTeamCommandSnapshot(
     isActive: emp.user.isActive,
     lockedAt: emp.user.lockedAt,
     lockedReason: emp.user.lockedReason,
-    territories: emp.territories,
+    territories: mergeEmployeeTerritories(emp),
   }));
 
   const employeeIds = employees.map((e) => e.id);

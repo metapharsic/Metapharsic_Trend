@@ -99,6 +99,7 @@ interface Entity {
   id: string;
   name: string;
   address?: string | null;
+  territoryId?: string | null;
   territoryName?: string | null;
   mobile?: string | null;
   contactPerson?: string | null;
@@ -3836,6 +3837,7 @@ function NewOrderModal({
 }) {
   const [chemists, setChemists] = useState<Entity[]>([]);
   const [distributors, setDistributors] = useState<Entity[]>([]);
+  const [assignedTerritoryIds, setAssignedTerritoryIds] = useState<string[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [activeSchemes, setActiveSchemes] = useState<ActiveScheme[]>([]);
   const [chemistCredit, setChemistCredit] = useState<ChemistCreditInfo | null>(null);
@@ -3859,67 +3861,89 @@ function NewOrderModal({
   const [chemistSearch, setChemistSearch] = useState("");
   const [chemistDropdownOpen, setChemistDropdownOpen] = useState(false);
 
+  const assignedTerritorySet = useMemo(
+    () => new Set(assignedTerritoryIds),
+    [assignedTerritoryIds]
+  );
+
+  const sortedChemists = useMemo(() => {
+    return [...chemists].sort((a, b) => {
+      const aAssigned = a.territoryId && assignedTerritorySet.has(a.territoryId) ? 0 : 1;
+      const bAssigned = b.territoryId && assignedTerritorySet.has(b.territoryId) ? 0 : 1;
+      if (aAssigned !== bAssigned) return aAssigned - bAssigned;
+      return a.name.localeCompare(b.name);
+    });
+  }, [chemists, assignedTerritorySet]);
+
+  const selectedChemist = useMemo(
+    () => chemists.find((c) => c.id === chemistId) ?? null,
+    [chemists, chemistId]
+  );
+
+  const matchingTerritoryDistributors = useMemo(() => {
+    if (!selectedChemist?.territoryId) return [];
+    return distributors.filter((d) => d.territoryId === selectedChemist.territoryId);
+  }, [distributors, selectedChemist]);
+
+  const sortedDistributors = useMemo(() => {
+    const chemistTerritoryId = selectedChemist?.territoryId ?? null;
+    return [...distributors].sort((a, b) => {
+      const aMatch = chemistTerritoryId && a.territoryId === chemistTerritoryId ? 0 : 1;
+      const bMatch = chemistTerritoryId && b.territoryId === chemistTerritoryId ? 0 : 1;
+      if (aMatch !== bMatch) return aMatch - bMatch;
+      const aAssigned = a.territoryId && assignedTerritorySet.has(a.territoryId) ? 0 : 1;
+      const bAssigned = b.territoryId && assignedTerritorySet.has(b.territoryId) ? 0 : 1;
+      if (aAssigned !== bAssigned) return aAssigned - bAssigned;
+      return a.name.localeCompare(b.name);
+    });
+  }, [distributors, selectedChemist, assignedTerritorySet]);
+
   const selectChemist = (c: Entity) => {
     setChemistId(c.id);
     setChemistDropdownOpen(false);
     setChemistSearch("");
     setDoctorId("");
+    if (c.territoryId) {
+      const matching = distributors.find((d) => d.territoryId === c.territoryId);
+      if (matching) {
+        setDistributorId(matching.id);
+      }
+    }
   };
 
   useEffect(() => {
     apiClient
-      .get("/api/manager/entities", { params: { type: "CHEMIST", limit: 300 } })
+      .get("/api/mr/territories")
+      .then((res) => {
+        const assigned: { id: string }[] = res.data?.data?.assignedTerritories ?? [];
+        setAssignedTerritoryIds(assigned.map((t) => t.id));
+      })
+      .catch(() => {});
+
+    apiClient
+      .get("/api/manager/entities", { params: { type: "CHEMIST", limit: 500 } })
       .then((res) => {
         const ents = res.data?.data?.entities || [];
         if (ents.length > 0) setChemists(ents);
         else {
           apiClient
-            .get("/api/mr/entities", { params: { type: "CHEMIST", limit: 200 } })
+            .get("/api/mr/entities", { params: { type: "CHEMIST", limit: 500 } })
             .then((r2) => setChemists(r2.data?.data?.entities || []));
         }
       })
       .catch(() => {
         apiClient
-          .get("/api/mr/entities", { params: { type: "CHEMIST", limit: 200 } })
+          .get("/api/mr/entities", { params: { type: "CHEMIST", limit: 500 } })
           .then((r2) => setChemists(r2.data?.data?.entities || []))
           .catch((err) => console.error("Failed to load chemists:", err));
       });
 
     apiClient
-      .get("/api/mr/territories")
-      .then(async (res) => {
-        const territories: { id: string }[] = res.data?.data?.territories ?? [];
-        const merged = new Map<string, Entity>();
-        if (territories.length > 0) {
-          const results = await Promise.all(
-            territories.map((t) =>
-              apiClient
-                .get("/api/manager/entities", { params: { type: "DISTRIBUTOR", territoryId: t.id, limit: 200 } })
-                .catch(() => null)
-            )
-          );
-          for (const r of results) {
-            if (r?.data?.data?.entities) {
-              for (const d of r.data.data.entities as Entity[]) merged.set(d.id, d);
-            }
-          }
-        }
-        if (merged.size === 0) {
-          const allRes = await apiClient
-            .get("/api/manager/entities", { params: { type: "DISTRIBUTOR", limit: 200 } })
-            .catch(() => null);
-          if (allRes?.data?.data?.entities) {
-            for (const d of allRes.data.data.entities as Entity[]) merged.set(d.id, d);
-          }
-        }
-        setDistributors(Array.from(merged.values()));
+      .get("/api/manager/entities", { params: { type: "DISTRIBUTOR", limit: 500 } })
+      .then((res) => {
+        setDistributors(res.data?.data?.entities || []);
       })
-      .catch(async () => {
-        const allRes = await apiClient
-          .get("/api/manager/entities", { params: { type: "DISTRIBUTOR", limit: 200 } })
-          .catch(() => null);
-        if (allRes?.data?.data?.entities) setDistributors(allRes.data.data.entities);
-      });
+      .catch((err) => console.error("Failed to load distributors:", err));
 
     apiClient
       .get("/api/orders/booking-context")
@@ -4066,7 +4090,6 @@ function NewOrderModal({
             </div>
 
             {(() => {
-              const selectedChemist = chemists.find((c) => c.id === chemistId);
               if (selectedChemist && !chemistDropdownOpen) {
                 return (
                   <div
@@ -4079,9 +4102,16 @@ function NewOrderModal({
                       </div>
                       <div className="min-w-0 text-left">
                         <p className="font-bold text-slate-900 text-sm truncate">{selectedChemist.name}</p>
-                        <p className="text-xs text-slate-500 truncate">
-                          {selectedChemist.address || selectedChemist.territoryName || "Retail Partner"}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                          {selectedChemist.address && (
+                            <span className="text-xs text-slate-500 truncate">{selectedChemist.address}</span>
+                          )}
+                          {selectedChemist.territoryName && selectedChemist.territoryName !== "—" && (
+                            <span className="inline-flex items-center text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                              {selectedChemist.territoryName}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
                     <button
@@ -4101,7 +4131,7 @@ function NewOrderModal({
                 );
               }
 
-              const filteredChemists = chemists.filter((c) => {
+              const filteredChemists = sortedChemists.filter((c) => {
                 if (!chemistSearch.trim()) return true;
                 const q = chemistSearch.toLowerCase();
                 return (
@@ -4156,24 +4186,42 @@ function NewOrderModal({
                           {chemists.length === 0 ? "No chemists in your territory" : `No chemists matching "${chemistSearch}"`}
                         </div>
                       ) : (
-                        filteredChemists.map((c) => (
-                          <div
-                            key={c.id}
-                            onClick={() => selectChemist(c)}
-                            className={`p-2.5 cursor-pointer hover:bg-emerald-50/70 transition flex items-center justify-between text-left ${
-                              c.id === chemistId ? "bg-emerald-50 font-semibold" : ""
-                            }`}
-                          >
-                            <div className="min-w-0 pr-2">
-                              <p className="text-sm text-slate-900 font-medium truncate">{c.name}</p>
-                              <p className="text-xs text-slate-500 truncate">
-                                {c.address || c.territoryName || "Retail Chemist"}
-                                {c.mobile ? ` · ${c.mobile}` : ""}
-                              </p>
+                        filteredChemists.map((c) => {
+                          const isAssignedTerritory = Boolean(
+                            c.territoryId && assignedTerritorySet.has(c.territoryId)
+                          );
+                          return (
+                            <div
+                              key={c.id}
+                              onClick={() => selectChemist(c)}
+                              className={`p-2.5 cursor-pointer hover:bg-emerald-50/70 transition flex items-center justify-between text-left ${
+                                c.id === chemistId ? "bg-emerald-50 font-semibold" : ""
+                              }`}
+                            >
+                              <div className="min-w-0 pr-2">
+                                <p className="text-sm text-slate-900 font-medium truncate">{c.name}</p>
+                                <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                                  {c.territoryName && c.territoryName !== "—" && (
+                                    <span
+                                      className={`inline-flex items-center text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                                        isAssignedTerritory
+                                          ? "bg-emerald-100 text-emerald-800"
+                                          : "bg-slate-100 text-slate-600"
+                                      }`}
+                                    >
+                                      {c.territoryName}
+                                    </span>
+                                  )}
+                                  <span className="text-xs text-slate-500 truncate">
+                                    {c.address || "Retail Chemist"}
+                                    {c.mobile ? ` · ${c.mobile}` : ""}
+                                  </span>
+                                </div>
+                              </div>
+                              {c.id === chemistId && <Check size={16} className="text-emerald-600 shrink-0" />}
                             </div>
-                            {c.id === chemistId && <Check size={16} className="text-emerald-600 shrink-0" />}
-                          </div>
-                        ))
+                          );
+                        })
                       )}
                     </div>
                   )}
@@ -4189,16 +4237,25 @@ function NewOrderModal({
               value={distributorId}
               onChange={(e) => setDistributorId(e.target.value)}
               placeholder="Select distributor"
-              searchPlaceholder="Search distributor name…"
+              searchPlaceholder="Search distributor name or territory…"
               allowClear
             >
               <option value="">Select distributor</option>
-              {distributors.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
-              ))}
+              {sortedDistributors.map((d) => {
+                const terrLabel =
+                  d.territoryName && d.territoryName !== "—" ? ` — ${d.territoryName}` : "";
+                return (
+                  <option key={d.id} value={d.id}>
+                    {`${d.name}${terrLabel}`}
+                  </option>
+                );
+              })}
             </SearchableSelect>
+            {selectedChemist && matchingTerritoryDistributors.length === 0 && (
+              <p className="mt-1.5 text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                No distributor is linked to {selectedChemist.territoryName && selectedChemist.territoryName !== "—" ? selectedChemist.territoryName : "this territory"} yet — showing all {distributors.length} distributors.
+              </p>
+            )}
           </div>
         </div>
 

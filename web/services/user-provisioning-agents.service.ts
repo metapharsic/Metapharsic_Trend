@@ -2,6 +2,7 @@ import { db } from "@/lib/db";
 import { Role, Prisma } from "@prisma/client";
 import bcrypt from "bcrypt";
 import { getEligibleManagerRoles } from "@/lib/roles-responsibilities";
+import { mergeEmployeeTerritories } from "@/lib/team-scope";
 
 export interface UserAuditAnomaly {
   userId: string;
@@ -59,6 +60,7 @@ export class UserProvisioningAgentsService {
             include: {
               manager: { include: { user: { select: { role: true } } } },
               territories: true,
+              assignedTerritories: true,
             },
           },
         },
@@ -66,6 +68,7 @@ export class UserProvisioningAgentsService {
       db.territory.findMany({
         include: {
           employee: { select: { id: true, firstName: true, lastName: true } },
+          employees: { select: { id: true, firstName: true, lastName: true } },
         },
       }),
     ]);
@@ -99,8 +102,13 @@ export class UserProvisioningAgentsService {
         }
       }
 
-      // 3. Active MR without any assigned territories
-      if (u.isActive && u.role === Role.MR && u.employee && (!u.employee.territories || u.employee.territories.length === 0)) {
+      // 3. Active MR without any assigned territories (legacy primary or M:N shared)
+      if (
+        u.isActive &&
+        u.role === Role.MR &&
+        u.employee &&
+        mergeEmployeeTerritories(u.employee).length === 0
+      ) {
         anomalies.push({
           userId: u.id,
           email: u.email,
@@ -111,7 +119,9 @@ export class UserProvisioningAgentsService {
       }
     }
 
-    const assignedTerritoriesCount = territories.filter((t) => t.employeeId !== null).length;
+    const assignedTerritoriesCount = territories.filter(
+      (t) => t.employeeId !== null || t.employees.length > 0
+    ).length;
     const unassignedTerritoriesCount = territories.length - assignedTerritoriesCount;
 
     // Calculate organizational health score (100 - penalties)
@@ -141,43 +151,72 @@ export class UserProvisioningAgentsService {
   // AGENT 2: TERRITORY ALIGNMENT AGENT
   // ───────────────────────────────────────────────────────────────────────────
   /**
-   * Synchronizes territory ownership for an employee:
-   * Sets employeeId = targetEmployeeId on selected territoryIds,
-   * and clears employeeId (to null) on any territories previously assigned to this employee that were removed.
+   * Synchronizes territory memberships for an employee WITHOUT stealing another
+   * employee's primary Territory.employeeId ownership:
+   * - Updates M:N `Employee.assignedTerritories` to match `selectedTerritoryIds`.
+   * - Only sets `Territory.employeeId` when a selected territory is currently unowned (null).
+   * - On territories removed from this employee, promotes another assigned member (or null)
+   *   only if this employee was the primary `employeeId`.
    */
   static async alignEmployeeTerritories(
     employeeId: string,
     selectedTerritoryIds: string[],
     prismaTx: Prisma.TransactionClient | typeof db = db
   ): Promise<{ assignedCount: number; unassignedCount: number }> {
-    // 1. Unassign territories previously assigned to this employee but not in the new list
-    const unassigned = await prismaTx.territory.updateMany({
+    const uniqueSelectedIds = Array.from(new Set(selectedTerritoryIds.filter(Boolean)));
+
+    // 1. Snapshot territories this employee is leaving (before disconnecting M:N)
+    const removedTerritories = await prismaTx.territory.findMany({
       where: {
-        employeeId: employeeId,
-        id: { notIn: selectedTerritoryIds },
+        id: { notIn: uniqueSelectedIds },
+        OR: [
+          { employeeId },
+          { employees: { some: { id: employeeId } } },
+        ],
       },
-      data: {
-        employeeId: null,
+      include: {
+        employees: { select: { id: true } },
       },
     });
 
-    // 2. Assign selected territories to this employee
-    let assignedCount = 0;
-    if (selectedTerritoryIds.length > 0) {
-      const assigned = await prismaTx.territory.updateMany({
+    // 2. Atomically sync M:N shared territory links
+    await prismaTx.employee.update({
+      where: { id: employeeId },
+      data: {
+        assignedTerritories: {
+          set: uniqueSelectedIds.map((id) => ({ id })),
+        },
+      },
+    });
+
+    // 3. Release removed primary FKs safely (promoting another co-assigned MR if present)
+    for (const territory of removedTerritories) {
+      if (territory.employeeId === employeeId) {
+        const nextPrimaryId =
+          territory.employees.find((emp) => emp.id !== employeeId)?.id ?? null;
+        await prismaTx.territory.update({
+          where: { id: territory.id },
+          data: { employeeId: nextPrimaryId },
+        });
+      }
+    }
+
+    // 4. Only claim primary FK for territories that are currently unassigned (never steal)
+    if (uniqueSelectedIds.length > 0) {
+      await prismaTx.territory.updateMany({
         where: {
-          id: { in: selectedTerritoryIds },
+          id: { in: uniqueSelectedIds },
+          employeeId: null,
         },
         data: {
-          employeeId: employeeId,
+          employeeId,
         },
       });
-      assignedCount = assigned.count;
     }
 
     return {
-      assignedCount,
-      unassignedCount: unassigned.count,
+      assignedCount: uniqueSelectedIds.length,
+      unassignedCount: removedTerritories.length,
     };
   }
 
@@ -308,18 +347,27 @@ export class UserProvisioningAgentsService {
         }
       }
 
-      // Return fully hydrated user record
-      return await tx.user.findUnique({
+      // Return fully hydrated user record with merged legacy + M:N territories
+      const result = await tx.user.findUnique({
         where: { id: userId },
         include: {
           employee: {
             include: {
               manager: { select: { id: true, firstName: true, lastName: true, user: { select: { role: true } } } },
               territories: { select: { id: true, name: true, region: true, zone: true } },
+              assignedTerritories: { select: { id: true, name: true, region: true, zone: true } },
             },
           },
         },
       });
+      if (!result?.employee) return result;
+      return {
+        ...result,
+        employee: {
+          ...result.employee,
+          territories: mergeEmployeeTerritories(result.employee),
+        },
+      };
     });
   }
 }

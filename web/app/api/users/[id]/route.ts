@@ -5,6 +5,7 @@ import { ok, badRequest, notFound, forbidden, conflict, apiError } from "@/lib/a
 import { z } from "zod";
 import bcrypt from "bcrypt";
 
+import { mergeEmployeeTerritories } from "@/lib/team-scope";
 import { UserProvisioningAgentsService } from "@/services/user-provisioning-agents.service";
 
 const UpdateUserSchema = z.object({
@@ -59,12 +60,22 @@ async function getUser(req: AuthedRequest, context: { params: Record<string, str
               },
             },
             territories: { select: { id: true, name: true, region: true, zone: true } },
+            assignedTerritories: { select: { id: true, name: true, region: true, zone: true } },
           },
         },
       },
     });
     if (!user) return notFound("User not found");
-    return ok({ user });
+    const normalizedUser = user.employee
+      ? {
+          ...user,
+          employee: {
+            ...user.employee,
+            territories: mergeEmployeeTerritories(user.employee),
+          },
+        }
+      : user;
+    return ok({ user: normalizedUser });
   } catch (err) {
     console.error("[GET /api/users/:id]", err);
     return apiError("INTERNAL_SERVER_ERROR", "Failed to fetch user", 500);

@@ -6,15 +6,19 @@ import { SubmitTourPlanSchema } from "@/lib/validators";
 import { startOfUtcDay, startOfUtcMonth } from "@/lib/date";
 import { TourPlanAgentsService } from "@/services/tour-plan-agents.service";
 import { buildCollectionPlanMarker } from "@/lib/tour-collection";
+import { mergeEmployeeTerritories } from "@/lib/team-scope";
 
 async function submitTourPlan(req: AuthedRequest) {
   try {
     const employee = await db.employee.findUnique({
       where: { userId: req.user.sub },
-      include: { territories: { select: { id: true } } },
+      include: {
+        territories: { select: { id: true } },
+        assignedTerritories: { select: { id: true } },
+      },
     });
     if (!employee) return unauthorized("Employee record not found");
-    const ownTerritoryIds = employee.territories.map((t) => t.id);
+    const ownTerritoryIds = mergeEmployeeTerritories(employee).map((t) => t.id);
 
     const body = await req.json();
     const parsed = SubmitTourPlanSchema.safeParse(body);

@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 import { Role } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
 import { ok, apiError } from "@/lib/api-response";
+import { territoryMembershipFilter } from "@/lib/team-scope";
 
 
 const RATINGS = [
@@ -38,7 +39,7 @@ async function handler(req: AuthedRequest) {
     const baseWhere = {
       receptiveness: { not: null },
       ...(employeeId ? { employeeId } : {}),
-      ...(territoryId ? { employee: { territories: { some: { id: territoryId } } } } : {}),
+      ...(territoryId ? { employee: territoryMembershipFilter([territoryId]) } : {}),
       ...(startDate || endDate
         ? {
             createdAt: {

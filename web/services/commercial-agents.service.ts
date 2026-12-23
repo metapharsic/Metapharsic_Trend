@@ -1,5 +1,6 @@
 import { db } from "@/lib/db";
 import { purchaseProfitFor } from "@/lib/pricing";
+import { mergeEmployeeTerritories } from "@/lib/team-scope";
 import {
   CommercialCalculatorService,
   CommercialSimulationInputs,
@@ -238,7 +239,8 @@ export class CommercialAgentsService {
                 lastName: true,
                 phone: true,
                 user: { select: { role: true } },
-                territories: { select: { name: true }, take: 1 },
+                territories: { select: { id: true, name: true }, take: 1 },
+                assignedTerritories: { select: { id: true, name: true }, take: 1 },
               },
             },
             items: {
@@ -350,7 +352,7 @@ export class CommercialAgentsService {
 
       const chemistName = chemist?.name || inv.partyName || "Unassigned Chemist";
       const chemistAddress = chemist?.address || inv.partyAddress || "Field Secondary";
-      const territoryName = chemist?.territory?.name || emp?.territories?.[0]?.name || "National";
+      const territoryName = chemist?.territory?.name || mergeEmployeeTerritories(emp)[0]?.name || "National";
 
       // Intelligent doctor resolution
       let doctorName = doctor?.fullName;

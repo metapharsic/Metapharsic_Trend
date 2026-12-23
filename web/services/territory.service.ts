@@ -1,4 +1,5 @@
 import { BaseService } from "./base.service";
+import { mergeEmployeeTerritories } from "@/lib/team-scope";
 
 export class TerritoryService extends BaseService {
   /**
@@ -9,10 +10,17 @@ export class TerritoryService extends BaseService {
       // In our schema, Territories are linked to MRs (Employees). 
       const user = await this.db.user.findUnique({
         where: { id: userId },
-        include: { employee: { include: { territories: true } } }
+        include: {
+          employee: {
+            include: {
+              territories: true,
+              assignedTerritories: true,
+            },
+          },
+        },
       });
 
-      return user?.employee?.territories || [];
+      return mergeEmployeeTerritories(user?.employee);
     }, "getTerritoriesByManager");
   }
 

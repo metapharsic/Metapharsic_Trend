@@ -1,5 +1,6 @@
 import { db } from "@/lib/db";
 import { Role } from "@prisma/client";
+import { mergeEmployeeTerritories } from "@/lib/team-scope";
 
 export interface DealOpportunity {
   visitId: string;
@@ -442,7 +443,8 @@ export class DealClosureAgentsService {
             id: true,
             firstName: true,
             lastName: true,
-            territories: { select: { name: true } },
+            territories: { select: { id: true, name: true } },
+            assignedTerritories: { select: { id: true, name: true } },
           },
         },
         samples: {
@@ -496,7 +498,7 @@ export class DealClosureAgentsService {
         v.doctor?.territory?.name ||
         v.chemist?.territory?.name ||
         v.hospital?.territory?.name ||
-        v.employee.territories?.[0]?.name ||
+        mergeEmployeeTerritories(v.employee)[0]?.name ||
         "General";
 
       const mrComments = v.feedback || v.lead?.details || "";

@@ -4,6 +4,7 @@ import { withAuth, AuthedRequest } from "@/lib/with-auth";
 import { ok, unauthorized, apiError, badRequest, forbidden, notFound } from "@/lib/api-response";
 import { startOfUtcDay, addUtcDays } from "@/lib/date";
 import { DealClosureAgentsService } from "@/services/deal-closure-agents.service";
+import { mergeEmployeeTerritories } from "@/lib/team-scope";
 
 type Period = "daily" | "weekly" | "monthly" | "custom" | "all";
 
@@ -68,7 +69,10 @@ async function handler(req: AuthedRequest) {
       // MR user: always smoothly scope to their own employee record
       const currentEmployee = await db.employee.findUnique({
         where: { userId: req.user.sub },
-        include: { territories: { select: { name: true } } },
+        include: {
+          territories: { select: { id: true, name: true } },
+          assignedTerritories: { select: { id: true, name: true } },
+        },
       });
       if (!currentEmployee) return unauthorized("Employee record not found for representative");
 
@@ -82,7 +86,8 @@ async function handler(req: AuthedRequest) {
       }
 
       scopeEmployeeId = currentEmployee.id;
-      const territorySuffix = currentEmployee.territories?.length ? ` (${currentEmployee.territories[0].name})` : "";
+      const currentTerritories = mergeEmployeeTerritories(currentEmployee);
+      const territorySuffix = currentTerritories.length ? ` (${currentTerritories[0].name})` : "";
       employeeLabel = `${currentEmployee.firstName} ${currentEmployee.lastName}${territorySuffix}`;
     } else if (requestedEmployeeId) {
       // Manager user requesting a specific MR
@@ -93,11 +98,15 @@ async function handler(req: AuthedRequest) {
             { userId: requestedEmployeeId },
           ],
         },
-        include: { territories: { select: { name: true } } },
+        include: {
+          territories: { select: { id: true, name: true } },
+          assignedTerritories: { select: { id: true, name: true } },
+        },
       });
       if (!employee) return notFound("Employee not found");
       scopeEmployeeId = employee.id;
-      const territorySuffix = employee.territories?.length ? ` (${employee.territories[0].name})` : "";
+      const empTerritories = mergeEmployeeTerritories(employee);
+      const territorySuffix = empTerritories.length ? ` (${empTerritories[0].name})` : "";
       employeeLabel = `${employee.firstName} ${employee.lastName}${territorySuffix}`;
     }
 
@@ -156,7 +165,8 @@ async function handler(req: AuthedRequest) {
             firstName: true,
             lastName: true,
             phone: true,
-            territories: { select: { name: true } },
+            territories: { select: { id: true, name: true } },
+            assignedTerritories: { select: { id: true, name: true } },
           },
         },
         samples: {
@@ -314,14 +324,17 @@ async function handler(req: AuthedRequest) {
     if (!scopeEmployeeId) {
       const allActiveMrs = await db.employee.findMany({
         where: { user: { isActive: true, role: Role.MR } },
-        include: { territories: { select: { name: true } } },
+        include: {
+          territories: { select: { id: true, name: true } },
+          assignedTerritories: { select: { id: true, name: true } },
+        },
       });
       for (const mr of allActiveMrs) {
         mrMap.set(mr.id, {
           employeeId: mr.id,
           employeeName: `${mr.firstName} ${mr.lastName}`,
           phone: mr.phone,
-          territory: mr.territories?.[0]?.name || "General Territory",
+          territory: mergeEmployeeTerritories(mr)[0]?.name || "General Territory",
           totalCalls: 0,
           doctorCalls: 0,
           chemistCalls: 0,
@@ -340,7 +353,7 @@ async function handler(req: AuthedRequest) {
     for (const v of visits) {
       const empId = v.employeeId;
       const empName = `${v.employee.firstName} ${v.employee.lastName}`;
-      const terrName = v.employee.territories?.[0]?.name || "General Territory";
+      const terrName = mergeEmployeeTerritories(v.employee)[0]?.name || "General Territory";
       const curr = mrMap.get(empId) || {
         employeeId: empId,
         employeeName: empName,
@@ -444,7 +457,7 @@ async function handler(req: AuthedRequest) {
         v.doctor?.territory?.name ??
         v.chemist?.territory?.name ??
         v.hospital?.territory?.name ??
-        v.employee.territories?.[0]?.name ??
+        mergeEmployeeTerritories(v.employee)[0]?.name ??
         "General Territory";
 
       const curr = areaBreakdownMap.get(areaName) || {
@@ -548,7 +561,7 @@ async function handler(req: AuthedRequest) {
           v.doctor?.territory?.name ??
           v.chemist?.territory?.name ??
           v.hospital?.territory?.name ??
-          v.employee.territories?.[0]?.name ??
+          mergeEmployeeTerritories(v.employee)[0]?.name ??
           "General";
 
         const sampleNames = v.samples.map((s) => `${s.product?.name || "Sample"} (${s.quantity})`).join(", ");

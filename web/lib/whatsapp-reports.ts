@@ -1,5 +1,6 @@
 import { db } from "@/lib/db";
 import { startOfUtcDay, addUtcDays } from "@/lib/date";
+import { mergeEmployeeTerritories } from "@/lib/team-scope";
 
 export interface IndividualMrEodData {
   mrId: string;
@@ -271,12 +272,14 @@ export async function compileIndividualMrEodData(employeeId: string, targetDate:
     where: { id: employeeId },
     include: {
       user: { select: { email: true } },
-      territories: { select: { name: true } },
+      territories: { select: { id: true, name: true } },
+      assignedTerritories: { select: { id: true, name: true } },
     },
   });
   if (!mr) return null;
 
-  const territoryName = mr.territories.length > 0 ? mr.territories.map((t) => t.name).join(", ") : "General Territory";
+  const mrTerritories = mergeEmployeeTerritories(mr);
+  const territoryName = mrTerritories.length > 0 ? mrTerritories.map((t) => t.name).join(", ") : "General Territory";
 
   // Date range for current month targets
   const monthStart = new Date(dayStart.getFullYear(), dayStart.getMonth(), 1);
@@ -457,7 +460,8 @@ export async function compileAdminExecutiveDigestData(targetDate: Date = new Dat
     where: { user: { role: "MR", isActive: true } },
     include: {
       user: { select: { email: true } },
-      territories: { select: { name: true } },
+      territories: { select: { id: true, name: true } },
+      assignedTerritories: { select: { id: true, name: true } },
     },
   });
 

@@ -8,6 +8,7 @@ import { computeInvoiceTotals } from "@/lib/gst";
 import { postAutoLedger, reverseAutoLedger, SYSTEM_ACCOUNT_CODES } from "@/lib/ledger";
 import { canTransitionOrder } from "@/lib/order-workflow";
 import { CacheService } from "@/services/cache.service";
+import { mergeEmployeeTerritories } from "@/lib/team-scope";
 
 // Orders are only editable/deletable before dispatch — once SHIPPED or
 // DELIVERED the invoice is a real, physically-fulfilled transaction and
@@ -46,7 +47,10 @@ async function getOrder(
     if (req.user.role === Role.MR) {
       const employee = await db.employee.findUnique({
         where: { userId: req.user.sub },
-        include: { territories: { select: { id: true } } },
+        include: {
+          territories: { select: { id: true } },
+          assignedTerritories: { select: { id: true } },
+        },
       });
       if (!employee) return unauthorized("Employee record not found");
 
@@ -54,7 +58,7 @@ async function getOrder(
       // reassignment shouldn't retroactively lock someone out of their own
       // historical sales. Otherwise, fall back to a territory-membership check.
       const bookedByThisMr = order.employeeId === employee.id;
-      const territoryIds = employee.territories.map((t) => t.id);
+      const territoryIds = mergeEmployeeTerritories(employee).map((t) => t.id);
       const entityTerritoryId = order.chemist?.territoryId ?? order.doctor?.territoryId ?? null;
       const inTerritory = entityTerritoryId !== null && territoryIds.includes(entityTerritoryId);
 
