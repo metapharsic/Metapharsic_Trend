@@ -204,6 +204,7 @@ model Doctor {
   orders                     Order[]
   tourPlanDays               TourPlanDay[]
   ledgers                    EntityLedger[]
+  fixedCallLinks             EntityFixedCallLink[]
   crmProfile                 DoctorCRMProfile?
   prescriptionHistories      PrescriptionHistory[]
   intelligenceScore          Int                   @default(0)
@@ -272,6 +273,7 @@ model Chemist {
   visits        Visit[]
   ledgers       EntityLedger[]
   stockAudits   ChemistStockAudit[]
+  fixedCallLinks EntityFixedCallLink[]
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
 }
@@ -1641,5 +1643,33 @@ model SupplierPayment {
 
   @@index([supplierId, paidAt])
   @@index([purchaseInvoiceId])
+}
+
+model EntityFixedCallLink {
+  id                String    @id @default(uuid())
+  direction         String    // "DOCTOR_TO_CHEMIST" | "CHEMIST_TO_DOCTOR"
+  sourceEntityId    String    // doctorId for DOCTOR_TO_CHEMIST, chemistId for CHEMIST_TO_DOCTOR
+  doctorId          String?
+  doctor            Doctor?   @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  chemistId         String?
+  chemist           Chemist?  @relation(fields: [chemistId], references: [id], onDelete: Cascade)
+  placementType     String?   // "NEAREST_CHEMIST" | "DOCTOR_DESIGNATED_CHEMIST" | "IN_HOUSE"
+  customChemistName String?
+  addedDoctorId     String?
+  addedChemistId    String?
+  addedChemistName  String?
+  changeUsed        Boolean   @default(false)
+  changeAction      String?   // "CHANGED" | "ADDED"
+  fixedAt           DateTime  @default(now())
+  changedAt         DateTime?
+  fixedByEmployeeId String?
+  changedByEmpId    String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@unique([direction, sourceEntityId])
+  @@index([doctorId])
+  @@index([chemistId])
+  @@map("entity_fixed_call_links")
 }
 

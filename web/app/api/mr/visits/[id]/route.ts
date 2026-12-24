@@ -138,10 +138,33 @@ async function deleteHandler(
     await db.$transaction(async (tx) => {
       // Restore sample stock consumed by this visit before removing it.
       for (const sample of visit.samples) {
-        await tx.sampleInventory.updateMany({
+        const restoredSample = await tx.sampleInventory.updateMany({
           where: { employeeId: visit.employeeId, productId: sample.productId },
           data: { quantity: { increment: sample.quantity } },
         });
+        if (restoredSample.count === 0) {
+          const prod = await tx.product.findUnique({
+            where: { id: sample.productId },
+            select: { inventoryScope: true },
+          });
+          if (prod?.inventoryScope === "PCD") {
+            const updatedPcd = await tx.product.update({
+              where: { id: sample.productId },
+              data: { stockQty: { increment: sample.quantity } },
+              select: { stockQty: true },
+            });
+            await tx.inventoryMovement.create({
+              data: {
+                productId: sample.productId,
+                type: "MANUAL_ADJUSTMENT",
+                delta: sample.quantity,
+                quantityAfter: updatedPcd.stockQty,
+                employeeId: visit.employeeId,
+                note: `PCD sample restored from deleted call ${id.slice(0, 8).toUpperCase()}`,
+              },
+            });
+          }
+        }
       }
       await tx.visit.delete({ where: { id } });
     });

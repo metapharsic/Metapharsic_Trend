@@ -132,4 +132,60 @@ describe("MR Complete Call Form & Samples Parity", () => {
     expect(countryCodeCheck.isValid).toBe(true);
     expect(countryCodeCheck.cleanPhone).toBe("9876543210");
   });
+
+  it("includes in-stock PCD medicines in /api/mr/samples?includePcd=true while keeping default COMPANY-only", async () => {
+    const pcdProd = await testDb.product.create({
+      data: {
+        name: "ACROCET-M TAB",
+        sku: `ACRO-${Date.now()}`,
+        inventoryScope: "PCD",
+        price: 736.24,
+        ptr: 866.16,
+        mrp: 1082.7,
+        stockQty: 11,
+        pcdTerm: {
+          create: {
+            pcdRate: 736.24,
+            moqUnits: 100,
+            isMonopolyEligible: true,
+            isActiveForPcd: true,
+          },
+        },
+      },
+    });
+
+    const defaultRes = await readJson(
+      await getSamples(
+        jsonRequest("/api/mr/samples", {
+          method: "GET",
+          token: tokenFor(fx.mrUserId, Role.MR),
+        })
+      )
+    );
+    expect(defaultRes.data.samples.some((s: any) => s.productId === pcdProd.id)).toBe(false);
+
+    const mrWithPcd = await readJson(
+      await getSamples(
+        jsonRequest("/api/mr/samples?includePcd=true", {
+          method: "GET",
+          token: tokenFor(fx.mrUserId, Role.MR),
+        })
+      )
+    );
+    const mrPcdRow = mrWithPcd.data.samples.find((s: any) => s.productId === pcdProd.id);
+    expect(mrPcdRow).toBeDefined();
+    expect(mrPcdRow.inventoryScope).toBe("PCD");
+    expect(mrPcdRow.source).toBe("PCD_WAREHOUSE");
+    expect(mrPcdRow.quantity).toBe(11);
+
+    const adminWithPcd = await readJson(
+      await getSamples(
+        jsonRequest("/api/mr/samples?includePcd=true", {
+          method: "GET",
+          token: tokenFor(fx.adminUserId, Role.ADMIN),
+        })
+      )
+    );
+    expect(adminWithPcd.data.samples.some((s: any) => s.productId === pcdProd.id && s.inventoryScope === "PCD")).toBe(true);
+  });
 });

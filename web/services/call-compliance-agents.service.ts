@@ -25,6 +25,13 @@ function isDummyOrRepeatedPhone(digitsOnly: string): boolean {
   return false;
 }
 
+export function isValidNonPlaceholderPhone(phone?: string | null): boolean {
+  if (!phone || typeof phone !== "string") return false;
+  const digitsOnly = phone.trim().replace(/\D/g, "");
+  if (digitsOnly.length < 10) return false;
+  return !isDummyOrRepeatedPhone(digitsOnly);
+}
+
 export interface GpsTelemetryResult {
   hasGps: boolean;
   latitude: number;
@@ -148,18 +155,32 @@ export class CallComplianceAgentsService {
   /**
    * AGENT 3: EntityContactSyncAgent
    * Synchronizes verified phone number to Doctor (mobile, whatsApp) or Chemist (mobile).
-   * Runs in background without blocking call logging flow.
+   * When onlyFillIfMissing is true (default for Complete Call), an existing valid
+   * non-placeholder phone number is NEVER overwritten — it stays permanently fixed.
    */
   static async syncEntityContactNumber(params: {
     doctorId?: string | null;
     chemistId?: string | null;
     phone: string;
-  }): Promise<{ updated: boolean; targetType: "DOCTOR" | "CHEMIST" | "NONE" }> {
-    const { doctorId, chemistId, phone } = params;
+    onlyFillIfMissing?: boolean;
+  }): Promise<{ updated: boolean; targetType: "DOCTOR" | "CHEMIST" | "NONE"; locked?: boolean }> {
+    const { doctorId, chemistId, phone, onlyFillIfMissing = true } = params;
     if (!phone) return { updated: false, targetType: "NONE" };
 
     try {
       if (doctorId) {
+        if (onlyFillIfMissing) {
+          const existing = await db.doctor.findUnique({
+            where: { id: doctorId },
+            select: { mobile: true, whatsApp: true },
+          });
+          if (
+            isValidNonPlaceholderPhone(existing?.mobile) ||
+            isValidNonPlaceholderPhone(existing?.whatsApp)
+          ) {
+            return { updated: false, targetType: "DOCTOR", locked: true };
+          }
+        }
         await db.doctor.update({
           where: { id: doctorId },
           data: {
@@ -167,17 +188,26 @@ export class CallComplianceAgentsService {
             whatsApp: phone,
           },
         });
-        return { updated: true, targetType: "DOCTOR" };
+        return { updated: true, targetType: "DOCTOR", locked: false };
       }
 
       if (chemistId) {
+        if (onlyFillIfMissing) {
+          const existing = await db.chemist.findUnique({
+            where: { id: chemistId },
+            select: { mobile: true },
+          });
+          if (isValidNonPlaceholderPhone(existing?.mobile)) {
+            return { updated: false, targetType: "CHEMIST", locked: true };
+          }
+        }
         await db.chemist.update({
           where: { id: chemistId },
           data: {
             mobile: phone,
           },
         });
-        return { updated: true, targetType: "CHEMIST" };
+        return { updated: true, targetType: "CHEMIST", locked: false };
       }
     } catch (err) {
       console.error("[EntityContactSyncAgent] Error synchronizing contact phone:", err);

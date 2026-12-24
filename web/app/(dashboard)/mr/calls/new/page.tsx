@@ -63,6 +63,8 @@ interface Territory {
 interface SampleOption {
   productId: string;
   productName: string;
+  inventoryScope?: "COMPANY" | "PCD";
+  source?: "SAMPLE_STOCK" | "PCD_WAREHOUSE" | "CANONICAL";
   quantity: number;
 }
 
@@ -78,6 +80,55 @@ interface NearbyChemist {
   distanceMeters: number;
   distanceKm: number;
   proximityLabel: string;
+}
+
+interface FixedChemistLink {
+  id: string;
+  placementType: "NEAREST_CHEMIST" | "DOCTOR_DESIGNATED_CHEMIST" | "IN_HOUSE";
+  chemist: {
+    id: string;
+    name: string;
+    address: string;
+    subArea: string | null;
+    beatName: string | null;
+    mobile: string | null;
+    licenseNo?: string | null;
+    dlStatus?: string | null;
+  } | null;
+  customChemistName: string | null;
+  addedChemist: {
+    id: string;
+    name: string;
+    address: string;
+    subArea: string | null;
+    beatName: string | null;
+    mobile: string | null;
+    licenseNo?: string | null;
+    dlStatus?: string | null;
+  } | null;
+  addedChemistName: string | null;
+  changeUsed: boolean;
+  changeAction: "CHANGED" | "ADDED" | null;
+  canChangeOnce: boolean;
+  remainingChanges: number;
+}
+
+interface FixedDoctorLink {
+  id: string;
+  doctor: PrescribedDocOption | null;
+  addedDoctor: PrescribedDocOption | null;
+  changeUsed: boolean;
+  changeAction: "CHANGED" | "ADDED" | null;
+  canChangeOnce: boolean;
+  remainingChanges: number;
+}
+
+function isRealPhoneValue(raw?: string | null): boolean {
+  const digits = (raw || "").trim().replace(/\D/g, "");
+  if (digits.length < 10) return false;
+  if (digits === "9848011223" || digits.slice(-10) === "9848011223") return false;
+  if (/^(\d)\1{9}$/.test(digits.slice(-10))) return false;
+  return true;
 }
 
 interface PrescribedDocOption {
@@ -243,6 +294,8 @@ function NewCallForm() {
   const [followUpDate, setFollowUpDate] = useState("");
   const [durationMinutes, setDurationMinutes] = useState("");
   const [samplesAvailable, setSamplesAvailable] = useState<SampleOption[]>([]);
+  const [samplePoolFilter, setSamplePoolFilter] = useState<"ALL" | "COMPANY" | "PCD">("ALL");
+  const [sampleSearch, setSampleSearch] = useState("");
   const [giveSamples, setGiveSamples] = useState(false);
   const [samplesGiven, setSamplesGiven] = useState<Record<string, number>>({});
   const [boxesPlaced, setBoxesPlaced] = useState("");
@@ -267,9 +320,13 @@ function NewCallForm() {
   const [gpsAccuracyWarnMeters, setGpsAccuracyWarnMeters] = useState(50);
   const [requirePhoto, setRequirePhoto] = useState(false);
 
-  // Nearby Chemist State (When Doctor is selected)
+  // Nearby Chemist State (When Doctor is selected — persisted & locked; 1 change/addition only)
   const [nearbyChemists, setNearbyChemists] = useState<NearbyChemist[]>([]);
   const [loadingNearbyChemists, setLoadingNearbyChemists] = useState(false);
+  const [fixedChemistLink, setFixedChemistLink] = useState<FixedChemistLink | null>(null);
+  const [chemistLinkMode, setChemistLinkMode] = useState<"KEEP" | "CHANGE" | "ADD">("KEEP");
+  const [addedChemistId, setAddedChemistId] = useState<string>("");
+  const [addedChemistName, setAddedChemistName] = useState<string>("");
   const [nearbyPlacementType, setNearbyPlacementType] = useState<
     "NEAREST_CHEMIST" | "DOCTOR_DESIGNATED_CHEMIST" | "IN_HOUSE" | "NONE"
   >("NEAREST_CHEMIST");
@@ -277,9 +334,12 @@ function NewCallForm() {
   const [customNearbyChemistName, setCustomNearbyChemistName] = useState<string>("");
   const [nearbyPlacementNotes, setNearbyPlacementNotes] = useState<string>("");
 
-  // Prescribed Doctors State (When Chemist is selected — fix & lock after doctor chosen)
+  // Prescribed Doctors State (When Chemist is selected — persisted & locked; 1 change/addition only)
   const [chemistDoctors, setChemistDoctors] = useState<PrescribedDocOption[]>([]);
   const [loadingChemistDoctors, setLoadingChemistDoctors] = useState(false);
+  const [fixedDoctorLink, setFixedDoctorLink] = useState<FixedDoctorLink | null>(null);
+  const [doctorLinkMode, setDoctorLinkMode] = useState<"KEEP" | "CHANGE" | "ADD">("KEEP");
+  const [addedDoctorId, setAddedDoctorId] = useState<string>("");
   const [selectedChemistDoctor, setSelectedChemistDoctor] = useState<PrescribedDocOption | null>(null);
   const [prescribedDoctorPhone, setPrescribedDoctorPhone] = useState("");
   const [isChemistDoctorOptionOpen, setIsChemistDoctorOptionOpen] = useState(false);
@@ -382,8 +442,15 @@ function NewCallForm() {
 
     if (!selected) {
       setNearbyChemists([]);
+      setFixedChemistLink(null);
+      setChemistLinkMode("KEEP");
+      setAddedChemistId("");
+      setAddedChemistName("");
       setSelectedNearbyChemistId("");
       setChemistDoctors([]);
+      setFixedDoctorLink(null);
+      setDoctorLinkMode("KEEP");
+      setAddedDoctorId("");
       setSelectedChemistDoctor(null);
       setPrescribedDoctorPhone("");
       setIsChemistDoctorOptionOpen(false);
@@ -398,7 +465,14 @@ function NewCallForm() {
 
     if (selected.type === "DOCTOR") {
       setLoadingNearbyChemists(true);
+      setFixedChemistLink(null);
+      setChemistLinkMode("KEEP");
+      setAddedChemistId("");
+      setAddedChemistName("");
       setChemistDoctors([]);
+      setFixedDoctorLink(null);
+      setDoctorLinkMode("KEEP");
+      setAddedDoctorId("");
       setSelectedChemistDoctor(null);
       setPrescribedDoctorPhone("");
       setIsChemistDoctorOptionOpen(false);
@@ -414,19 +488,36 @@ function NewCallForm() {
         })
         .then((res) => {
           const list: NearbyChemist[] = res.data.data.chemists || [];
+          const fLink: FixedChemistLink | null = res.data.data.fixedLink || null;
           setNearbyChemists(list);
-          if (list.length > 0) {
-            setSelectedNearbyChemistId(list[0].id);
+          setFixedChemistLink(fLink);
+          if (fLink) {
+            setNearbyPlacementType(fLink.placementType || "NEAREST_CHEMIST");
+            setSelectedNearbyChemistId(fLink.chemist?.id || "");
+            setCustomNearbyChemistName(fLink.customChemistName || "");
+          } else {
+            setNearbyPlacementType("NEAREST_CHEMIST");
+            setCustomNearbyChemistName("");
+            if (list.length > 0) {
+              setSelectedNearbyChemistId(list[0].id);
+            }
           }
         })
         .catch((err) => console.error("Failed to load nearby chemists:", err))
         .finally(() => setLoadingNearbyChemists(false));
     } else if (selected.type === "CHEMIST") {
       setNearbyChemists([]);
+      setFixedChemistLink(null);
+      setChemistLinkMode("KEEP");
+      setAddedChemistId("");
+      setAddedChemistName("");
       setSelectedNearbyChemistId("");
       loadChemistInvoicedStock(selected.id);
       setLoadingChemistDoctors(true);
       setChemistDoctors([]);
+      setFixedDoctorLink(null);
+      setDoctorLinkMode("KEEP");
+      setAddedDoctorId("");
       setSelectedChemistDoctor(null);
       setPrescribedDoctorPhone("");
       setIsChemistDoctorOptionOpen(false);
@@ -437,8 +528,17 @@ function NewCallForm() {
           const d = res.data?.data;
           if (d) {
             const docs: PrescribedDocOption[] = d.doctors || [];
+            const fLink: FixedDoctorLink | null = d.fixedLink || null;
             setChemistDoctors(docs);
-            if (d.autoSelect && d.defaultDoctor) {
+            setFixedDoctorLink(fLink);
+            if (fLink?.doctor) {
+              setSelectedChemistDoctor(fLink.doctor);
+              setPrescribedDoctorPhone(
+                extractCleanPhone(fLink.doctor.phone || fLink.doctor.mobile || fLink.doctor.whatsApp)
+              );
+              setDoctorLockedFixed(true);
+              setIsChemistDoctorOptionOpen(false);
+            } else if (d.autoSelect && d.defaultDoctor) {
               setSelectedChemistDoctor(d.defaultDoctor);
               setPrescribedDoctorPhone(
                 extractCleanPhone(d.defaultDoctor.phone || d.defaultDoctor.mobile || d.defaultDoctor.whatsApp)
@@ -462,7 +562,7 @@ function NewCallForm() {
   // Initial samples, territories, settings
   useEffect(() => {
     apiClient
-      .get("/api/mr/samples")
+      .get("/api/mr/samples", { params: { includePcd: "true" } })
       .then((res) => setSamplesAvailable(res.data.data.samples || []))
       .catch((err) => console.error("Failed to load sample inventory:", err));
     apiClient
@@ -743,11 +843,18 @@ function NewCallForm() {
   };
 
   const handleSelectPrescribedDoctor = (doc: PrescribedDocOption) => {
+    if (doctorLinkMode === "ADD" && fixedDoctorLink?.doctor) {
+      if (doc.id === fixedDoctorLink.doctor.id) {
+        setError("Choose a different doctor than the already-fixed prescriber.");
+        return;
+      }
+      setAddedDoctorId(doc.id);
+      setIsChemistDoctorOptionOpen(false);
+      return;
+    }
     setSelectedChemistDoctor(doc);
     const rawDocPhone = (doc.phone || doc.mobile || doc.whatsApp || "").trim();
-    const docDigits = rawDocPhone.replace(/\D/g, "");
-    const isDummyDoc = !docDigits || docDigits === "9848011223" || /^(\d)\1{9}$/.test(docDigits.slice(-10));
-    setPrescribedDoctorPhone(isDummyDoc ? "" : rawDocPhone);
+    setPrescribedDoctorPhone(isRealPhoneValue(rawDocPhone) ? rawDocPhone : "");
     setDoctorLockedFixed(true);
     setIsChemistDoctorOptionOpen(false);
   };
@@ -933,8 +1040,20 @@ function NewCallForm() {
       if (selectedChemistDoctor) {
         formData.append("prescribedDoctorId", selectedChemistDoctor.id);
         formData.append("prescribedDoctorName", selectedChemistDoctor.fullName);
-        if (rawDocPhoneInput && cleanDocDigits) {
+        const docHasFixedPhone = isRealPhoneValue(
+          selectedChemistDoctor.phone || selectedChemistDoctor.mobile || selectedChemistDoctor.whatsApp
+        );
+        if (!docHasFixedPhone && rawDocPhoneInput && cleanDocDigits) {
           formData.append("prescribedDoctorPhone", cleanDocDigits);
+        }
+      }
+      if (fixedDoctorLink && doctorLinkMode !== "KEEP") {
+        if (doctorLinkMode === "ADD" && !addedDoctorId) {
+          return setError("Select an additional doctor to add (one-time provision).");
+        }
+        formData.append("linkChangeMode", doctorLinkMode);
+        if (doctorLinkMode === "ADD" && addedDoctorId) {
+          formData.append("addedDoctorId", addedDoctorId);
         }
       }
       if (chemistDlFile) {
@@ -948,18 +1067,48 @@ function NewCallForm() {
       }
     }
 
-    if (selected.type === "DOCTOR" && nearbyPlacementType !== "NONE") {
-      formData.append("nearbyChemistType", nearbyPlacementType);
-      if (selectedNearbyChemistId && nearbyPlacementType !== "IN_HOUSE") {
-        formData.append("nearbyChemistId", selectedNearbyChemistId);
+    if (selected.type === "DOCTOR") {
+      if (fixedChemistLink && chemistLinkMode === "KEEP") {
+        formData.append("nearbyChemistType", fixedChemistLink.placementType);
+        if (fixedChemistLink.chemist?.id && fixedChemistLink.placementType !== "IN_HOUSE") {
+          formData.append("nearbyChemistId", fixedChemistLink.chemist.id);
+        }
+        const resolvedFixedName =
+          fixedChemistLink.placementType === "IN_HOUSE"
+            ? "In-House Clinic Dispensary"
+            : fixedChemistLink.chemist?.name || fixedChemistLink.customChemistName || "Nearest Chemist";
+        formData.append("nearbyChemistName", resolvedFixedName);
+      } else if (fixedChemistLink && chemistLinkMode === "ADD") {
+        if (!addedChemistId && !addedChemistName.trim()) {
+          return setError("Select or type a chemist to add (one-time provision).");
+        }
+        formData.append("linkChangeMode", "ADD");
+        formData.append("nearbyChemistType", fixedChemistLink.placementType);
+        if (fixedChemistLink.chemist?.id) formData.append("nearbyChemistId", fixedChemistLink.chemist.id);
+        formData.append(
+          "nearbyChemistName",
+          fixedChemistLink.chemist?.name || fixedChemistLink.customChemistName || "In-House Clinic Dispensary"
+        );
+        if (addedChemistId) formData.append("addedChemistId", addedChemistId);
+        const resolvedAddedName =
+          addedChemistName.trim() || nearbyChemists.find((c) => c.id === addedChemistId)?.name || "";
+        if (resolvedAddedName) formData.append("addedChemistName", resolvedAddedName);
+      } else if (nearbyPlacementType !== "NONE") {
+        if (fixedChemistLink && chemistLinkMode === "CHANGE") {
+          formData.append("linkChangeMode", "CHANGE");
+        }
+        formData.append("nearbyChemistType", nearbyPlacementType);
+        if (selectedNearbyChemistId && nearbyPlacementType !== "IN_HOUSE") {
+          formData.append("nearbyChemistId", selectedNearbyChemistId);
+        }
+        const resolvedChemistName =
+          nearbyPlacementType === "IN_HOUSE"
+            ? "In-House Clinic Dispensary"
+            : nearbyPlacementType === "DOCTOR_DESIGNATED_CHEMIST"
+            ? customNearbyChemistName.trim() || activeNearbyChemist?.name || "Doctor Designated Chemist"
+            : activeNearbyChemist?.name || "Nearest Chemist";
+        formData.append("nearbyChemistName", resolvedChemistName);
       }
-      const resolvedChemistName =
-        nearbyPlacementType === "IN_HOUSE"
-          ? "In-House Clinic Dispensary"
-          : nearbyPlacementType === "DOCTOR_DESIGNATED_CHEMIST"
-          ? customNearbyChemistName.trim() || activeNearbyChemist?.name || "Doctor Designated Chemist"
-          : activeNearbyChemist?.name || "Nearest Chemist";
-      formData.append("nearbyChemistName", resolvedChemistName);
       if (nearbyPlacementNotes.trim()) {
         formData.append("nearbyChemistNotes", nearbyPlacementNotes.trim());
       }
@@ -1033,8 +1182,15 @@ function NewCallForm() {
     setLeadFollowUpAction("");
     setLeadFollowUpDate("");
     setSelectedChemistDoctor(null);
+    setFixedDoctorLink(null);
+    setDoctorLinkMode("KEEP");
+    setAddedDoctorId("");
     setPrescribedDoctorPhone("");
     setDoctorLockedFixed(false);
+    setFixedChemistLink(null);
+    setChemistLinkMode("KEEP");
+    setAddedChemistId("");
+    setAddedChemistName("");
     setNearbyPlacementNotes("");
     setCustomNearbyChemistName("");
     setInvoicedStockContext(null);
@@ -1297,140 +1453,299 @@ function NewCallForm() {
                     </button>
                   </div>
 
-                  {/* ── OPTIONAL PHONE NUMBER INPUT ── */}
-                  <div className="space-y-1">
-                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center justify-between">
-                      <span className="flex items-center gap-1.5">
-                        <Phone size={13} className="text-emerald-600" />
-                        <span>{selected.type === "CHEMIST" ? "Chemist Contact Phone" : "Doctor Contact Phone"}</span>
-                        <span className="text-[10px] font-bold text-slate-600 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded">
-                          OPTIONAL
-                        </span>
-                      </span>
-                      {selected.phone ? (
-                        <span className="text-[10px] text-emerald-600 font-semibold">Auto-filled from master record</span>
-                      ) : (
-                        <span className="text-[10px] text-slate-400 font-medium">Leave blank if unavailable</span>
-                      )}
-                    </label>
-                    <input
-                      type="tel"
-                      value={contactPhone}
-                      onChange={(e) => setContactPhone(e.target.value)}
-                      placeholder="Optional 10-digit mobile number"
-                      maxLength={15}
-                      className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-base sm:text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none shadow-xs"
-                    />
-                    <p className="text-[11px] text-slate-500">
-                      Optional: enter or edit a 10-digit number to update their master profile.
-                    </p>
-                  </div>
+                  {/* ── CONTACT PHONE NUMBER (LOCKED / FIXED ONCE SET ON ENTITY) ── */}
+                  {(() => {
+                    const isEntityPhoneFixed = isRealPhoneValue(selected.phone);
+                    return (
+                      <div className="space-y-1">
+                        <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center justify-between gap-2 flex-wrap">
+                          <span className="flex items-center gap-1.5">
+                            <Phone size={13} className="text-emerald-600" />
+                            <span>{selected.type === "CHEMIST" ? "Chemist Contact Phone" : "Doctor Contact Phone"}</span>
+                            {isEntityPhoneFixed ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-white bg-emerald-600 px-1.5 py-0.5 rounded-full">
+                                <Lock size={9} /> FIXED
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-bold text-slate-600 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded">
+                                OPTIONAL
+                              </span>
+                            )}
+                          </span>
+                          {isEntityPhoneFixed ? (
+                            <span className="text-[10px] text-emerald-700 font-semibold">Locked on entity record</span>
+                          ) : (
+                            <span className="text-[10px] text-slate-400 font-medium">Leave blank if unavailable</span>
+                          )}
+                        </label>
+                        <input
+                          type="tel"
+                          value={contactPhone}
+                          readOnly={isEntityPhoneFixed}
+                          onChange={(e) => {
+                            if (!isEntityPhoneFixed) setContactPhone(e.target.value);
+                          }}
+                          placeholder="Optional 10-digit mobile number"
+                          maxLength={15}
+                          className={`w-full border rounded-xl px-3.5 py-2.5 text-base sm:text-sm font-semibold outline-none shadow-xs ${
+                            isEntityPhoneFixed
+                              ? "border-emerald-200 bg-slate-100 text-slate-700 cursor-not-allowed"
+                              : "border-slate-300 bg-white text-slate-900 focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                          }`}
+                        />
+                        <p className="text-[11px] text-slate-500">
+                          {isEntityPhoneFixed
+                            ? "Fixed for this entity and cannot be modified during calls."
+                            : "Optional: once saved, this phone number becomes fixed for this entity."}
+                        </p>
+                      </div>
+                    );
+                  })()}
 
-                  {/* ── WHEN CHEMIST SELECTED: PRESCRIBED DOCTOR SELECT & FIX WITH FULL DETAILS + PHONE ── */}
+                  {/* ── WHEN CHEMIST SELECTED: PRESCRIBED DOCTOR SELECT & FIX (1 CHANGE / ADDITION ONLY) ── */}
                   {selected.type === "CHEMIST" && (
                     <div className="pt-3 border-t border-slate-200/80 space-y-3">
-                      <div className="flex items-center justify-between">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <label className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
                           <Stethoscope size={14} className="text-emerald-600" />
                           <span>
                             Prescribed Doctor{" "}
-                            {chemistDoctors.length > 1 ? `(${chemistDoctors.length} Tagged)` : ""}
+                            {chemistDoctors.length > 1 && !fixedDoctorLink ? `(${chemistDoctors.length} Tagged)` : ""}
                           </span>
                         </label>
-                        {selectedChemistDoctor && doctorLockedFixed && chemistDoctors.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setIsChemistDoctorOptionOpen(true);
-                              setDoctorLockedFixed(false);
-                            }}
-                            className="text-xs font-bold text-emerald-700 hover:underline"
-                          >
-                            Change Doctor
-                          </button>
+                        {fixedDoctorLink ? (
+                          fixedDoctorLink.changeUsed ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-700 bg-slate-100 border border-slate-300 px-2 py-0.5 rounded-full">
+                              <Lock size={10} /> Permanently Fixed (1/1 used)
+                            </span>
+                          ) : doctorLinkMode === "KEEP" ? (
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDoctorLinkMode("CHANGE");
+                                  setIsChemistDoctorOptionOpen(true);
+                                  setDoctorLockedFixed(false);
+                                }}
+                                className="text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-300 hover:bg-amber-100 px-2.5 py-1 rounded-lg"
+                              >
+                                Change Doctor (1 time)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDoctorLinkMode("ADD");
+                                  setAddedDoctorId("");
+                                  setIsChemistDoctorOptionOpen(true);
+                                }}
+                                className="text-[11px] font-bold text-purple-800 bg-purple-50 border border-purple-300 hover:bg-purple-100 px-2.5 py-1 rounded-lg"
+                              >
+                                + Add Doctor (1 time)
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDoctorLinkMode("KEEP");
+                                setAddedDoctorId("");
+                                if (fixedDoctorLink.doctor) {
+                                  setSelectedChemistDoctor(fixedDoctorLink.doctor);
+                                  setPrescribedDoctorPhone(
+                                    isRealPhoneValue(
+                                      fixedDoctorLink.doctor.phone ||
+                                        fixedDoctorLink.doctor.mobile ||
+                                        fixedDoctorLink.doctor.whatsApp
+                                    )
+                                      ? (fixedDoctorLink.doctor.phone ||
+                                          fixedDoctorLink.doctor.mobile ||
+                                          fixedDoctorLink.doctor.whatsApp ||
+                                          "")
+                                      : ""
+                                  );
+                                }
+                                setDoctorLockedFixed(true);
+                                setIsChemistDoctorOptionOpen(false);
+                              }}
+                              className="text-xs font-bold text-slate-600 hover:underline"
+                            >
+                              Cancel {doctorLinkMode === "ADD" ? "Add" : "Change"}
+                            </button>
+                          )
+                        ) : (
+                          selectedChemistDoctor && doctorLockedFixed && chemistDoctors.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsChemistDoctorOptionOpen(true);
+                                setDoctorLockedFixed(false);
+                              }}
+                              className="text-xs font-bold text-emerald-700 hover:underline"
+                            >
+                              Change Doctor
+                            </button>
+                          )
                         )}
                       </div>
+
+                      {fixedDoctorLink && !fixedDoctorLink.changeUsed && doctorLinkMode !== "KEEP" && (
+                        <div className="rounded-xl bg-amber-50 border border-amber-300 px-3 py-2 text-[11px] font-semibold text-amber-900">
+                          One-time {doctorLinkMode === "ADD" ? "addition" : "change"} enabled — saving this call permanently locks the doctor assignment for this chemist.
+                        </div>
+                      )}
 
                       {loadingChemistDoctors ? (
                         <div className="text-xs text-emerald-700 py-2.5 flex items-center gap-2 bg-emerald-50/60 px-3 rounded-xl border border-emerald-100">
                           <RefreshCw size={13} className="animate-spin text-emerald-600" />
                           <span>Loading prescribed doctors linked to this chemist...</span>
                         </div>
-                      ) : selectedChemistDoctor && !isChemistDoctorOptionOpen ? (
-                        /* Fixed Prescribed Doctor Card with Phone & Full Rest Fields */
-                        <div className="bg-emerald-50/80 border-2 border-emerald-300 rounded-xl p-3.5 space-y-2 shadow-2xs">
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="space-y-1">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="text-sm font-bold text-slate-900">
-                                  {/^dr\.?\s+/i.test(selectedChemistDoctor.fullName)
-                                    ? selectedChemistDoctor.fullName
-                                    : `Dr. ${selectedChemistDoctor.fullName}`}
-                                </span>
-                                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-600 text-white uppercase">
-                                  <Lock size={10} /> Fixed Doctor
-                                </span>
-                              </div>
-                              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700">
-                                {selectedChemistDoctor.primarySpecialty && (
-                                  <span className="font-semibold text-emerald-900">
-                                    {selectedChemistDoctor.primarySpecialty}
+                      ) : selectedChemistDoctor && (!isChemistDoctorOptionOpen || doctorLinkMode === "ADD") ? (
+                        /* Fixed Prescribed Doctor Card with Locked Phone & Optional Added Doctor */
+                        <div className="space-y-2">
+                          <div className="bg-emerald-50/80 border-2 border-emerald-300 rounded-xl p-3.5 space-y-2 shadow-2xs">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="space-y-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="text-sm font-bold text-slate-900">
+                                    {/^dr\.?\s+/i.test(selectedChemistDoctor.fullName)
+                                      ? selectedChemistDoctor.fullName
+                                      : `Dr. ${selectedChemistDoctor.fullName}`}
                                   </span>
-                                )}
-                                {selectedChemistDoctor.beatName && (
-                                  <span className="bg-white border border-emerald-200 px-1.5 py-0.5 rounded text-[11px]">
-                                    Beat: {selectedChemistDoctor.beatName}
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-600 text-white uppercase">
+                                    <Lock size={10} /> {fixedDoctorLink ? "Fixed Doctor" : "Will Fix on Submit"}
                                   </span>
-                                )}
-                                {selectedChemistDoctor.subArea && (
-                                  <span className="bg-white border border-emerald-200 px-1.5 py-0.5 rounded text-[11px]">
-                                    {selectedChemistDoctor.subArea}
-                                  </span>
-                                )}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700">
+                                  {selectedChemistDoctor.primarySpecialty && (
+                                    <span className="font-semibold text-emerald-900">
+                                      {selectedChemistDoctor.primarySpecialty}
+                                    </span>
+                                  )}
+                                  {selectedChemistDoctor.beatName && (
+                                    <span className="bg-white border border-emerald-200 px-1.5 py-0.5 rounded text-[11px]">
+                                      Beat: {selectedChemistDoctor.beatName}
+                                    </span>
+                                  )}
+                                  {selectedChemistDoctor.subArea && (
+                                    <span className="bg-white border border-emerald-200 px-1.5 py-0.5 rounded text-[11px]">
+                                      {selectedChemistDoctor.subArea}
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                             </div>
+
+                            {(() => {
+                              const docPhoneFixed = isRealPhoneValue(
+                                selectedChemistDoctor.phone ||
+                                  selectedChemistDoctor.mobile ||
+                                  selectedChemistDoctor.whatsApp
+                              );
+                              return (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-emerald-200/70 text-xs">
+                                  <div className="space-y-1">
+                                    <label className="text-[11px] font-bold text-slate-700 flex items-center justify-between gap-1">
+                                      <span className="flex items-center gap-1">
+                                        <Phone size={11} className="text-emerald-700" />
+                                        <span>Doctor Phone</span>
+                                        {docPhoneFixed ? (
+                                          <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-white bg-emerald-600 px-1.5 py-0.2 rounded-full">
+                                            <Lock size={8} /> FIXED
+                                          </span>
+                                        ) : (
+                                          <span className="text-[9px] font-bold text-slate-600 bg-white border border-emerald-200 px-1 py-0.2 rounded">
+                                            OPTIONAL
+                                          </span>
+                                        )}
+                                      </span>
+                                      {docPhoneFixed && (
+                                        <span className="text-[10px] text-emerald-700 font-semibold">Locked</span>
+                                      )}
+                                    </label>
+                                    <input
+                                      type="tel"
+                                      value={prescribedDoctorPhone}
+                                      readOnly={docPhoneFixed}
+                                      onChange={(e) => {
+                                        if (!docPhoneFixed) setPrescribedDoctorPhone(e.target.value);
+                                      }}
+                                      placeholder="Optional 10-digit doctor mobile"
+                                      maxLength={15}
+                                      className={`w-full border rounded-lg px-2.5 py-1.5 text-base sm:text-xs font-mono font-bold outline-none ${
+                                        docPhoneFixed
+                                          ? "border-emerald-200 bg-slate-100 text-slate-700 cursor-not-allowed"
+                                          : "border-emerald-300 bg-white text-slate-900 focus:ring-2 focus:ring-emerald-500"
+                                      }`}
+                                    />
+                                  </div>
+                                  <div className="space-y-1 min-w-0">
+                                    <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1">
+                                      <MapPin size={11} className="text-emerald-700 shrink-0" />
+                                      <span>Clinic / Practice Location</span>
+                                    </span>
+                                    <p className="text-xs text-slate-700 bg-white/80 border border-emerald-200 rounded-lg px-2.5 py-1.5 truncate">
+                                      {selectedChemistDoctor.clinicAddress || "Clinic address on file"}
+                                    </p>
+                                  </div>
+                                </div>
+                              );
+                            })()}
                           </div>
 
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-emerald-200/70 text-xs">
-                            <div className="space-y-1">
-                              <label className="text-[11px] font-bold text-slate-700 flex items-center justify-between gap-1">
-                                <span className="flex items-center gap-1">
-                                  <Phone size={11} className="text-emerald-700" />
-                                  <span>Doctor Phone</span>
-                                  <span className="text-[9px] font-bold text-slate-600 bg-white border border-emerald-200 px-1 py-0.2 rounded">
-                                    OPTIONAL
-                                  </span>
-                                </span>
-                                {(selectedChemistDoctor.phone ||
-                                  selectedChemistDoctor.mobile ||
-                                  selectedChemistDoctor.whatsApp) && (
-                                  <span className="text-[10px] text-emerald-700 font-semibold">Auto-filled</span>
-                                )}
-                              </label>
-                              <input
-                                type="tel"
-                                value={prescribedDoctorPhone}
-                                onChange={(e) => setPrescribedDoctorPhone(e.target.value)}
-                                placeholder="Optional 10-digit doctor mobile"
-                                maxLength={15}
-                                className="w-full border border-emerald-300 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-slate-900 bg-white focus:ring-2 focus:ring-emerald-500 outline-none"
-                              />
-                            </div>
-                            <div className="space-y-1 min-w-0">
-                              <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1">
-                                <MapPin size={11} className="text-emerald-700 shrink-0" />
-                                <span>Clinic / Practice Location</span>
+                          {fixedDoctorLink?.addedDoctor && (
+                            <div className="bg-purple-50/70 border border-purple-200 rounded-xl p-3 text-xs flex items-center justify-between gap-2">
+                              <div>
+                                <p className="font-bold text-purple-950">
+                                  Added Doctor:{" "}
+                                  {/^dr\.?\s+/i.test(fixedDoctorLink.addedDoctor.fullName)
+                                    ? fixedDoctorLink.addedDoctor.fullName
+                                    : `Dr. ${fixedDoctorLink.addedDoctor.fullName}`}
+                                </p>
+                                <p className="text-[11px] text-purple-700">
+                                  {fixedDoctorLink.addedDoctor.primarySpecialty}
+                                  {fixedDoctorLink.addedDoctor.phone ? ` · Ph: ${fixedDoctorLink.addedDoctor.phone}` : ""}
+                                </p>
+                              </div>
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-600 text-white uppercase shrink-0">
+                                <Lock size={9} /> Added (1/1)
                               </span>
-                              <p className="text-xs text-slate-700 bg-white/80 border border-emerald-200 rounded-lg px-2.5 py-1.5 truncate">
-                                {selectedChemistDoctor.clinicAddress || "Clinic address on file"}
-                              </p>
                             </div>
-                          </div>
+                          )}
+
+                          {doctorLinkMode === "ADD" && addedDoctorId && (() => {
+                            const pendingDoc = chemistDoctors.find((d) => d.id === addedDoctorId);
+                            return pendingDoc ? (
+                              <div className="bg-purple-50 border-2 border-purple-300 rounded-xl p-3 text-xs flex items-center justify-between gap-2">
+                                <span className="font-bold text-purple-950">
+                                  Will add on submit:{" "}
+                                  {/^dr\.?\s+/i.test(pendingDoc.fullName)
+                                    ? pendingDoc.fullName
+                                    : `Dr. ${pendingDoc.fullName}`}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setAddedDoctorId("");
+                                    setIsChemistDoctorOptionOpen(true);
+                                  }}
+                                  className="text-[11px] font-bold text-purple-700 underline"
+                                >
+                                  Pick different
+                                </button>
+                              </div>
+                            ) : null;
+                          })()}
                         </div>
-                      ) : chemistDoctors.length > 0 ? (
+                      ) : null}
+
+                      {!loadingChemistDoctors && chemistDoctors.length > 0 && isChemistDoctorOptionOpen ? (
                         <div className="bg-purple-50/50 border border-purple-200 rounded-xl p-3 space-y-2">
                           <p className="text-xs text-purple-900 font-semibold">
-                            Select the prescribing doctor to fix with this chemist call:
+                            {doctorLinkMode === "ADD"
+                              ? "Select 1 additional doctor to add (one-time provision):"
+                              : doctorLinkMode === "CHANGE"
+                              ? "Select the replacement prescribing doctor (one-time change):"
+                              : "Select the prescribing doctor to fix with this chemist:"}
                           </p>
                           {(() => {
                             const q = chemistDoctorSearch.trim().toLowerCase();
@@ -1464,14 +1779,19 @@ function NewCallForm() {
                                     </p>
                                   ) : (
                                     filteredChemistDoctors.map((doc) => {
-                                      const active = selectedChemistDoctor?.id === doc.id;
+                                      const isPrimaryFixed = doctorLinkMode === "ADD" && fixedDoctorLink?.doctor?.id === doc.id;
+                                      const active =
+                                        doctorLinkMode === "ADD"
+                                          ? addedDoctorId === doc.id
+                                          : selectedChemistDoctor?.id === doc.id;
                                       const docPhone = doc.phone || doc.mobile || doc.whatsApp;
                                       return (
                                         <button
                                           key={doc.id}
                                           type="button"
+                                          disabled={isPrimaryFixed}
                                           onClick={() => handleSelectPrescribedDoctor(doc)}
-                                          className={`p-2.5 rounded-xl border text-left transition flex items-start justify-between gap-2 ${
+                                          className={`p-2.5 rounded-xl border text-left transition flex items-start justify-between gap-2 disabled:opacity-50 disabled:cursor-not-allowed ${
                                             active
                                               ? "bg-emerald-100 border-emerald-400 text-emerald-950 font-bold"
                                               : "bg-white hover:bg-purple-50 border-slate-200 text-slate-800"
@@ -1480,6 +1800,7 @@ function NewCallForm() {
                                           <div className="min-w-0 space-y-0.5">
                                             <p className="text-xs font-bold truncate">
                                               {/^dr\.?\s+/i.test(doc.fullName) ? doc.fullName : `Dr. ${doc.fullName}`}
+                                              {isPrimaryFixed ? " (Fixed)" : ""}
                                             </p>
                                             <p className="text-[11px] text-slate-600 truncate">
                                               {doc.primarySpecialty || "Specialist"}
@@ -1501,127 +1822,173 @@ function NewCallForm() {
                             );
                           })()}
                         </div>
-                      ) : (
+                      ) : !loadingChemistDoctors && chemistDoctors.length === 0 ? (
                         <p className="text-xs text-slate-400 italic">
                           No prescribed doctors mapped to this chemist&apos;s beat yet.
                         </p>
-                      )}
+                      ) : null}
                     </div>
                   )}
 
-                  {/* ── WHEN DOCTOR SELECTED: NEARBY CHEMIST SELECTION & FIXED SUMMARY CARD ── */}
+                  {/* ── WHEN DOCTOR SELECTED: NEARBY CHEMIST SELECTION & FIXED SUMMARY CARD (1 CHANGE / ADDITION ONLY) ── */}
                   {selected.type === "DOCTOR" && (
                     <div className="pt-3 border-t border-slate-200/80 space-y-3">
-                      <div className="flex items-center justify-between">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <label className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
                           <Store size={14} className="text-purple-600" />
                           <span>Nearby Chemist / Medicine Placement</span>
                         </label>
-                        <span className="text-[10px] font-bold text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded-full flex items-center gap-1">
-                          <Sparkles size={10} /> Territory Proximity
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-xs font-semibold">
-                        {(
-                          [
-                            ["NEAREST_CHEMIST", "Nearest Chemist"],
-                            ["DOCTOR_DESIGNATED_CHEMIST", "Dr. Designated"],
-                            ["IN_HOUSE", "In-House Clinic"],
-                            ["NONE", "Skip / None"],
-                          ] as const
-                        ).map(([mode, label]) => (
-                          <button
-                            key={mode}
-                            type="button"
-                            onClick={() => setNearbyPlacementType(mode)}
-                            className={`p-2 rounded-xl border text-center transition-all ${
-                              nearbyPlacementType === mode
-                                ? mode === "NONE"
-                                  ? "bg-slate-700 text-white border-slate-700 font-bold"
-                                  : "bg-purple-600 text-white border-purple-600 font-bold"
-                                : "bg-white text-slate-700 border-slate-200 hover:border-purple-300"
-                            }`}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-
-                      {(nearbyPlacementType === "NEAREST_CHEMIST" ||
-                        nearbyPlacementType === "DOCTOR_DESIGNATED_CHEMIST") && (
-                        <div className="space-y-2.5 bg-purple-50/50 p-3.5 rounded-xl border border-purple-200/70">
-                          {loadingNearbyChemists ? (
-                            <div className="text-xs text-purple-700 py-2 flex items-center justify-center gap-2">
-                              <RefreshCw size={14} className="animate-spin text-purple-600" />
-                              <span>Searching nearby chemists...</span>
-                            </div>
-                          ) : nearbyChemists.length > 0 ? (
-                            <div className="space-y-2">
-                              <label className="text-[11px] font-bold text-slate-700">
-                                {nearbyPlacementType === "NEAREST_CHEMIST"
-                                  ? "Select Nearest Beat Chemist:"
-                                  : "Select Doctor's Partnered Chemist:"}
-                              </label>
-                              <SearchableSelect
-                                value={selectedNearbyChemistId}
-                                onChange={(e) => setSelectedNearbyChemistId(e.target.value)}
-                                placeholder="Select Beat Chemist..."
-                                searchPlaceholder="Search nearby chemist store..."
-                                allowClear
+                        {fixedChemistLink ? (
+                          fixedChemistLink.changeUsed ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-700 bg-slate-100 border border-slate-300 px-2 py-0.5 rounded-full">
+                              <Lock size={10} /> Permanently Fixed (1/1 used)
+                            </span>
+                          ) : chemistLinkMode === "KEEP" ? (
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setChemistLinkMode("CHANGE")}
+                                className="text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-300 hover:bg-amber-100 px-2.5 py-1 rounded-lg"
                               >
-                                {nearbyChemists.map((c) => (
-                                  <option key={c.id} value={c.id}>
-                                    {c.name} — {c.proximityLabel} {c.subArea ? `(${c.subArea})` : ""}
-                                  </option>
-                                ))}
-                              </SearchableSelect>
-
-                              {/* Fixed Tagged Chemist Card with Phone & Rest of Fields */}
-                              {activeNearbyChemist && (
-                                <div className="bg-white border-2 border-purple-300 rounded-xl p-3 text-xs space-y-1.5 shadow-2xs">
-                                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                                    <div className="flex items-center gap-1.5">
-                                      <span className="font-bold text-slate-900">{activeNearbyChemist.name}</span>
-                                      <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-purple-600 text-white uppercase">
-                                        <Lock size={9} /> Fixed Chemist
-                                      </span>
-                                    </div>
-                                    <span className="text-[10px] font-bold bg-purple-100 text-purple-800 px-2 py-0.5 rounded-full">
-                                      {activeNearbyChemist.proximityLabel}
-                                    </span>
-                                  </div>
-                                  <div className="flex flex-wrap gap-3 text-slate-600">
-                                    <span className="flex items-center gap-1">
-                                      <Phone size={11} className="text-purple-600" />
-                                      <strong className="font-mono">
-                                        {activeNearbyChemist.mobile || "Optional — Not on file"}
-                                      </strong>
-                                    </span>
-                                    {activeNearbyChemist.licenseNo && (
-                                      <span>DL: {activeNearbyChemist.licenseNo}</span>
-                                    )}
-                                  </div>
-                                  {activeNearbyChemist.address && (
-                                    <p className="text-[11px] text-slate-500">{activeNearbyChemist.address}</p>
-                                  )}
-                                </div>
-                              )}
+                                Change Chemist (1 time)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setChemistLinkMode("ADD");
+                                  setAddedChemistId("");
+                                  setAddedChemistName("");
+                                }}
+                                className="text-[11px] font-bold text-purple-800 bg-purple-50 border border-purple-300 hover:bg-purple-100 px-2.5 py-1 rounded-lg"
+                              >
+                                + Add Chemist (1 time)
+                              </button>
                             </div>
                           ) : (
-                            <p className="text-xs text-slate-500">
-                              No chemists found in this territory directory yet.
-                            </p>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setChemistLinkMode("KEEP");
+                                setAddedChemistId("");
+                                setAddedChemistName("");
+                                setNearbyPlacementType(fixedChemistLink.placementType);
+                                setSelectedNearbyChemistId(fixedChemistLink.chemist?.id || "");
+                                setCustomNearbyChemistName(fixedChemistLink.customChemistName || "");
+                              }}
+                              className="text-xs font-bold text-slate-600 hover:underline"
+                            >
+                              Cancel {chemistLinkMode === "ADD" ? "Add" : "Change"}
+                            </button>
+                          )
+                        ) : (
+                          <span className="text-[10px] font-bold text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded-full flex items-center gap-1">
+                            <Sparkles size={10} /> Fixed on Submit (1 change)
+                          </span>
+                        )}
+                      </div>
+
+                      {fixedChemistLink && !fixedChemistLink.changeUsed && chemistLinkMode !== "KEEP" && (
+                        <div className="rounded-xl bg-amber-50 border border-amber-300 px-3 py-2 text-[11px] font-semibold text-amber-900">
+                          One-time {chemistLinkMode === "ADD" ? "addition" : "change"} enabled — saving this call permanently locks the chemist assignment for this doctor.
+                        </div>
+                      )}
+
+                      {fixedChemistLink && chemistLinkMode !== "CHANGE" ? (
+                        <div className="space-y-2.5">
+                          <div className="bg-white border-2 border-purple-300 rounded-xl p-3 text-xs space-y-1.5 shadow-2xs">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-bold text-slate-900">
+                                  {fixedChemistLink.placementType === "IN_HOUSE"
+                                    ? "In-House Clinic Dispensary"
+                                    : fixedChemistLink.chemist?.name ||
+                                      fixedChemistLink.customChemistName ||
+                                      "Fixed Chemist"}
+                                </span>
+                                <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-purple-600 text-white uppercase">
+                                  <Lock size={9} /> Fixed Chemist
+                                </span>
+                              </div>
+                              <span className="text-[10px] font-bold bg-purple-100 text-purple-800 px-2 py-0.5 rounded-full">
+                                {fixedChemistLink.placementType.replace(/_/g, " ")}
+                              </span>
+                            </div>
+                            {fixedChemistLink.chemist && (
+                              <>
+                                <div className="flex flex-wrap gap-3 text-slate-600">
+                                  <span className="flex items-center gap-1">
+                                    <Phone size={11} className="text-purple-600" />
+                                    <strong className="font-mono">
+                                      {fixedChemistLink.chemist.mobile || "Not on file"}
+                                    </strong>
+                                    {fixedChemistLink.chemist.mobile && (
+                                      <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1 py-0.2 rounded">
+                                        <Lock size={8} /> FIXED
+                                      </span>
+                                    )}
+                                  </span>
+                                  {fixedChemistLink.chemist.licenseNo && (
+                                    <span>DL: {fixedChemistLink.chemist.licenseNo}</span>
+                                  )}
+                                </div>
+                                {fixedChemistLink.chemist.address && (
+                                  <p className="text-[11px] text-slate-500">{fixedChemistLink.chemist.address}</p>
+                                )}
+                              </>
+                            )}
+                          </div>
+
+                          {(fixedChemistLink.addedChemist || fixedChemistLink.addedChemistName) && (
+                            <div className="bg-purple-50/70 border border-purple-200 rounded-xl p-3 text-xs flex items-center justify-between gap-2">
+                              <div>
+                                <p className="font-bold text-purple-950">
+                                  Added Chemist: {fixedChemistLink.addedChemist?.name || fixedChemistLink.addedChemistName}
+                                </p>
+                                {fixedChemistLink.addedChemist?.mobile && (
+                                  <p className="text-[11px] font-mono text-purple-700">
+                                    Ph: {fixedChemistLink.addedChemist.mobile}
+                                  </p>
+                                )}
+                              </div>
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-600 text-white uppercase shrink-0">
+                                <Lock size={9} /> Added (1/1)
+                              </span>
+                            </div>
                           )}
 
-                          {nearbyPlacementType === "DOCTOR_DESIGNATED_CHEMIST" && (
-                            <input
-                              type="text"
-                              value={customNearbyChemistName}
-                              onChange={(e) => setCustomNearbyChemistName(e.target.value)}
-                              placeholder="Or type doctor-specified chemist name..."
-                              className="w-full border border-purple-200 rounded-xl px-3 py-2 text-xs bg-white text-slate-900 placeholder:text-slate-400 focus:ring-2 focus:ring-purple-400 outline-none"
-                            />
+                          {chemistLinkMode === "ADD" && (
+                            <div className="space-y-2 bg-purple-50/60 p-3 rounded-xl border border-purple-300">
+                              <label className="text-[11px] font-bold text-purple-950">
+                                Select 1 Additional Chemist (one-time addition):
+                              </label>
+                              <SearchableSelect
+                                value={addedChemistId}
+                                onChange={(e) => {
+                                  const nextId = e.target.value;
+                                  setAddedChemistId(nextId);
+                                  const found = nearbyChemists.find((c) => c.id === nextId);
+                                  if (found) setAddedChemistName(found.name);
+                                }}
+                                placeholder="Select extra chemist..."
+                                searchPlaceholder="Search chemist store..."
+                                allowClear
+                              >
+                                {nearbyChemists
+                                  .filter((c) => c.id !== fixedChemistLink.chemist?.id)
+                                  .map((c) => (
+                                    <option key={c.id} value={c.id}>
+                                      {c.name} — {c.proximityLabel} {c.subArea ? `(${c.subArea})` : ""}
+                                    </option>
+                                  ))}
+                              </SearchableSelect>
+                              <input
+                                type="text"
+                                value={addedChemistName}
+                                onChange={(e) => setAddedChemistName(e.target.value)}
+                                placeholder="Or type additional chemist name..."
+                                className="w-full border border-purple-200 rounded-xl px-3 py-2 text-base sm:text-xs bg-white text-slate-900 placeholder:text-slate-400 focus:ring-2 focus:ring-purple-400 outline-none"
+                              />
+                            </div>
                           )}
 
                           <div className="space-y-1">
@@ -1633,22 +2000,140 @@ function NewCallForm() {
                               value={nearbyPlacementNotes}
                               onChange={(e) => setNearbyPlacementNotes(e.target.value)}
                               placeholder="e.g. 5 boxes placed for Doctor prescriptions"
-                              className="w-full border border-purple-200 rounded-xl px-3 py-2 text-xs bg-white text-slate-900 placeholder:text-slate-400 focus:ring-2 focus:ring-purple-400 outline-none"
+                              className="w-full border border-purple-200 rounded-xl px-3 py-2 text-base sm:text-xs bg-white text-slate-900 placeholder:text-slate-400 focus:ring-2 focus:ring-purple-400 outline-none"
                             />
                           </div>
                         </div>
-                      )}
-
-                      {nearbyPlacementType === "IN_HOUSE" && (
-                        <div className="bg-purple-50/50 p-3 rounded-xl border border-purple-200/70 text-xs text-purple-900 space-y-1">
-                          <div className="flex items-center gap-1.5 font-bold">
-                            <Building size={14} className="text-purple-600" />
-                            <span>In-House Clinic Dispensary Tagged</span>
+                      ) : (
+                        <>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-xs font-semibold">
+                            {(
+                              [
+                                ["NEAREST_CHEMIST", "Nearest Chemist"],
+                                ["DOCTOR_DESIGNATED_CHEMIST", "Dr. Designated"],
+                                ["IN_HOUSE", "In-House Clinic"],
+                                ...(fixedChemistLink ? [] : [["NONE", "Skip / None"] as const]),
+                              ] as const
+                            ).map(([mode, label]) => (
+                              <button
+                                key={mode}
+                                type="button"
+                                onClick={() => setNearbyPlacementType(mode)}
+                                className={`p-2 rounded-xl border text-center transition-all ${
+                                  nearbyPlacementType === mode
+                                    ? mode === "NONE"
+                                      ? "bg-slate-700 text-white border-slate-700 font-bold"
+                                      : "bg-purple-600 text-white border-purple-600 font-bold"
+                                    : "bg-white text-slate-700 border-slate-200 hover:border-purple-300"
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            ))}
                           </div>
-                          <p className="text-[11px] text-slate-600">
-                            Recorded as direct dispensary placement inside the clinic pharmacy.
-                          </p>
-                        </div>
+
+                          {(nearbyPlacementType === "NEAREST_CHEMIST" ||
+                            nearbyPlacementType === "DOCTOR_DESIGNATED_CHEMIST") && (
+                            <div className="space-y-2.5 bg-purple-50/50 p-3.5 rounded-xl border border-purple-200/70">
+                              {loadingNearbyChemists ? (
+                                <div className="text-xs text-purple-700 py-2 flex items-center justify-center gap-2">
+                                  <RefreshCw size={14} className="animate-spin text-purple-600" />
+                                  <span>Searching nearby chemists...</span>
+                                </div>
+                              ) : nearbyChemists.length > 0 ? (
+                                <div className="space-y-2">
+                                  <label className="text-[11px] font-bold text-slate-700">
+                                    {nearbyPlacementType === "NEAREST_CHEMIST"
+                                      ? "Select Nearest Beat Chemist:"
+                                      : "Select Doctor's Partnered Chemist:"}
+                                  </label>
+                                  <SearchableSelect
+                                    value={selectedNearbyChemistId}
+                                    onChange={(e) => setSelectedNearbyChemistId(e.target.value)}
+                                    placeholder="Select Beat Chemist..."
+                                    searchPlaceholder="Search nearby chemist store..."
+                                    allowClear
+                                  >
+                                    {nearbyChemists.map((c) => (
+                                      <option key={c.id} value={c.id}>
+                                        {c.name} — {c.proximityLabel} {c.subArea ? `(${c.subArea})` : ""}
+                                      </option>
+                                    ))}
+                                  </SearchableSelect>
+
+                                  {activeNearbyChemist && (
+                                    <div className="bg-white border-2 border-purple-300 rounded-xl p-3 text-xs space-y-1.5 shadow-2xs">
+                                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                                        <div className="flex items-center gap-1.5">
+                                          <span className="font-bold text-slate-900">{activeNearbyChemist.name}</span>
+                                          <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-purple-600 text-white uppercase">
+                                            <Lock size={9} /> {fixedChemistLink ? "New Fixed Chemist" : "Will Fix on Submit"}
+                                          </span>
+                                        </div>
+                                        <span className="text-[10px] font-bold bg-purple-100 text-purple-800 px-2 py-0.5 rounded-full">
+                                          {activeNearbyChemist.proximityLabel}
+                                        </span>
+                                      </div>
+                                      <div className="flex flex-wrap gap-3 text-slate-600">
+                                        <span className="flex items-center gap-1">
+                                          <Phone size={11} className="text-purple-600" />
+                                          <strong className="font-mono">
+                                            {activeNearbyChemist.mobile || "Optional — Not on file"}
+                                          </strong>
+                                        </span>
+                                        {activeNearbyChemist.licenseNo && (
+                                          <span>DL: {activeNearbyChemist.licenseNo}</span>
+                                        )}
+                                      </div>
+                                      {activeNearbyChemist.address && (
+                                        <p className="text-[11px] text-slate-500">{activeNearbyChemist.address}</p>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <p className="text-xs text-slate-500">
+                                  No chemists found in this territory directory yet.
+                                </p>
+                              )}
+
+                              {nearbyPlacementType === "DOCTOR_DESIGNATED_CHEMIST" && (
+                                <input
+                                  type="text"
+                                  value={customNearbyChemistName}
+                                  onChange={(e) => setCustomNearbyChemistName(e.target.value)}
+                                  placeholder="Or type doctor-specified chemist name..."
+                                  className="w-full border border-purple-200 rounded-xl px-3 py-2 text-base sm:text-xs bg-white text-slate-900 placeholder:text-slate-400 focus:ring-2 focus:ring-purple-400 outline-none"
+                                />
+                              )}
+
+                              <div className="space-y-1">
+                                <label className="text-[11px] font-bold text-slate-700">
+                                  Stock / Placement Notes at Chemist:
+                                </label>
+                                <input
+                                  type="text"
+                                  value={nearbyPlacementNotes}
+                                  onChange={(e) => setNearbyPlacementNotes(e.target.value)}
+                                  placeholder="e.g. 5 boxes placed for Doctor prescriptions"
+                                  className="w-full border border-purple-200 rounded-xl px-3 py-2 text-base sm:text-xs bg-white text-slate-900 placeholder:text-slate-400 focus:ring-2 focus:ring-purple-400 outline-none"
+                                />
+                              </div>
+                            </div>
+                          )}
+
+                          {nearbyPlacementType === "IN_HOUSE" && (
+                            <div className="bg-purple-50/50 p-3 rounded-xl border border-purple-200/70 text-xs text-purple-900 space-y-1">
+                              <div className="flex items-center gap-1.5 font-bold">
+                                <Building size={14} className="text-purple-600" />
+                                <span>In-House Clinic Dispensary Tagged</span>
+                              </div>
+                              <p className="text-[11px] text-slate-600">
+                                Recorded as direct dispensary placement inside the clinic pharmacy.
+                              </p>
+                            </div>
+                          )}
+                        </>
                       )}
                     </div>
                   )}
@@ -2144,29 +2629,100 @@ function NewCallForm() {
                   </span>
                 </div>
 
-                {giveSamples && (
-                  <div className="space-y-2 bg-white border border-slate-200 rounded-lg p-3 max-h-56 overflow-y-auto">
-                    {samplesAvailable.map((s) => (
-                      <div key={s.productId} className="flex items-center justify-between gap-3">
-                        <div>
-                          <p className="text-sm font-semibold text-slate-800">{s.productName}</p>
-                          <p className="text-xs text-slate-400">{s.quantity} remaining in stock</p>
+                {giveSamples && (() => {
+                  const companySamples = samplesAvailable.filter((s) => s.inventoryScope !== "PCD");
+                  const pcdSamples = samplesAvailable.filter((s) => s.inventoryScope === "PCD");
+                  const q = sampleSearch.trim().toLowerCase();
+                  const filteredSamples = samplesAvailable.filter((s) => {
+                    if (samplePoolFilter === "COMPANY" && s.inventoryScope === "PCD") return false;
+                    if (samplePoolFilter === "PCD" && s.inventoryScope !== "PCD") return false;
+                    if (q && !s.productName.toLowerCase().includes(q)) return false;
+                    return true;
+                  });
+                  return (
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="inline-flex rounded-lg bg-white border border-slate-200 p-0.5 gap-0.5">
+                          {(
+                            [
+                              { id: "ALL" as const, label: `All (${samplesAvailable.length})` },
+                              { id: "COMPANY" as const, label: `Our (${companySamples.length})` },
+                              { id: "PCD" as const, label: `PCD (${pcdSamples.length})` },
+                            ] as const
+                          ).map((tab) => (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              onClick={() => setSamplePoolFilter(tab.id)}
+                              className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors ${
+                                samplePoolFilter === tab.id
+                                  ? tab.id === "PCD"
+                                    ? "bg-indigo-600 text-white"
+                                    : tab.id === "COMPANY"
+                                    ? "bg-emerald-600 text-white"
+                                    : "bg-slate-800 text-white"
+                                  : "text-slate-600 hover:bg-slate-100"
+                              }`}
+                            >
+                              {tab.label}
+                            </button>
+                          ))}
                         </div>
                         <input
-                          type="number"
-                          inputMode="numeric"
-                          min={0}
-                          max={s.quantity}
-                          value={samplesGiven[s.productId] ?? ""}
-                          onWheel={(e) => e.currentTarget.blur()}
-                          onChange={(e) => setSampleQty(s.productId, Number(e.target.value), s.quantity)}
-                          placeholder="0"
-                          className="w-20 border border-slate-300 rounded-lg px-2 py-2 text-base sm:text-sm text-right"
+                          type="text"
+                          value={sampleSearch}
+                          onChange={(e) => setSampleSearch(e.target.value)}
+                          placeholder="Search Our or PCD medicine..."
+                          className="flex-1 min-w-[160px] border border-slate-200 bg-white rounded-lg px-2.5 py-1.5 text-base sm:text-xs outline-none focus:ring-2 focus:ring-emerald-500/30"
                         />
                       </div>
-                    ))}
-                  </div>
-                )}
+
+                      <div className="space-y-2 bg-white border border-slate-200 rounded-lg p-3 max-h-64 overflow-y-auto">
+                        {filteredSamples.length === 0 ? (
+                          <p className="text-xs text-slate-400 text-center py-3">
+                            No matching medicines found.
+                          </p>
+                        ) : (
+                          filteredSamples.map((s) => {
+                            const isPcd = s.inventoryScope === "PCD";
+                            return (
+                              <div key={s.productId} className="flex items-center justify-between gap-3">
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <p className="text-sm font-semibold text-slate-800 truncate">{s.productName}</p>
+                                    <span
+                                      className={`text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded shrink-0 ${
+                                        isPcd
+                                          ? "bg-indigo-100 text-indigo-800"
+                                          : "bg-emerald-100 text-emerald-800"
+                                      }`}
+                                    >
+                                      {isPcd ? "PCD" : "OUR"}
+                                    </span>
+                                  </div>
+                                  <p className="text-xs text-slate-400">
+                                    {s.quantity} {s.source === "PCD_WAREHOUSE" ? "in PCD stock" : "remaining in stock"}
+                                  </p>
+                                </div>
+                                <input
+                                  type="number"
+                                  inputMode="numeric"
+                                  min={0}
+                                  max={s.quantity}
+                                  value={samplesGiven[s.productId] ?? ""}
+                                  onWheel={(e) => e.currentTarget.blur()}
+                                  onChange={(e) => setSampleQty(s.productId, Number(e.target.value), s.quantity)}
+                                  placeholder="0"
+                                  className="w-20 shrink-0 border border-slate-300 rounded-lg px-2 py-2 text-base sm:text-sm text-right"
+                                />
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             )}
 

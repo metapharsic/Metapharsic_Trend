@@ -16,6 +16,10 @@ import { startOfUtcDay, addUtcDays } from "@/lib/date";
 import { VisitDeduplicationAgentsService } from "@/services/visit-deduplication-agents.service";
 import { CallComplianceAgentsService } from "@/services/call-compliance-agents.service";
 import { NearbyChemistAgentsService } from "@/services/nearby-chemist-agents.service";
+import {
+  EntityFixedCallLinkService,
+  type FixedLinkChangeMode,
+} from "@/services/entity-fixed-call-link.service";
 import { ChemistStockService } from "@/services/chemist-stock.service";
 import {
   validateCompulsoryLeftoverCounts,
@@ -704,7 +708,46 @@ async function createVisit(req: AuthedRequest) {
         doctorId,
         chemistId,
         phone: phoneValidation.cleanPhone,
+        onlyFillIfMissing: true,
       }).catch((e) => console.error("[CallCompliance] Contact sync error:", e));
+    }
+
+    // 2b. Parse & pre-validate fixed Doctor <-> Chemist link rules BEFORE file uploads / DB transaction
+    const rawLinkChangeMode = formData.get("linkChangeMode")
+      ? String(formData.get("linkChangeMode")).toUpperCase()
+      : "KEEP";
+    const linkChangeMode: FixedLinkChangeMode =
+      rawLinkChangeMode === "CHANGE" || rawLinkChangeMode === "ADD" ? rawLinkChangeMode : "KEEP";
+    const nearbyChemistIdPre = formData.get("nearbyChemistId") ? String(formData.get("nearbyChemistId")).trim() || null : null;
+    const nearbyChemistNamePre = formData.get("nearbyChemistName") ? String(formData.get("nearbyChemistName")).trim() || null : null;
+    const nearbyChemistTypePre = formData.get("nearbyChemistType") ? String(formData.get("nearbyChemistType")).trim() || null : null;
+    const addedChemistId = formData.get("addedChemistId") ? String(formData.get("addedChemistId")).trim() || null : null;
+    const addedChemistName = formData.get("addedChemistName") ? String(formData.get("addedChemistName")).trim() || null : null;
+    const addedDoctorId = formData.get("addedDoctorId") ? String(formData.get("addedDoctorId")).trim() || null : null;
+
+    if (doctorId && (nearbyChemistTypePre || linkChangeMode !== "KEEP")) {
+      const linkCheck = await EntityFixedCallLinkService.validateDoctorChemistUpdate({
+        doctorId,
+        placementType: nearbyChemistTypePre || "NEAREST_CHEMIST",
+        chemistId: nearbyChemistIdPre,
+        customChemistName: nearbyChemistTypePre === "DOCTOR_DESIGNATED_CHEMIST" ? nearbyChemistNamePre : null,
+        changeMode: linkChangeMode,
+        addedChemistId,
+        addedChemistName,
+      });
+      if (!linkCheck.ok) {
+        return badRequest(linkCheck.error);
+      }
+    } else if (chemistId && (prescribedDoctorId || linkChangeMode !== "KEEP")) {
+      const linkCheck = await EntityFixedCallLinkService.validateChemistDoctorUpdate({
+        chemistId,
+        doctorId: prescribedDoctorId || null,
+        changeMode: linkChangeMode,
+        addedDoctorId,
+      });
+      if (!linkCheck.ok) {
+        return badRequest(linkCheck.error);
+      }
     }
 
     // 3. Honest GPS Telemetry Processing (Never fabricate coordinates!)
@@ -855,6 +898,7 @@ async function createVisit(req: AuthedRequest) {
           await CallComplianceAgentsService.syncEntityContactNumber({
             doctorId: prescribedDoctorId,
             phone: docPhoneCheck.cleanPhone,
+            onlyFillIfMissing: true,
           });
         }
       }
@@ -949,7 +993,35 @@ async function createVisit(req: AuthedRequest) {
             data: { quantity: { decrement: sample.quantity } },
           });
           if (decremented.count === 0) {
-            throw new Error(`Insufficient sample stock for product ${sample.productId}`);
+            const pcdProduct = await tx.product.findUnique({
+              where: { id: sample.productId },
+              select: { id: true, inventoryScope: true },
+            });
+            if (pcdProduct?.inventoryScope === "PCD") {
+              const pcdDecremented = await tx.product.updateMany({
+                where: { id: sample.productId, inventoryScope: "PCD", stockQty: { gte: sample.quantity } },
+                data: { stockQty: { decrement: sample.quantity } },
+              });
+              if (pcdDecremented.count === 0) {
+                throw new Error(`Insufficient sample stock for product ${sample.productId}`);
+              }
+              const updatedPcd = await tx.product.findUniqueOrThrow({
+                where: { id: sample.productId },
+                select: { stockQty: true },
+              });
+              await tx.inventoryMovement.create({
+                data: {
+                  productId: sample.productId,
+                  type: "PCD_DISPATCH",
+                  delta: -sample.quantity,
+                  quantityAfter: updatedPcd.stockQty,
+                  employeeId: employee.id,
+                  note: `PCD sample given on call ${visitId.slice(0, 8).toUpperCase()}`,
+                },
+              });
+            } else {
+              throw new Error(`Insufficient sample stock for product ${sample.productId}`);
+            }
           }
         }
       }
@@ -997,6 +1069,29 @@ async function createVisit(req: AuthedRequest) {
             previousLeftoverQty: entry.previousLeftoverQty,
             notes: entry.notes,
           })),
+        });
+      }
+
+      if (doctorId && (nearbyChemistTypePre || linkChangeMode !== "KEEP")) {
+        await EntityFixedCallLinkService.applyDoctorChemistFix({
+          doctorId,
+          placementType: nearbyChemistTypePre || "NEAREST_CHEMIST",
+          chemistId: nearbyChemistIdPre,
+          customChemistName: nearbyChemistTypePre === "DOCTOR_DESIGNATED_CHEMIST" ? nearbyChemistNamePre : null,
+          changeMode: linkChangeMode,
+          addedChemistId,
+          addedChemistName,
+          employeeId: employee.id,
+          tx,
+        });
+      } else if (chemistId && (prescribedDoctorId || linkChangeMode !== "KEEP")) {
+        await EntityFixedCallLinkService.applyChemistDoctorFix({
+          chemistId,
+          doctorId: prescribedDoctorId || null,
+          changeMode: linkChangeMode,
+          addedDoctorId,
+          employeeId: employee.id,
+          tx,
         });
       }
 
@@ -1071,6 +1166,12 @@ async function createVisit(req: AuthedRequest) {
       }
     }
 
+    const updatedFixedLink = doctorId
+      ? await EntityFixedCallLinkService.getDoctorFixedChemistLink(doctorId).catch(() => null)
+      : chemistId
+      ? await EntityFixedCallLinkService.getChemistFixedDoctorLink(chemistId).catch(() => null)
+      : null;
+
     return ok({
       visitId: visit.id,
       success: true,
@@ -1094,6 +1195,7 @@ async function createVisit(req: AuthedRequest) {
       tourPlanSync,
       nearbyChemistSync: nearbyChemistSyncResult,
       chemistDl: dlCopyResult,
+      fixedLink: updatedFixedLink,
       stockAuditsCount: leftoverAuditEntries.length,
     });
   } catch (err) {
