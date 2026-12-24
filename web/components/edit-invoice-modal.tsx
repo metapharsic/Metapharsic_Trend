@@ -147,11 +147,13 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
         setDueDate(inv.dueDate ? new Date(inv.dueDate).toISOString().slice(0, 10) : "");
         setPaid(Boolean(inv.paid));
 
-        setPartyName(inv.partyName || inv.order?.chemist?.billingName || inv.order?.chemist?.name || "");
-        setPartyGstNo(inv.partyGstNo || inv.order?.chemist?.gstNo || "");
-        setPartyPhone(inv.partyPhone || inv.order?.chemist?.mobile || "");
-        setPartyAddress(inv.partyAddress || inv.order?.chemist?.address || "");
-        setPartyDlNo(inv.partyDlNo || inv.order?.chemist?.licenseNo || "");
+        const chemName = inv.order?.chemist?.name?.trim();
+        const isPlaceholderName = !chemName || /^(address|name|shop|store|n\/?a|unknown|customer|chemist|-+|\.+)$/i.test(chemName);
+        setPartyName(!isPlaceholderName ? chemName : (inv.partyName || chemName || ""));
+        setPartyGstNo(inv.order?.chemist?.gstNo || inv.partyGstNo || "");
+        setPartyPhone(inv.order?.chemist?.mobile || inv.partyPhone || "");
+        setPartyAddress(!isPlaceholderName ? (inv.order?.chemist?.address || inv.partyAddress || "") : (inv.partyAddress || inv.order?.chemist?.address || ""));
+        setPartyDlNo(!isPlaceholderName ? (inv.order?.chemist?.licenseNo || inv.partyDlNo || "") : (inv.partyDlNo || inv.order?.chemist?.licenseNo || ""));
 
         setTransport(inv.transport || "");
         setLrNo(inv.lrNo || "");

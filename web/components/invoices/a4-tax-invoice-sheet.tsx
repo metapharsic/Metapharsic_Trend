@@ -165,20 +165,43 @@ export interface ResolvedBuyerDetails {
   buyerBeat: string | null;
 }
 
+function isPlaceholderEntityName(value: string | null | undefined): boolean {
+  if (!value) return true;
+  return /^(address|name|shop|store|n\/?a|unknown|customer|chemist|-+|\.+)$/i.test(value.trim());
+}
+
 export function resolveInvoiceBuyerDetails(order: {
   invoice?: Partial<InvoiceRecord> | null;
   chemist?: InvoiceOrderDetail["chemist"];
   doctor?: InvoiceOrderDetail["doctor"];
 }): ResolvedBuyerDetails {
   const inv = order.invoice;
+  const chemistName = pickNonEmpty(order.chemist?.name);
+  const chemistHasValidName = chemistName !== null && !isPlaceholderEntityName(chemistName);
+
+  // Prefer the live Master Profile legal entity name (`chemist.name`) over stale
+  // invoice snapshots so updates made in Master Profiles reflect immediately on print.
+  // Skip placeholder records (e.g. "Address") so real invoice snapshots stay protected.
   let buyerName =
-    pickNonEmpty(inv?.partyName, order.chemist?.billingName, order.chemist?.name, order.doctor?.fullName) || "—";
+    (chemistHasValidName ? chemistName : null) ||
+    pickNonEmpty(inv?.partyName, order.chemist?.billingName, order.chemist?.name, order.doctor?.fullName) ||
+    "—";
   const buyerAddress =
-    pickNonEmpty(inv?.partyAddress, order.chemist?.address, order.doctor?.clinicAddress) || "—";
-  let buyerGstin = pickNonEmpty(inv?.partyGstNo, order.chemist?.gstNo);
-  let buyerDlNo = pickNonEmpty(inv?.partyDlNo, order.chemist?.licenseNo);
-  const buyerPhone = pickNonEmpty(inv?.partyPhone, order.chemist?.mobile, order.doctor?.mobile);
-  const buyerContactPerson = pickNonEmpty(order.chemist?.contactPerson);
+    (chemistHasValidName
+      ? pickNonEmpty(order.chemist?.address, inv?.partyAddress, order.doctor?.clinicAddress)
+      : pickNonEmpty(inv?.partyAddress, order.chemist?.address, order.doctor?.clinicAddress)) || "—";
+  let buyerGstin = chemistHasValidName
+    ? pickNonEmpty(order.chemist?.gstNo, inv?.partyGstNo)
+    : pickNonEmpty(inv?.partyGstNo, order.chemist?.gstNo);
+  let buyerDlNo = chemistHasValidName
+    ? pickNonEmpty(order.chemist?.licenseNo, inv?.partyDlNo)
+    : pickNonEmpty(inv?.partyDlNo, order.chemist?.licenseNo);
+  const buyerPhone = pickNonEmpty(order.chemist?.mobile, inv?.partyPhone, order.doctor?.mobile);
+  const rawBillingName = pickNonEmpty(order.chemist?.billingName);
+  const buyerContactPerson = pickNonEmpty(
+    order.chemist?.contactPerson,
+    rawBillingName && rawBillingName.toLowerCase() !== buyerName.toLowerCase() ? rawBillingName : null
+  );
   const buyerEmail = pickNonEmpty(order.chemist?.email);
   const buyerDlExpiry = order.chemist?.dlExpiryDate ?? null;
 

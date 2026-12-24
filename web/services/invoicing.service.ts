@@ -855,7 +855,7 @@ export class InvoicingService {
           invoiceNo,
           amount: orderValue,
           paid: false,
-          partyName: chemist?.billingName || chemist?.name || order.doctor?.fullName || "Valued Customer",
+          partyName: chemist?.name || chemist?.billingName || order.doctor?.fullName || "Valued Customer",
           partyGstNo: chemist?.gstNo || null,
           partyAddress: chemist?.address || order.doctor?.clinicAddress || "Registered Territory Address",
           partyDlNo: chemist?.licenseNo || null,

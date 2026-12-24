@@ -344,9 +344,8 @@ async function createOrder(req: AuthedRequest) {
           invoiceNo: `INV-${createdOrder.createdAt.getTime()}-${createdOrder.id.slice(0, 6).toUpperCase()}`,
           amount: newOrderValue,
           paid: false,
-          // Snapshot the billing party as it stands right now — later edits to
-          // the chemist's billing details must not retroactively alter this invoice.
-          partyName: chemist.billingName || chemist.name,
+          // Snapshot the legal firm name (`chemist.name`) rather than proprietor/billing contact.
+          partyName: chemist.name || chemist.billingName,
           partyGstNo: chemist.gstNo,
           partyAddress: chemist.address,
           partyDlNo: chemist.licenseNo,

@@ -168,6 +168,7 @@ interface InvoiceRow {
   id: string;
   orderId: string;
   invoiceNo: string;
+  partyName?: string | null;
   amount: string;
   grandTotal?: string | null;
   paid: boolean;
@@ -403,14 +404,12 @@ export default function OrdersDashboard() {
   const [cadenceQuarter, setCadenceQuarter] = useState("Q4");
   const [selectedTerritoryId, setSelectedTerritoryId] = useState("");
   const [selectedEmployeeId, setSelectedEmployeeId] = useState("");
-  const [dimensionView, setDimensionView] = useState<"LIST" | "UNBILLED" | "AREA" | "PERSON" | "TIMELINE">("LIST");
+  const [dimensionView, setDimensionView] = useState<"LIST" | "AREA" | "PERSON" | "TIMELINE">("LIST");
   const [reconFilter, setReconFilter] = useState<"ALL" | "MISMATCH" | "NO_DIST">("MISMATCH");
   const [invoicingSummary, setInvoicingSummary] = useState<any | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [batchGenerating, setBatchGenerating] = useState(false);
   const [batchSuccessMsg, setBatchSuccessMsg] = useState<string | null>(null);
-  const [selectedUnbilledIds, setSelectedUnbilledIds] = useState<Record<string, boolean>>({});
-  const [unbilledSearch, setUnbilledSearch] = useState("");
 
   // History Tab State (server-paginated & filtered)
   const [history, setHistory] = useState<any[]>([]);
@@ -615,7 +614,6 @@ export default function OrdersDashboard() {
       const data = res.data?.data;
       if (data) {
         setBatchSuccessMsg(data.message);
-        setSelectedUnbilledIds({});
         load(ordersPage, orderStatusFilter, orderSearch);
         loadInvoices(1);
         loadInvoicingSummary();
@@ -687,7 +685,6 @@ export default function OrdersDashboard() {
     setHistoryPage(1);
     setSelectedOrderIds({});
     setSelectedInvoiceOrderIds({});
-    setSelectedUnbilledIds({});
     loadInvoices(1, nextScope);
     loadInvoicingSummary(nextScope);
   };
@@ -847,26 +844,6 @@ export default function OrdersDashboard() {
     if (activeTab === "history") loadHistory();
   };
 
-  // Unbilled queue filtering
-  const unbilledQueue = useMemo(() => {
-    const raw: any[] = invoicingSummary?.uninvoicedOrders ?? [];
-    const q = unbilledSearch.trim().toLowerCase();
-    if (!q) return raw;
-    return raw.filter(
-      (o) =>
-        o.id.toLowerCase().includes(q) ||
-        (o.chemistName ?? "").toLowerCase().includes(q) ||
-        (o.doctorName ?? "").toLowerCase().includes(q) ||
-        (o.territoryName ?? "").toLowerCase().includes(q) ||
-        (o.employeeName ?? "").toLowerCase().includes(q)
-    );
-  }, [invoicingSummary?.uninvoicedOrders, unbilledSearch]);
-
-  const checkedUnbilledIds = useMemo(
-    () => unbilledQueue.filter((o) => selectedUnbilledIds[o.id]).map((o) => o.id),
-    [unbilledQueue, selectedUnbilledIds]
-  );
-
   const checkedOrdersCount = useMemo(
     () => orders.filter((o) => selectedOrderIds[o.id]).length,
     [orders, selectedOrderIds]
@@ -997,7 +974,7 @@ export default function OrdersDashboard() {
                 type="button"
                 onClick={() => {
                   setActiveTab("invoices");
-                  if (pendingUnbilledCount > 0) setDimensionView("UNBILLED");
+                  setDimensionView("LIST");
                 }}
                 className={`px-4 py-2.5 rounded-xl text-xs font-bold border transition-all flex items-center gap-2 ${
                   activeTab === "invoices"
@@ -1007,11 +984,6 @@ export default function OrdersDashboard() {
               >
                 <Receipt size={15} />
                 <span>Invoicing Hub</span>
-                {pendingUnbilledCount > 0 && (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-400 text-slate-950">
-                    {pendingUnbilledCount} Unbilled
-                  </span>
-                )}
               </button>
 
               {canBook && (
@@ -1064,7 +1036,7 @@ export default function OrdersDashboard() {
               type="button"
               onClick={() => {
                 setActiveTab("invoices");
-                setDimensionView("UNBILLED");
+                setDimensionView("LIST");
               }}
               className="text-left bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 rounded-2xl px-4 py-3 transition-colors group"
             >
@@ -1820,7 +1792,6 @@ export default function OrdersDashboard() {
                 {(
                   [
                     { key: "LIST", label: "Invoices List", icon: Receipt },
-                    { key: "UNBILLED", label: `Unbilled Queue (${pendingUnbilledCount})`, icon: Clock },
                     { key: "AREA", label: "Area-Wise", icon: MapPin },
                     { key: "PERSON", label: "Person-Wise", icon: Users },
                     { key: "TIMELINE", label: "Timeline Buckets", icon: BarChart3 },
@@ -2098,138 +2069,6 @@ export default function OrdersDashboard() {
                   <p className="text-xs text-slate-400">No unpaid aging data</p>
                 )}
               </div>
-            </div>
-          )}
-
-          {/* ── VIEW: UNBILLED QUEUE WITH MULTI-SELECT BATCHING ── */}
-          {dimensionView === "UNBILLED" && (
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-200/80 overflow-hidden">
-              <div className="px-6 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-sm font-display font-bold text-slate-900 flex items-center gap-2">
-                    <Clock size={16} className="text-purple-600" />
-                    Unbilled Orders Queue ({unbilledQueue.length})
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Select specific orders to batch-generate GST tax invoices with auto ledger postings
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative">
-                    <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                    <input
-                      type="text"
-                      value={unbilledSearch}
-                      onChange={(e) => setUnbilledSearch(e.target.value)}
-                      placeholder="Filter queue…"
-                      className="pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl"
-                    />
-                  </div>
-                  {checkedUnbilledIds.length > 0 && (
-                    <button
-                      type="button"
-                      disabled={batchGenerating}
-                      onClick={() => triggerBatchInvoicing({ orderIds: checkedUnbilledIds })}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm disabled:opacity-50"
-                    >
-                      <FileCheck size={13} />
-                      Generate Selected ({checkedUnbilledIds.length})
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {summaryLoading ? (
-                <div className="flex justify-center py-16">
-                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-emerald-600" />
-                </div>
-              ) : unbilledQueue.length === 0 ? (
-                <div className="px-6 py-14 text-center text-slate-400">
-                  <CheckCircle2 size={32} className="mx-auto mb-2 text-emerald-400" />
-                  <p className="text-sm font-semibold text-slate-600">No unbilled orders waiting in this scope.</p>
-                </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm min-w-[680px]">
-                    <thead>
-                      <tr className="bg-slate-50 text-left text-[11px] text-slate-500 uppercase tracking-wider border-b border-slate-200">
-                        <th className="px-4 py-3 w-10">
-                          <input
-                            type="checkbox"
-                            checked={unbilledQueue.length > 0 && checkedUnbilledIds.length === unbilledQueue.length}
-                            onChange={(e) => {
-                              const checked = e.target.checked;
-                              const next: Record<string, boolean> = {};
-                              if (checked) {
-                                for (const o of unbilledQueue) next[o.id] = true;
-                              }
-                              setSelectedUnbilledIds(next);
-                            }}
-                            aria-label="Select all unbilled orders"
-                            className="rounded border-slate-300 text-emerald-600"
-                          />
-                        </th>
-                        <th className="px-4 py-3 font-bold">Order Date</th>
-                        <th className="px-4 py-3 font-bold">Chemist &amp; Territory</th>
-                        <th className="px-4 py-3 font-bold">Prescriber &amp; Rep</th>
-                        <th className="px-4 py-3 font-bold text-center">Items</th>
-                        <th className="px-4 py-3 font-bold text-right">Order Value</th>
-                        <th className="px-4 py-3 font-bold text-right">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {unbilledQueue.map((o) => (
-                        <tr key={o.id} className="hover:bg-slate-50/80 transition-colors">
-                          <td className="px-4 py-3.5">
-                            <input
-                              type="checkbox"
-                              checked={Boolean(selectedUnbilledIds[o.id])}
-                              onChange={(e) =>
-                                setSelectedUnbilledIds((prev) => ({ ...prev, [o.id]: e.target.checked }))
-                              }
-                              aria-label={`Select order ${o.id}`}
-                              className="rounded border-slate-300 text-emerald-600"
-                            />
-                          </td>
-                          <td className="px-4 py-3.5 text-xs text-slate-600 whitespace-nowrap">
-                            {new Date(o.orderDate).toLocaleDateString("en-IN", {
-                              day: "2-digit",
-                              month: "short",
-                              year: "numeric",
-                            })}
-                          </td>
-                          <td className="px-4 py-3.5">
-                            <p className="font-bold text-slate-900">{o.chemistName}</p>
-                            <p className="text-[11px] text-slate-500">
-                              {o.territoryName}
-                              {o.subArea ? ` · ${o.subArea}` : ""}
-                            </p>
-                          </td>
-                          <td className="px-4 py-3.5 text-xs">
-                            <p className="font-semibold text-slate-700">{o.employeeName}</p>
-                            {o.doctorName && <p className="text-[11px] text-purple-700">Dr. {o.doctorName}</p>}
-                          </td>
-                          <td className="px-4 py-3.5 text-center font-bold text-slate-700">{o.itemsCount}</td>
-                          <td className="px-4 py-3.5 text-right font-bold text-slate-900 tabular-nums">
-                            {currency(o.amount)}
-                          </td>
-                          <td className="px-4 py-3.5 text-right">
-                            <button
-                              type="button"
-                              disabled={batchGenerating}
-                              onClick={() => triggerBatchInvoicing({ orderIds: [o.id] })}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold disabled:opacity-50"
-                            >
-                              <FileCheck size={12} /> Generate
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
             </div>
           )}
 
@@ -2857,7 +2696,7 @@ export default function OrdersDashboard() {
                               />
                             </th>
                             <th className="px-4 py-3 font-bold">Invoice No</th>
-                            <th className="px-4 py-3 font-bold">Chemist (Customer)</th>
+                            <th className="px-4 py-3 font-bold min-w-[200px] max-w-[260px]">Chemist (Customer)</th>
                             <th className="px-4 py-3 font-bold">Prescribed Doctor</th>
                             <th className="px-4 py-3 font-bold">Booked By</th>
                             <th className="px-4 py-3 font-bold text-right">Amount</th>
@@ -2915,9 +2754,11 @@ export default function OrdersDashboard() {
                                     </p>
                                   </td>
 
-                                  <td className="px-4 py-4 align-top">
-                                    <p className="font-bold text-slate-900">
-                                      {chemistObj?.name || "Unknown Chemist"}
+                                  <td className="px-4 py-4 align-top min-w-[200px] max-w-[260px]">
+                                    <p className="font-bold text-slate-900 leading-snug">
+                                      {chemistObj?.name && !/^(address|name|shop|store|n\/?a|unknown|customer|chemist|-+|\.+)$/i.test(chemistObj.name.trim())
+                                        ? chemistObj.name
+                                        : inv.partyName || chemistObj?.name || "Unknown Chemist"}
                                     </p>
                                     <div className="flex flex-wrap items-center gap-1.5 mt-1">
                                       {chemistObj?.territory?.name && (

@@ -246,4 +246,35 @@ describe("Invoice Print Layout — Full A4 Portrait Pattern Only", () => {
     expect(await screen.findByText("63/HD/AP/97/R")).toBeInTheDocument();
     expect(screen.getByText("UNREGISTERED")).toBeInTheDocument();
   });
+
+  it("prefers updated Master Profile entity name & address over stale snapshot, and ignores placeholder 'Address'", async () => {
+    const hpOrder = buildSampleOrder("ord-11112222", "INV-HP", "Health point");
+    hpOrder.chemist.name = "M/s HEALTH POINT MEDICAL AND GENERAL STORES";
+    (hpOrder.chemist as any).billingName = "Mohammed Anas";
+    hpOrder.chemist.address = "D.NO. 18-8-123/B/2, Riyasath Nagar, Edi Bazar, Hyderabad";
+    (hpOrder.chemist as any).licenseNo = "AP/16/03/2014-112857, 112858";
+    hpOrder.invoice.partyName = "Health point";
+    hpOrder.invoice.partyAddress = "Santosh Nagar";
+    hpOrder.invoice.partyDlNo = null;
+
+    mockedGet.mockImplementationOnce(async () => ({ data: { data: { order: hpOrder } } }));
+    const { unmount } = render(<InvoicePage />);
+    expect(await screen.findByText("M/s HEALTH POINT MEDICAL AND GENERAL STORES")).toBeInTheDocument();
+    expect(screen.getByText("D.NO. 18-8-123/B/2, Riyasath Nagar, Edi Bazar, Hyderabad")).toBeInTheDocument();
+    expect(screen.getByText("AP/16/03/2014-112857, 112858")).toBeInTheDocument();
+    expect(screen.getByText(/Attn: Mohammed Anas/i)).toBeInTheDocument();
+    unmount();
+
+    const zzOrder = buildSampleOrder("ord-11112222", "INV-ZZ", "Zam Zam Medical and General Store");
+    zzOrder.chemist.name = "Address";
+    zzOrder.chemist.address = "Verma Health Clinic, New Delhi";
+    zzOrder.invoice.partyName = "Zam Zam Medical and General Store";
+    zzOrder.invoice.partyAddress = "SantoshNagar";
+
+    mockedGet.mockImplementationOnce(async () => ({ data: { data: { order: zzOrder } } }));
+    render(<InvoicePage />);
+    expect(await screen.findByText("M/S Zam Zam Medical and General Store")).toBeInTheDocument();
+    expect(screen.getByText("SantoshNagar")).toBeInTheDocument();
+    expect(screen.queryByText(/Verma Health Clinic/i)).not.toBeInTheDocument();
+  });
 });

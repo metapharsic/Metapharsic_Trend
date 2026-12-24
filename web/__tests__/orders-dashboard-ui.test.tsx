@@ -449,18 +449,8 @@ describe("Orders & Invoicing Central UI", () => {
       })
     );
 
-    // Unbilled queue selective generation
-    fireEvent.click(screen.getByRole("button", { name: /Unbilled Queue/i }));
-    expect(await screen.findByText("MedPlus Chemist")).toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText("Select order ord-unbilled-1"));
-    fireEvent.click(screen.getByRole("button", { name: /Generate Selected \(1\)/i }));
-
-    await waitFor(() =>
-      expect(mockedPost).toHaveBeenCalledWith(
-        "/api/invoices/generate-batch",
-        expect.objectContaining({ orderIds: ["ord-unbilled-1"] })
-      )
-    );
+    // Unbilled Queue tab removed safely without data changes
+    expect(screen.queryByRole("button", { name: /Unbilled Queue/i })).not.toBeInTheDocument();
   });
 
   it("shows live chemist credit headroom and enforces orders.yaml validations in NewOrderModal", async () => {

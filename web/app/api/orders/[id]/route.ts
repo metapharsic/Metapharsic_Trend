@@ -352,7 +352,7 @@ async function updateOrderItemsInner(req: AuthedRequest, id: string, body: unkno
           invoiceNo: `INV-${order.createdAt.getTime()}-${order.id.slice(0, 6).toUpperCase()}`,
           amount: newOrderValue,
           paid: false,
-          partyName: party ? ((party as any)?.billingName || party.name) : "Customer",
+          partyName: party ? (party.name || (party as any)?.billingName) : "Customer",
           partyGstNo: (party as any)?.gstNo ?? null,
           partyAddress: (party as any)?.address ?? null,
           partyDlNo: (party as any)?.licenseNo ?? null,
