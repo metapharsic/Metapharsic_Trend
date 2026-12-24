@@ -6,6 +6,8 @@ import { Printer, ArrowLeft, Layers } from "lucide-react";
 import QRCode from "qrcode";
 import { apiClient } from "@/lib/api-client";
 import {
+  A4_LANDSCAPE_MAX_ROTATE_LINES,
+  A4_LANDSCAPE_PRINT_CSS,
   A4TaxInvoiceSheet,
   resolveInvoiceBuyerDetails,
   type InvoiceCompanySettings,
@@ -91,86 +93,7 @@ function BatchPrintContent() {
 
   return (
     <div className="min-h-screen bg-slate-200 py-6 px-3 print:bg-white print:p-0 print:m-0 print:w-full">
-      <style jsx global>{`
-        .invoice-card table tbody tr,
-        .invoice-card table tbody td {
-          background-color: transparent !important;
-        }
-        @media print {
-          @page {
-            size: A4 landscape;
-            margin: 5mm 6mm;
-          }
-          html, body {
-            width: 100% !important;
-            max-width: 100% !important;
-            margin: 0 !important;
-            padding: 0 !important;
-            background: #ffffff !important;
-            -webkit-print-color-adjust: exact !important;
-            print-color-adjust: exact !important;
-          }
-          .batch-page-group {
-            page-break-after: always !important;
-            break-after: page !important;
-          }
-          .batch-page-group:last-child {
-            page-break-after: auto !important;
-            break-after: auto !important;
-          }
-          .invoice-card {
-            border: 1.5pt solid #0f172a !important;
-            box-shadow: none !important;
-            border-radius: 0 !important;
-            width: 100% !important;
-          }
-          .invoice-card table {
-            width: 100% !important;
-            table-layout: fixed !important;
-            border-collapse: collapse !important;
-          }
-          .invoice-card thead {
-            display: table-header-group !important;
-          }
-          .invoice-card tfoot {
-            display: table-row-group !important;
-          }
-          .invoice-card tbody tr,
-          .invoice-footer-block {
-            break-inside: avoid !important;
-            page-break-inside: avoid !important;
-          }
-          .invoice-card table thead th,
-          .invoice-dark-bar {
-            background-color: #0f172a !important;
-            color: #ffffff !important;
-            -webkit-print-color-adjust: exact !important;
-            print-color-adjust: exact !important;
-          }
-          .invoice-card .invoice-table th {
-            font-size: 7pt !important;
-            padding: 3pt 3pt !important;
-            line-height: 1.2 !important;
-          }
-          .invoice-card .invoice-table td {
-            font-size: 7.4pt !important;
-            padding: 3pt 3pt !important;
-            line-height: 1.25 !important;
-          }
-          .invoice-title {
-            font-size: 14pt !important;
-            font-weight: 900 !important;
-          }
-          .invoice-company-name {
-            font-size: 13pt !important;
-            font-weight: 900 !important;
-          }
-          .invoice-grand-total {
-            font-size: 14pt !important;
-            font-weight: 900 !important;
-          }
-        }
-      `}</style>
+      <style>{A4_LANDSCAPE_PRINT_CSS}</style>
 
       {/* Toolbar */}
       <div className="max-w-[1160px] mx-auto mb-6 bg-slate-950 text-white rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 shadow-lg print:hidden">
@@ -233,7 +156,11 @@ function BatchPrintContent() {
             const finalGrandTotal = Number(inv?.grandTotal ?? inv?.amount ?? 0);
 
             return (
-              <div key={order.id} className="batch-page-group">
+              <div
+                key={order.id}
+                className="batch-page-group"
+                data-landscape-rotate={(order.items || []).length <= A4_LANDSCAPE_MAX_ROTATE_LINES ? "true" : "false"}
+              >
                 <A4TaxInvoiceSheet
                   copyLabel="ORIGINAL FOR RECIPIENT"
                   order={order}

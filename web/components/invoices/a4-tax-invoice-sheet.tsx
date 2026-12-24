@@ -234,6 +234,162 @@ export function resolveInvoiceBuyerDetails(order: {
   };
 }
 
+export const A4_LANDSCAPE_MAX_ROTATE_LINES = 12;
+
+export const A4_LANDSCAPE_PRINT_CSS = `
+  @page {
+    size: A4 landscape;
+    margin: 5mm 6mm;
+  }
+  .invoice-card table tbody tr,
+  .invoice-card table tbody td {
+    background-color: transparent !important;
+  }
+  @media print {
+    html, body {
+      width: 100% !important;
+      max-width: 100% !important;
+      height: auto !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      background: #ffffff !important;
+      color: #000000 !important;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif !important;
+    }
+    .no-print {
+      display: none !important;
+    }
+    .page-break {
+      page-break-before: always !important;
+      break-before: page !important;
+    }
+    .batch-page-group {
+      page-break-after: always !important;
+      break-after: page !important;
+    }
+    .batch-page-group:last-child {
+      page-break-after: auto !important;
+      break-after: auto !important;
+    }
+    .a4-sheet {
+      width: 100% !important;
+      max-width: 100% !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      box-sizing: border-box !important;
+    }
+    .invoice-card {
+      border: 1.5pt solid #0f172a !important;
+      box-shadow: none !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      border-radius: 0 !important;
+      padding: 2.5mm 3mm !important;
+      box-sizing: border-box !important;
+    }
+    .invoice-table-wrap {
+      overflow: visible !important;
+    }
+    .invoice-card table {
+      width: 100% !important;
+      table-layout: fixed !important;
+      border-collapse: collapse !important;
+    }
+    .invoice-card thead {
+      display: table-header-group !important;
+    }
+    .invoice-card tfoot {
+      display: table-row-group !important;
+    }
+    .invoice-card tbody tr,
+    .invoice-footer-block {
+      break-inside: avoid !important;
+      page-break-inside: avoid !important;
+    }
+    .invoice-card table thead th,
+    .invoice-dark-bar {
+      background-color: #0f172a !important;
+      color: #ffffff !important;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    .invoice-card table tbody tr,
+    .invoice-card table tbody td {
+      background-color: transparent !important;
+    }
+    .invoice-card table,
+    .invoice-card th,
+    .invoice-card td,
+    .invoice-card .border,
+    .invoice-card .border-t,
+    .invoice-card .border-b,
+    .invoice-card .border-l,
+    .invoice-card .border-r {
+      border-color: #000000 !important;
+    }
+    .invoice-card .invoice-table th {
+      font-size: 6.7pt !important;
+      padding: 2.5pt 2pt !important;
+      line-height: 1.15 !important;
+      overflow-wrap: break-word !important;
+    }
+    .invoice-card .invoice-table td {
+      font-size: 7pt !important;
+      padding: 2.5pt 2pt !important;
+      line-height: 1.2 !important;
+      font-variant-numeric: tabular-nums !important;
+    }
+    .invoice-title {
+      font-size: 14pt !important;
+      font-weight: 900 !important;
+    }
+    .invoice-company-name {
+      font-size: 13pt !important;
+      font-weight: 900 !important;
+    }
+    .invoice-grand-total {
+      font-size: 14pt !important;
+      font-weight: 900 !important;
+    }
+  }
+  /* Fallback when a mobile browser / AirPrint ignores @page landscape and serves Portrait paper */
+  @media print and (orientation: portrait) {
+    .a4-sheet[data-landscape-rotate="true"],
+    .batch-page-group[data-landscape-rotate="true"] {
+      position: relative !important;
+      width: 192mm !important;
+      height: 274mm !important;
+      margin: 0 auto !important;
+      padding: 0 !important;
+      overflow: visible !important;
+      break-inside: avoid !important;
+      page-break-inside: avoid !important;
+    }
+    .a4-sheet[data-landscape-rotate="true"] > .invoice-card,
+    .batch-page-group[data-landscape-rotate="true"] > .invoice-card {
+      position: absolute !important;
+      top: 0 !important;
+      left: 192mm !important;
+      width: 274mm !important;
+      max-width: none !important;
+      transform-origin: top left !important;
+      transform: rotate(90deg) !important;
+    }
+    .a4-sheet[data-landscape-rotate="false"] .invoice-card .invoice-table th,
+    .batch-page-group[data-landscape-rotate="false"] .invoice-card .invoice-table th {
+      font-size: 5.2pt !important;
+      padding: 2pt 1.2pt !important;
+    }
+    .a4-sheet[data-landscape-rotate="false"] .invoice-card .invoice-table td,
+    .batch-page-group[data-landscape-rotate="false"] .invoice-card .invoice-table td {
+      font-size: 5.3pt !important;
+      padding: 2pt 1.2pt !important;
+    }
+  }
+`;
+
 export interface A4TaxInvoiceSheetProps {
   copyLabel: string;
   order: InvoiceOrderDetail;
@@ -451,10 +607,10 @@ export function A4TaxInvoiceSheet({
         </div>
 
         {/* SECTION 3: 6-COLUMN INVOICE & DISPATCH AUDIT MATRIX */}
-        <div className="border-2 border-slate-900 bg-transparent grid grid-cols-6 text-[8.5px] font-mono">
+        <div className="border-2 border-slate-900 bg-transparent grid grid-cols-[1.5fr_0.9fr_0.9fr_1fr_1fr_0.85fr] text-[8.5px] font-mono">
           <div className="p-1 border-r border-slate-800 min-w-0">
             <span className="block text-[6.5px] font-sans font-bold text-slate-600 uppercase">Invoice No</span>
-            <span className="font-bold text-slate-950 text-[9px] break-all leading-tight block">{inv?.invoiceNo ?? "INV-PENDING"}</span>
+            <span className="font-bold text-slate-950 text-[8.5px] break-all leading-tight block">{inv?.invoiceNo ?? "INV-PENDING"}</span>
           </div>
           <div className="p-1 border-r border-slate-800 min-w-0">
             <span className="block text-[6.5px] font-sans font-bold text-slate-600 uppercase">Invoice Date</span>
@@ -479,45 +635,45 @@ export function A4TaxInvoiceSheet({
         </div>
 
         {/* SECTION 4: FULL LINE ITEMS TABLE (Generous A4 Landscape widths, zero overlap) */}
-        <div className="border-2 border-slate-900 bg-transparent">
-          <table className="invoice-table w-full table-fixed border-collapse text-[8.5px] bg-transparent">
+        <div className="invoice-table-wrap border-2 border-slate-900 bg-transparent overflow-x-auto print:overflow-visible">
+          <table className="invoice-table w-full min-w-[780px] print:min-w-0 table-fixed border-collapse text-[8.5px] bg-transparent">
             <colgroup>
               {taxSplit === "CGST_SGST" ? (
                 <>
-                  <col style={{ width: "2.5%" }} />
-                  <col style={{ width: "16%" }} />
+                  <col style={{ width: "2.3%" }} />
+                  <col style={{ width: "14%" }} />
+                  <col style={{ width: "6.8%" }} />
+                  <col style={{ width: "5.8%" }} />
+                  <col style={{ width: "8.2%" }} />
+                  <col style={{ width: "7.2%" }} />
+                  <col style={{ width: "3.6%" }} />
+                  <col style={{ width: "3.4%" }} />
                   <col style={{ width: "6%" }} />
                   <col style={{ width: "6%" }} />
-                  <col style={{ width: "8%" }} />
-                  <col style={{ width: "6.5%" }} />
-                  <col style={{ width: "3.8%" }} />
-                  <col style={{ width: "3.5%" }} />
-                  <col style={{ width: "6.2%" }} />
-                  <col style={{ width: "6.2%" }} />
-                  <col style={{ width: "4.3%" }} />
+                  <col style={{ width: "3.9%" }} />
                   <col style={{ width: "7.5%" }} />
-                  <col style={{ width: "4.5%" }} />
-                  <col style={{ width: "5.5%" }} />
-                  <col style={{ width: "5.5%" }} />
-                  <col style={{ width: "8%" }} />
+                  <col style={{ width: "4.1%" }} />
+                  <col style={{ width: "6.5%" }} />
+                  <col style={{ width: "6.5%" }} />
+                  <col style={{ width: "8.2%" }} />
                 </>
               ) : (
                 <>
-                  <col style={{ width: "2.5%" }} />
-                  <col style={{ width: "18%" }} />
-                  <col style={{ width: "6.5%" }} />
-                  <col style={{ width: "6.5%" }} />
-                  <col style={{ width: "8.5%" }} />
-                  <col style={{ width: "6.8%" }} />
-                  <col style={{ width: "4%" }} />
-                  <col style={{ width: "3.7%" }} />
-                  <col style={{ width: "6.5%" }} />
-                  <col style={{ width: "6.5%" }} />
-                  <col style={{ width: "4.5%" }} />
+                  <col style={{ width: "2.4%" }} />
+                  <col style={{ width: "16%" }} />
+                  <col style={{ width: "7.2%" }} />
+                  <col style={{ width: "6.6%" }} />
+                  <col style={{ width: "8.8%" }} />
+                  <col style={{ width: "7.6%" }} />
+                  <col style={{ width: "3.9%" }} />
+                  <col style={{ width: "3.6%" }} />
+                  <col style={{ width: "6.4%" }} />
+                  <col style={{ width: "6.4%" }} />
+                  <col style={{ width: "4.1%" }} />
                   <col style={{ width: "8%" }} />
-                  <col style={{ width: "4.5%" }} />
-                  <col style={{ width: "5.5%" }} />
-                  <col style={{ width: "8%" }} />
+                  <col style={{ width: "4.4%" }} />
+                  <col style={{ width: "6.2%" }} />
+                  <col style={{ width: "8.4%" }} />
                 </>
               )}
             </colgroup>
@@ -525,17 +681,17 @@ export function A4TaxInvoiceSheet({
               <tr className="bg-slate-950 text-white font-mono font-bold uppercase text-[7.2px] border-b-2 border-slate-900 tracking-tight">
                 <th className="py-1.5 px-1 text-center border-r border-slate-700 whitespace-nowrap">#</th>
                 <th className="py-1.5 px-1.5 text-left border-r border-slate-700">Product Description &amp; Pack</th>
-                <th className="py-1.5 px-1 text-center border-r border-slate-700 whitespace-nowrap">HSN/SAC</th>
+                <th className="py-1.5 px-1 text-center border-r border-slate-700">HSN/SAC</th>
                 <th className="py-1.5 px-1 text-left border-r border-slate-700">Pack</th>
-                <th className="py-1.5 px-1 text-center border-r border-slate-700 whitespace-nowrap">Batch</th>
-                <th className="py-1.5 px-1 text-center border-r border-slate-700 whitespace-nowrap">Exp</th>
+                <th className="py-1.5 px-1 text-center border-r border-slate-700">Batch</th>
+                <th className="py-1.5 px-1 text-center border-r border-slate-700">Exp</th>
                 <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">Qty</th>
                 <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">Free</th>
                 <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">M.R.P.</th>
                 <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">Rate</th>
                 <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">Dis%</th>
-                <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">Taxable Val</th>
-                <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">
+                <th className="py-1.5 px-1 text-right border-r border-slate-700">Taxable Val</th>
+                <th className="py-1.5 px-1 text-right border-r border-slate-700">
                   {taxSplit === "CGST_SGST" ? "GST%" : "IGST%"}
                 </th>
                 <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">
@@ -544,7 +700,7 @@ export function A4TaxInvoiceSheet({
                 {taxSplit === "CGST_SGST" && (
                   <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">SGST</th>
                 )}
-                <th className="py-1.5 px-1.5 text-right whitespace-nowrap">Total (₹)</th>
+                <th className="py-1.5 px-1.5 text-right">Total (₹)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-300 font-mono text-[8.5px]">
@@ -767,8 +923,8 @@ export function A4TaxInvoiceSheet({
                   Seal &amp; Stamp
                 </span>
               </div>
-              <div className="text-right flex flex-col justify-between min-h-[42px]">
-                <span className="font-bold text-slate-950 block truncate">
+              <div className="text-right flex flex-col justify-between min-h-[42px] min-w-0">
+                <span className="font-bold text-slate-950 block leading-tight break-words">
                   For {company?.name || "Metapharsic Lifesciences"}
                 </span>
                 <span className="border-t border-dashed border-slate-400 inline-block pt-0.5 font-bold text-slate-950">

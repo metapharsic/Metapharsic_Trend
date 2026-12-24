@@ -8,6 +8,8 @@ import QRCode from "qrcode";
 import { apiClient } from "@/lib/api-client";
 import { EditInvoiceModal } from "@/components/edit-invoice-modal";
 import {
+  A4_LANDSCAPE_MAX_ROTATE_LINES,
+  A4_LANDSCAPE_PRINT_CSS,
   A4TaxInvoiceSheet,
   resolveInvoiceBuyerDetails,
   type InvoiceCompanySettings,
@@ -56,7 +58,7 @@ export default function InvoicePage() {
           setRole(JSON.parse(atob(token.split(".")[1])).role ?? null);
         } catch {}
       }
-      // Always enforce A4 portrait printing — clear any legacy A5/A3 preference
+      // Always enforce A4 landscape (horizontal) printing — clear any legacy A5/A3 preference
       try {
         localStorage.removeItem("tmr_invoice_paper_size");
       } catch {}
@@ -184,114 +186,12 @@ export default function InvoicePage() {
     inWordsFn: numberToWords,
   };
 
+  const canRotateLandscape = order.items.length <= A4_LANDSCAPE_MAX_ROTATE_LINES;
+
   return (
     <div className="min-h-screen bg-slate-200 py-6 px-3 print:bg-white print:p-0 print:m-0 print:w-full">
-      {/* Strict ISO A4 Landscape Print CSS — Full Non-Overlapping Rows */}
-      <style>{`
-        .invoice-card table tbody tr,
-        .invoice-card table tbody td {
-          background-color: transparent !important;
-        }
-        @media print {
-          @page {
-            size: A4 landscape;
-            margin: 5mm 6mm;
-          }
-          html, body {
-            width: 100% !important;
-            max-width: 100% !important;
-            height: auto !important;
-            margin: 0 !important;
-            padding: 0 !important;
-            background: #ffffff !important;
-            color: #000000 !important;
-            -webkit-print-color-adjust: exact !important;
-            print-color-adjust: exact !important;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif !important;
-          }
-          .no-print {
-            display: none !important;
-          }
-          .page-break {
-            page-break-before: always !important;
-            break-before: page !important;
-          }
-          .a4-sheet {
-            width: 100% !important;
-            max-width: 100% !important;
-            margin: 0 !important;
-            padding: 0 !important;
-            box-sizing: border-box !important;
-          }
-          .invoice-card {
-            border: 1.5pt solid #0f172a !important;
-            box-shadow: none !important;
-            width: 100% !important;
-            max-width: 100% !important;
-            border-radius: 0 !important;
-            box-sizing: border-box !important;
-          }
-          .invoice-card table {
-            width: 100% !important;
-            table-layout: fixed !important;
-            border-collapse: collapse !important;
-          }
-          .invoice-card thead {
-            display: table-header-group !important;
-          }
-          .invoice-card tfoot {
-            display: table-row-group !important;
-          }
-          .invoice-card tbody tr,
-          .invoice-footer-block {
-            break-inside: avoid !important;
-            page-break-inside: avoid !important;
-          }
-          .invoice-card table thead th,
-          .invoice-dark-bar {
-            background-color: #0f172a !important;
-            color: #ffffff !important;
-            -webkit-print-color-adjust: exact !important;
-            print-color-adjust: exact !important;
-          }
-          .invoice-card table tbody tr,
-          .invoice-card table tbody td {
-            background-color: transparent !important;
-          }
-          .invoice-card table,
-          .invoice-card th,
-          .invoice-card td,
-          .invoice-card .border,
-          .invoice-card .border-t,
-          .invoice-card .border-b,
-          .invoice-card .border-l,
-          .invoice-card .border-r {
-            border-color: #000000 !important;
-          }
-          .invoice-card .invoice-table th {
-            font-size: 7pt !important;
-            padding: 3pt 3pt !important;
-            line-height: 1.2 !important;
-          }
-          .invoice-card .invoice-table td {
-            font-size: 7.4pt !important;
-            padding: 3pt 3pt !important;
-            line-height: 1.25 !important;
-          }
-          .invoice-title {
-            font-size: 14pt !important;
-            font-weight: 900 !important;
-          }
-          .invoice-company-name {
-            font-size: 13pt !important;
-            font-weight: 900 !important;
-          }
-          .invoice-grand-total {
-            font-size: 14pt !important;
-            font-weight: 900 !important;
-          }
-        }
-      `}</style>
+      {/* Strict ISO A4 Landscape Print CSS — Full Non-Overlapping Rows + Portrait Auto-Rotate Fallback */}
+      <style>{A4_LANDSCAPE_PRINT_CSS}</style>
 
       {/* Toolbar (Screen Only) */}
       <div className="max-w-[1160px] mx-auto mb-4 bg-slate-900 text-white border-2 border-slate-950 p-3 shadow-lg space-y-3 no-print">
@@ -304,7 +204,7 @@ export default function InvoicePage() {
               <ArrowLeft size={14} /> Back
             </button>
             <span className="inline-flex items-center gap-1.5 bg-emerald-700/90 border border-emerald-500/60 px-2.5 py-1 text-[11px] font-mono font-bold uppercase tracking-wide">
-              A4 Landscape (297 × 210 mm)
+              A4 Landscape Horizontal (297 × 210 mm)
             </span>
           </div>
 
@@ -396,18 +296,18 @@ export default function InvoicePage() {
       {/* A4 Landscape Sheet Rendering */}
       {viewMode === "ALL_THREE" ? (
         <div className="space-y-6 print:space-y-0 max-w-[1160px] mx-auto print:max-w-none print:w-full">
-          <div className="a4-sheet">
+          <div className="a4-sheet" data-landscape-rotate={canRotateLandscape ? "true" : "false"}>
             <A4TaxInvoiceSheet copyLabel={copyLabelMap.ORIGINAL} {...sharedSheetProps} />
           </div>
-          <div className="a4-sheet page-break">
+          <div className="a4-sheet page-break" data-landscape-rotate={canRotateLandscape ? "true" : "false"}>
             <A4TaxInvoiceSheet copyLabel={copyLabelMap.DUPLICATE} {...sharedSheetProps} />
           </div>
-          <div className="a4-sheet page-break">
+          <div className="a4-sheet page-break" data-landscape-rotate={canRotateLandscape ? "true" : "false"}>
             <A4TaxInvoiceSheet copyLabel={copyLabelMap.TRIPLICATE} {...sharedSheetProps} />
           </div>
         </div>
       ) : (
-        <div className="a4-sheet max-w-[1160px] mx-auto print:max-w-none print:w-full">
+        <div className="a4-sheet max-w-[1160px] mx-auto print:max-w-none print:w-full" data-landscape-rotate={canRotateLandscape ? "true" : "false"}>
           <A4TaxInvoiceSheet copyLabel={copyLabelMap[viewMode]} {...sharedSheetProps} />
         </div>
       )}

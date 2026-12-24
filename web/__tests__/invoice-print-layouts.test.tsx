@@ -164,11 +164,26 @@ describe("Invoice Print Layout — Full A4 Portrait Pattern Only", () => {
     expect(screen.getByText(/Receiver's Signature:/i)).toBeInTheDocument();
     expect(screen.getByText(/Authorised Signatory/i)).toBeInTheDocument();
 
-    // Strict A4 landscape CSS with repeating thead & non-clipping full rows; no A5/A3/2-Up buttons
+    // Strict top-level A4 landscape CSS + Portrait AirPrint auto-rotate fallback; no A5/A3/2-Up buttons
     const printCss = container.querySelector("style")?.textContent || "";
+    expect(printCss).toMatch(/^\s*@page\s*\{\s*size:\s*A4 landscape;/m);
     expect(printCss).toContain("size: A4 landscape;");
+    expect(printCss).toContain("@media print and (orientation: portrait)");
+    expect(printCss).toContain("transform: rotate(90deg)");
     expect(printCss).toContain("display: table-header-group");
     expect(printCss).not.toMatch(/\.invoice-card\s*\{[^}]*break-inside:\s*avoid/);
+    expect(container.querySelector(".a4-sheet")).toHaveAttribute("data-landscape-rotate", "true");
+
+    // Verify colgroup sums to exactly 100% and multi-word headers can wrap without bleeding across borders
+    const colWidths = Array.from(container.querySelectorAll("colgroup col")).map((c) =>
+      parseFloat((c as HTMLElement).style.width || "0")
+    );
+    expect(colWidths.reduce((a, b) => a + b, 0)).toBeCloseTo(100, 1);
+    expect(screen.getByText("Taxable Val")).not.toHaveClass("whitespace-nowrap");
+    expect(screen.getByText("HSN/SAC")).not.toHaveClass("whitespace-nowrap");
+    expect(screen.getByText("Total (₹)")).not.toHaveClass("whitespace-nowrap");
+    expect(screen.getByText(/For METAPHARSIC LIFESCIENCES/i)).not.toHaveClass("truncate");
+
     expect(screen.queryByRole("button", { name: /A5/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /A3/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /2-Up/i })).not.toBeInTheDocument();
@@ -276,5 +291,28 @@ describe("Invoice Print Layout — Full A4 Portrait Pattern Only", () => {
     expect(await screen.findByText("M/S Zam Zam Medical and General Store")).toBeInTheDocument();
     expect(screen.getByText("SantoshNagar")).toBeInTheDocument();
     expect(screen.queryByText(/Verma Health Clinic/i)).not.toBeInTheDocument();
+  });
+
+  it("sums CGST_SGST 16 columns to 100% and disables portrait rotate for >12 line items", async () => {
+    const order = buildSampleOrder("ord-11112222", "INV-CGST-15", "M/S Pride Dental");
+    order.chemist.gstNo = "36AAACP1234F1Z5";
+    order.items = Array.from({ length: 15 }, (_, idx) => ({
+      ...order.items[0],
+      id: `item-${idx + 1}`,
+      batchNo: "TB26-0102",
+      expDate: "2028-04-08",
+      product: { id: `p-${idx + 1}`, name: `Metamox-CV ${idx + 1}`, sku: `MET-CV-${idx + 1}` },
+    }));
+
+    mockedGet.mockImplementationOnce(async () => ({ data: { data: { order } } }));
+    const { container } = render(<InvoicePage />);
+
+    expect(await screen.findByText("Metamox-CV 1")).toBeInTheDocument();
+    const cols = Array.from(container.querySelectorAll("colgroup col")).map((c) =>
+      parseFloat((c as HTMLElement).style.width || "0")
+    );
+    expect(cols).toHaveLength(16);
+    expect(cols.reduce((a, b) => a + b, 0)).toBeCloseTo(100, 1);
+    expect(container.querySelector(".a4-sheet")).toHaveAttribute("data-landscape-rotate", "false");
   });
 });
