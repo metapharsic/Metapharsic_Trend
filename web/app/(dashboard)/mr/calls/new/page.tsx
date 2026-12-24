@@ -1034,7 +1034,7 @@ function NewCallForm() {
   const gpsAccuracyPoor = gps.status === "ready" && gps.accuracy !== undefined && gps.accuracy > gpsAccuracyWarnMeters;
 
   return (
-    <div className="space-y-4 sm:space-y-6 pb-24 sm:pb-8">
+    <div className="space-y-4 sm:space-y-6 pb-28 sm:pb-8">
       {/* Header Banner with Live GPS Status Bar */}
       <div className="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-emerald-100 bg-gradient-to-r from-emerald-50 via-white to-sky-50 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
@@ -2288,11 +2288,11 @@ function NewCallForm() {
           </div>
 
           {/* ── Mobile sticky action bar ── */}
-          <div className="sm:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 p-3 flex gap-3 z-20">
+          <div className="sm:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur border-t border-slate-200 shadow-[0_-4px_16px_rgba(15,23,42,0.08)] px-3 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] flex gap-3 z-40">
             <button
               type="button"
               onClick={() => router.push("/mr")}
-              className="flex-1 px-4 py-3 rounded-xl text-sm font-semibold text-slate-600 bg-slate-100"
+              className="flex-1 min-h-[48px] px-4 py-3 rounded-xl text-sm font-semibold text-slate-700 bg-slate-100 active:bg-slate-200"
             >
               Cancel
             </button>
@@ -2300,7 +2300,7 @@ function NewCallForm() {
               type="button"
               onClick={handleSubmit}
               disabled={submitting}
-              className="flex-[2] bg-emerald-600 text-white px-4 py-3 rounded-xl text-sm font-bold shadow-sm disabled:opacity-50"
+              className="flex-[2] min-h-[48px] bg-emerald-600 active:bg-emerald-700 text-white px-4 py-3 rounded-xl text-sm font-bold shadow-sm disabled:opacity-50"
             >
               {submitting ? "Submitting..." : "Complete Call"}
             </button>

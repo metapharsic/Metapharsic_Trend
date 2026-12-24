@@ -526,8 +526,12 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
       {/* ── Main Content Area ── */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-16 bg-white border-b border-gray-200/70 flex items-center justify-between px-4 sm:px-6 shrink-0 gap-3 z-10">
-          <button onClick={() => setSidebarOpen(true)} className="text-gray-500 hover:text-primary-600 md:hidden shrink-0">
+        <header className="h-14 sm:h-16 bg-white border-b border-gray-200/70 flex items-center justify-between px-3 sm:px-6 shrink-0 gap-2 sm:gap-3 z-10">
+          <button
+            onClick={() => setSidebarOpen(true)}
+            aria-label="Open menu"
+            className="text-gray-600 hover:text-primary-600 md:hidden shrink-0 w-10 h-10 -ml-1 rounded-xl flex items-center justify-center active:bg-gray-100"
+          >
             <Menu size={22} />
           </button>
 
@@ -675,7 +679,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               className="inline-flex md:hidden items-center gap-1 px-2 py-1.5 rounded-xl bg-gray-100 text-gray-400 border border-gray-200 text-[11px] font-semibold opacity-50 grayscale cursor-not-allowed pointer-events-none select-none shrink-0"
             >
               <Sparkles size={13} className="text-gray-400 shrink-0" />
-              <span>AI Search</span>
+              <span className="hidden sm:inline">AI Search</span>
+              <span className="sm:hidden">AI</span>
             </span>
             <Link
               href="/ai-assistant"
@@ -762,7 +767,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
         {/* Global Floating Toast for Excel Export */}
         {exportToast && (
-          <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-3 bg-gray-900 text-white text-xs font-semibold rounded-2xl shadow-2xl border border-gray-700 animate-in slide-in-from-bottom-3 duration-200">
+          <div className="fixed bottom-24 md:bottom-6 left-4 right-4 sm:left-auto sm:right-6 z-50 flex items-center gap-2 px-4 py-3 bg-gray-900 text-white text-xs font-semibold rounded-2xl shadow-2xl border border-gray-700 animate-in slide-in-from-bottom-3 duration-200">
             <FileSpreadsheet size={16} className="text-emerald-400 shrink-0" />
             <span>{exportToast}</span>
           </div>
@@ -787,7 +792,11 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           onClearTriggerQuery={() => setAiQuickQuery(null)}
         />
 
-        <main className="relative flex-1 p-4 sm:p-6 overflow-y-auto bg-gray-50/50">
+        <main
+          className={`relative flex-1 p-3.5 sm:p-6 overflow-y-auto bg-gray-50/50 ${
+            userRole === "MR" && pathname !== "/mr/calls/new" ? "pb-24 md:pb-6" : ""
+          }`}
+        >
           <DocumentWatermark variant="print-only" subtitle="OFFICIAL PRINTED RECORD • TREND MR" />
           <img
             src="/uploads/company/logo.png"
@@ -800,6 +809,46 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           />
           <div className="relative z-10 max-w-7xl mx-auto">{children}</div>
         </main>
+
+        {/* Mobile Bottom Quick-Action Bar for MRs (one-thumb field navigation) */}
+        {userRole === "MR" && pathname !== "/mr/calls/new" && (
+          <nav
+            aria-label="MR mobile quick navigation"
+            className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 shadow-[0_-4px_16px_rgba(15,23,42,0.06)] px-1.5 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))]"
+          >
+            <div className="grid grid-cols-5 gap-1">
+              {[
+                { href: "/mr", label: "Home", icon: LayoutGrid, primary: false },
+                { href: "/mr/attendance", label: "Punch", icon: Clock, primary: false },
+                { href: "/mr/calls/new", label: "Log Call", icon: ClipboardCheck, primary: true },
+                { href: "/orders", label: "Orders", icon: Receipt, primary: false },
+                { href: "/mr/leads", label: "Leads", icon: Target, primary: false },
+              ].map((item) => {
+                const NavIcon = item.icon;
+                const active =
+                  item.href === "/mr"
+                    ? pathname === "/mr"
+                    : pathname === item.href || pathname.startsWith(`${item.href}/`);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={`min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition-colors ${
+                      item.primary
+                        ? "bg-emerald-600 text-white shadow-sm active:bg-emerald-700"
+                        : active
+                        ? "text-emerald-700 bg-emerald-50"
+                        : "text-slate-600 active:bg-slate-100"
+                    }`}
+                  >
+                    <NavIcon size={18} strokeWidth={item.primary || active ? 2.4 : 2} />
+                    <span className="leading-none">{item.label}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          </nav>
+        )}
       </div>
     </div>
   );

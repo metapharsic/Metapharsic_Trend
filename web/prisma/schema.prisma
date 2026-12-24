@@ -123,6 +123,7 @@ model Employee {
   sampleAllocationsReceived SampleAllocationLog[] @relation("SampleRecipient")
   sampleAllocationsGiven    SampleAllocationLog[] @relation("SampleAllocator")
   whatsAppLogs      WhatsAppDispatchLog[]
+  whatsAppGroupIntakes WhatsAppGroupIntake[]
   chemistStockAudits ChemistStockAudit[]
   createdAt         DateTime          @default(now())
   updatedAt         DateTime          @updatedAt
@@ -1376,6 +1377,44 @@ model WhatsAppDispatchLog {
   @@index([targetType])
   @@index([sent, createdAt])
   @@map("whatsapp_dispatch_logs")
+}
+
+model WhatsAppGroupIntake {
+  id                 String    @id @default(uuid())
+  dedupeKey          String    @unique
+  groupName          String
+  source             String    @default("MANUAL_PASTE") // LIVE_BRIDGE, CHAT_EXPORT, MANUAL_PASTE
+  messageId          String?
+  messageTimestamp   DateTime  @default(now())
+  senderPhone        String?
+  senderName         String?
+  rawMessage         String    @db.Text
+  eventType          String    // BOXES_PLACED, PRODUCT_PLACED, SAMPLE_GIVEN, CASH_COLLECTED, UNKNOWN
+  status             String    @default("PENDING") // PENDING, APPROVED, DISMISSED
+  employeeId         String?
+  employee           Employee? @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+  chemistId          String?
+  chemistNameRaw     String?
+  doctorId           String?
+  doctorNameRaw      String?
+  productId          String?
+  productNameRaw     String?
+  quantity           Int?
+  amount             Decimal?  @db.Decimal(10, 2)
+  confidence         Float     @default(0)
+  linkedVisitId      String?
+  linkedCollectionId String?
+  linkedSampleId     String?
+  reviewNotes        String?
+  reviewedById       String?
+  reviewedAt         DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([status, messageTimestamp])
+  @@index([employeeId, eventType])
+  @@index([groupName])
+  @@map("whatsapp_group_intake")
 }
 
 model AppModule {

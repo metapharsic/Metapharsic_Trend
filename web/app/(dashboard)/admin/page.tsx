@@ -74,8 +74,16 @@ export default function AdminDashboardPage() {
         </Link>
 
         <Link
+          href="/admin/whatsapp-intake"
+          className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold transition-all bg-emerald-700 hover:bg-emerald-800 text-white shadow-sm sm:ml-auto"
+          title="Import or inspect WhatsApp Group box placements, meta* orders, samples, and cash collected"
+        >
+          <span>WA Group Intake</span>
+        </Link>
+
+        <Link
           href="/admin/system-config"
-          className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold transition-all bg-gradient-to-r from-indigo-600 to-slate-800 hover:from-indigo-500 hover:to-slate-700 text-white shadow-sm sm:ml-auto"
+          className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold transition-all bg-gradient-to-r from-indigo-600 to-slate-800 hover:from-indigo-500 hover:to-slate-700 text-white shadow-sm"
           title="Open System Configuration & OTA Update Center"
         >
           <Zap size={14} className="fill-amber-300 text-amber-200" />

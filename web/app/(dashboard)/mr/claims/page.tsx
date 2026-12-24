@@ -497,7 +497,75 @@ export default function MyClaimsPage() {
               )}
             </div>
           ) : (
-            <table className="w-full text-sm min-w-[750px]">
+            <>
+              {/* Mobile Claim Cards (no horizontal scrolling needed on phones) */}
+              <div className="md:hidden divide-y divide-slate-100">
+                {claims.map((claim) => {
+                  const cfg = STATUS_CONFIG[claim.status] || STATUS_CONFIG.PENDING_MR;
+                  const StatusIcon = cfg.icon;
+                  return (
+                    <div key={claim.id} className="p-4 space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-bold text-sm text-slate-900 leading-snug">{claim.chemist.name}</p>
+                          <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1">
+                            <MapPin size={11} className="text-teal-600 shrink-0" />
+                            <span className="truncate">{claim.territoryName || "General Beat"} • {claim.distributor.name}</span>
+                          </p>
+                        </div>
+                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${cfg.badge}`}>
+                          <StatusIcon size={11} />
+                          {cfg.label}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-xs bg-slate-50 rounded-xl px-3 py-2">
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-800 truncate">{claim.product.name}</p>
+                          <p className="text-[11px] text-slate-500">Qty: <b>{claim.quantity}</b> units</p>
+                        </div>
+                        <p className="font-bold text-sm text-slate-900 shrink-0 ml-2">{currency(claim.estimatedAmount)}</p>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 pt-0.5">
+                        {claim.status === "PENDING_MR" && (
+                          <button
+                            onClick={() => submitToAsm(claim.id)}
+                            disabled={submittingId === claim.id}
+                            className="col-span-2 min-h-[42px] text-amber-800 bg-amber-50 active:bg-amber-100 px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border border-amber-200"
+                          >
+                            <Send size={13} className={submittingId === claim.id ? "animate-spin" : ""} />
+                            Submit to ASM
+                          </button>
+                        )}
+                        <button
+                          onClick={() => setViewClaim(claim)}
+                          className="min-h-[40px] text-slate-700 bg-slate-100 px-3 py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                        >
+                          <Eye size={13} /> View
+                        </button>
+                        {(claim.status === "PENDING_MR" || role !== "MR") && (
+                          <button
+                            onClick={() => setEditClaim(claim)}
+                            className="min-h-[40px] text-amber-700 bg-amber-50 border border-amber-200 px-3 py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                          >
+                            <Pencil size={13} /> Edit
+                          </button>
+                        )}
+                        {(claim.status === "PENDING_MR" || role !== "MR") && !claim.creditNote && (
+                          <button
+                            onClick={() => setDeleteClaim(claim)}
+                            className="col-span-2 min-h-[40px] text-red-600 bg-red-50 border border-red-200 px-3 py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                          >
+                            <Trash2 size={13} /> Delete Draft
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="hidden md:block">
+                <table className="w-full text-sm min-w-[750px]">
               <thead>
                 <tr className="bg-slate-50/50 text-left text-xs text-slate-500 uppercase tracking-wider border-b border-slate-100">
                   <th className="px-6 py-3 font-semibold">Chemist & Territory</th>
@@ -622,6 +690,8 @@ export default function MyClaimsPage() {
                 })}
               </tbody>
             </table>
+              </div>
+            </>
           )}
         </div>
       </div>
