@@ -807,7 +807,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
             aria-hidden="true"
             className="pointer-events-none select-none fixed top-1/2 left-1/2 w-[36vw] max-w-[420px] min-w-[220px] -translate-x-1/2 -translate-y-1/2 opacity-[0.04] z-0"
           />
-          <div className="relative z-10 max-w-7xl mx-auto">{children}</div>
+          <div className="relative max-w-7xl mx-auto">{children}</div>
         </main>
 
         {/* Mobile Bottom Quick-Action Bar for MRs (one-thumb field navigation) */}

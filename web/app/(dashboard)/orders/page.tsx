@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState, useMemo, useCallback } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import {
   ShoppingCart,
@@ -4123,9 +4124,9 @@ function NewOrderModal({
 
   if (createdSummary) {
     const canViewInvoice = isStrictAdmin || !createdSummary.isPcdOrder;
-    return (
-      <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center z-50 p-0 sm:p-4 overflow-hidden">
-        <div className="bg-white rounded-t-2xl sm:rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+    const summaryModal = (
+      <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center z-[70] p-0 sm:p-4 overflow-hidden">
+        <div className="bg-white rounded-t-2xl sm:rounded-2xl w-full max-w-md shadow-2xl overflow-hidden pb-[calc(0.25rem+env(safe-area-inset-bottom))]">
           <div className="p-5 sm:p-6 space-y-4">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-3">
@@ -4224,11 +4225,12 @@ function NewOrderModal({
         </div>
       </div>
     );
+    return typeof document !== "undefined" ? createPortal(summaryModal, document.body) : summaryModal;
   }
 
-  return (
-    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center z-50 p-0 sm:p-4 overflow-hidden">
-      <div className="bg-white rounded-t-2xl sm:rounded-2xl w-full max-w-2xl min-w-0 shadow-2xl flex flex-col max-h-[92dvh] overflow-hidden">
+  const orderModal = (
+    <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center z-[70] p-0 sm:p-4 overflow-hidden">
+      <div className="bg-white rounded-t-2xl sm:rounded-2xl w-full max-w-2xl min-w-0 shadow-2xl flex flex-col max-h-[88dvh] sm:max-h-[90vh] overflow-hidden">
         <div className="shrink-0 flex items-start justify-between gap-2 border-b border-slate-100 px-4 sm:px-6 pt-4 sm:pt-5 pb-3 min-w-0 bg-white">
           <div className="min-w-0">
             <h2 className="text-lg font-display font-bold text-slate-900">Book Secondary Order</h2>
@@ -4239,7 +4241,7 @@ function NewOrderModal({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 sm:px-6 py-4 space-y-4 min-w-0">
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-4 sm:px-6 py-4 space-y-4 min-w-0">
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">
           <div className="relative min-w-0">
@@ -4570,7 +4572,7 @@ function NewOrderModal({
 
         </div>
 
-        <div className="shrink-0 px-4 sm:px-6 py-3 sm:py-4 border-t border-slate-100 bg-white space-y-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="shrink-0 px-4 sm:px-6 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:py-4 border-t border-slate-100 bg-white space-y-2">
           {error && <p className="text-sm font-medium text-red-600">{error}</p>}
           <button
             type="button"
@@ -4584,6 +4586,7 @@ function NewOrderModal({
       </div>
     </div>
   );
+  return typeof document !== "undefined" ? createPortal(orderModal, document.body) : orderModal;
 }
 
 // ─── Edit Order Modal ──────────────────────────────────────────────────────────
