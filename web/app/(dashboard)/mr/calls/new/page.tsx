@@ -493,7 +493,10 @@ function NewCallForm() {
             setResults(res.data.data.entities || []);
             setSearched(!!search.trim());
           })
-          .catch((err) => console.error("Failed to search entities:", err));
+          .catch((err) => {
+            console.error("Failed to search entities:", err);
+            setError("Could not load doctors/chemists list. Check your connection and retry.");
+          });
       },
       search.trim() ? 250 : 0
     );
@@ -667,26 +670,36 @@ function NewCallForm() {
         err as {
           response?: {
             status?: number;
-            data?: { error?: { code?: string; message?: string; details?: { id?: string; name?: string } } };
+            data?: {
+              error?: {
+                code?: string;
+                message?: string;
+                details?: { id?: string; name?: string; existing?: { id?: string; name?: string } };
+              };
+            };
           };
         }
       )?.response;
       const errBody = errResponse?.data?.error;
-      const details = errBody?.details;
+      const existing = errBody?.details?.existing ?? errBody?.details;
       const isDuplicate =
-        !!details?.id &&
-        !!details?.name &&
+        !!existing?.id &&
+        !!existing?.name &&
         (errResponse?.status === 409 ||
           /duplicate|similar|already exists/i.test(errBody?.code ?? "") ||
           /duplicate|similar|already exists/i.test(errBody?.message ?? ""));
 
-      if (isDuplicate && details?.id && details?.name) {
-        setDuplicateMatch({ id: details.id, name: details.name });
+      if (isDuplicate && existing?.id && existing?.name) {
+        setDuplicateMatch({ id: existing.id, name: existing.name });
         setAddEntityError(
-          errBody?.message ?? `Similar ${entityType === "DOCTOR" ? "doctor" : "chemist"} already exists: ${details.name}`
+          errBody?.message ?? `Similar ${entityType === "DOCTOR" ? "doctor" : "chemist"} already exists: ${existing.name}`
         );
       } else {
-        setAddEntityError(errBody?.message ?? "Failed to add entity.");
+        setAddEntityError(
+          errResponse?.status === 413
+            ? "Uploaded DL file is too large. Please upload a smaller image or PDF."
+            : errBody?.message ?? "Failed to add entity."
+        );
       }
     } finally {
       setAddingEntity(false);
@@ -990,9 +1003,11 @@ function NewCallForm() {
       idempotencyKeyRef.current =
         typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : String(Date.now());
     } catch (err: unknown) {
+      const resp = (err as { response?: { status?: number; data?: { error?: { message?: string } } } })?.response;
       const message =
-        (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message ??
-        "Failed to log call.";
+        resp?.status === 413
+          ? "Photo is too large for the server. Please upload a smaller image (under 10 MB) or submit without photo."
+          : resp?.data?.error?.message ?? "Failed to log call.";
       setError(message);
     } finally {
       setSubmitting(false);

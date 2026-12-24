@@ -489,6 +489,7 @@ async function getVisits(req: AuthedRequest) {
 
 async function createVisit(req: AuthedRequest) {
   let uploadedPhotoDiskPath: string | null = null;
+  let uploadedDlDiskPath: string | null = null;
   try {
     const employee = await db.employee.findUnique({
       where: { userId: req.user.sub },
@@ -777,7 +778,7 @@ async function createVisit(req: AuthedRequest) {
 
     const visitId = randomUUID();
 
-    // 6. Handle Photo upload (cleaned up automatically if DB transaction fails)
+    // 6. Handle Photo upload & Chemist DL copy validation BEFORE committing DB transaction
     const photoFile = formData.get("photo") as File | null;
     let photoPath: string | null = null;
     if (photoFile && photoFile.size > 0) {
@@ -789,6 +790,22 @@ async function createVisit(req: AuthedRequest) {
       uploadedPhotoDiskPath = path.join(process.cwd(), "public", "uploads", "visits", photoPath);
     } else if (settings.requirePhoto) {
       return badRequest("A visit verification photo is required");
+    }
+
+    const dlCopyFile = chemistId ? (formData.get("dlCopy") as File | null) : null;
+    const dlNumberInput = chemistId ? formData.get("dlNumber") || formData.get("licenseNo") : null;
+    let dlUrl: string | null = null;
+    if (chemistId && dlCopyFile && dlCopyFile.size > 0) {
+      const uploadRes = await saveDrugLicenseFile(dlCopyFile, chemistId);
+      if (!uploadRes.ok) {
+        if (uploadedPhotoDiskPath) {
+          unlink(uploadedPhotoDiskPath).catch(() => {});
+          uploadedPhotoDiskPath = null;
+        }
+        return badRequest(uploadRes.error.message);
+      }
+      dlUrl = uploadRes.result.relativePath;
+      uploadedDlDiskPath = path.join(process.cwd(), "public", dlUrl.replace(/^\/+/, ""));
     }
 
     // 7. Compute authentic Call Duration & Call Quality Score (CQS)
@@ -987,6 +1004,7 @@ async function createVisit(req: AuthedRequest) {
     });
 
     uploadedPhotoDiskPath = null; // Committed cleanly; keep uploaded photo
+    uploadedDlDiskPath = null; // Committed cleanly; keep uploaded DL copy
     CacheService.invalidate("admin_kpis");
 
     // 9. Tour Plan (N+1) & Nearby Chemist Sync
@@ -1035,35 +1053,21 @@ async function createVisit(req: AuthedRequest) {
       }
     }
 
-    // 10. Chemist Drug License (DL) Copy Capture Agent
+    // 10. Chemist Drug License (DL) Copy Capture Agent (file already validated & saved pre-tx)
     let dlCopyResult: any = null;
-    if (chemistId) {
-      const dlCopyFile = formData.get("dlCopy") as File | null;
-      const dlNumberInput = formData.get("dlNumber") || formData.get("licenseNo");
-      let dlUrl: string | null = null;
-
-      if (dlCopyFile && dlCopyFile.size > 0) {
-        const uploadRes = await saveDrugLicenseFile(dlCopyFile, chemistId);
-        if (!uploadRes.ok) {
-          return badRequest(uploadRes.error.message);
-        }
-        dlUrl = uploadRes.result.relativePath;
-      }
-
-      if (dlUrl || dlNumberInput) {
-        try {
-          const updatedChemist = await db.chemist.update({
-            where: { id: chemistId },
-            data: {
-              ...(dlUrl ? { dlCopyUrl: dlUrl, dlStatus: "VERIFIED" } : {}),
-              ...(dlNumberInput ? { licenseNo: String(dlNumberInput).trim() } : {}),
-            },
-            select: { id: true, name: true, licenseNo: true, dlCopyUrl: true, dlStatus: true },
-          });
-          dlCopyResult = updatedChemist;
-        } catch (e) {
-          console.error("[POST /api/mr/visits] Chemist DL update error:", e);
-        }
+    if (chemistId && (dlUrl || dlNumberInput)) {
+      try {
+        const updatedChemist = await db.chemist.update({
+          where: { id: chemistId },
+          data: {
+            ...(dlUrl ? { dlCopyUrl: dlUrl, dlStatus: "VERIFIED" } : {}),
+            ...(dlNumberInput ? { licenseNo: String(dlNumberInput).trim() } : {}),
+          },
+          select: { id: true, name: true, licenseNo: true, dlCopyUrl: true, dlStatus: true },
+        });
+        dlCopyResult = updatedChemist;
+      } catch (e) {
+        console.error("[POST /api/mr/visits] Chemist DL update error:", e);
       }
     }
 
@@ -1095,6 +1099,9 @@ async function createVisit(req: AuthedRequest) {
   } catch (err) {
     if (uploadedPhotoDiskPath) {
       unlink(uploadedPhotoDiskPath).catch(() => {});
+    }
+    if (uploadedDlDiskPath) {
+      unlink(uploadedDlDiskPath).catch(() => {});
     }
     if (err instanceof Error && (err.message.startsWith("Insufficient sample stock") || err.message.startsWith("Insufficient gift stock"))) {
       return badRequest(err.message);

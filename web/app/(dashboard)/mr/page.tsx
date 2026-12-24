@@ -312,6 +312,17 @@ export default function MrDashboardPage() {
   }, [teamPreset, teamStartDate, teamEndDate, teamManagerId, teamTerritoryId]);
 
   useEffect(() => {
+    const token = typeof window !== "undefined" ? localStorage.getItem("accessToken") : null;
+    let role: string | null = null;
+    if (token) {
+      try {
+        role = JSON.parse(atob(token.split(".")[1])).role ?? null;
+      } catch {}
+    }
+    if (role && !["ADMIN", "MD", "NSM", "ZSM", "RM", "ASM"].includes(role)) {
+      setReps([]);
+      return;
+    }
     apiClient
       .get("/api/manager/mrs")
       .then((res) => setReps(res.data.data?.mrs ?? []))

@@ -523,4 +523,94 @@ describe("Orders & Invoicing Central UI", () => {
       })
     );
   });
+
+  it("lets an MR with 0 territories book an order via booking-context distributors, /api/mr/entities chemists, and ?chemistId= deep link", async () => {
+    const mrHeader = btoa(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+    const mrPayload = btoa(JSON.stringify({ sub: "user-mr-1", role: "MR" }));
+    window.localStorage.setItem("accessToken", `${mrHeader}.${mrPayload}.sig`);
+    window.history.pushState({}, "", "/orders?chemistId=chem-1");
+
+    mockedGet.mockImplementation((url: string, config?: any) => {
+      if (url === "/api/orders/secondary") {
+        return Promise.resolve({ data: { data: sampleOrdersResponse } });
+      }
+      if (url === "/api/invoices") {
+        return Promise.resolve({ data: { data: sampleInvoicesResponse } });
+      }
+      if (url === "/api/invoices/summary") {
+        return Promise.resolve({ data: { data: sampleSummaryResponse } });
+      }
+      if (url === "/api/mr/territories") {
+        return Promise.resolve({ data: { data: { territories: [], assignedTerritories: [] } } });
+      }
+      if (url === "/api/mr/entities") {
+        return Promise.resolve({
+          data: {
+            data: {
+              entities: [
+                { id: "chem-1", name: "Apollo Pharmacy", address: "Banjara Hills", territoryId: "ter-1", territoryName: "Hyderabad South" },
+              ],
+            },
+          },
+        });
+      }
+      if (url === "/api/manager/entities") {
+        // Simulates 0-territory MR getting empty scoped results from manager/entities
+        return Promise.resolve({ data: { data: { entities: [] } } });
+      }
+      if (url === "/api/orders/booking-context") {
+        return Promise.resolve({
+          data: {
+            data: {
+              activeSchemes: [],
+              distributors: [
+                { id: "dist-1", name: "Hyderabad Distributor", address: "Hyd", territoryId: "ter-1", territoryName: "Hyderabad South" },
+              ],
+              chemistCredit: config?.params?.chemistId
+                ? {
+                    chemistId: config.params.chemistId,
+                    chemistName: "Apollo Pharmacy",
+                    creditLimit: 50000,
+                    outstanding: 0,
+                    availableHeadroom: 50000,
+                    status: "OK",
+                    unpaidInvoicesCount: 0,
+                  }
+                : null,
+            },
+          },
+        });
+      }
+      if (url === "/api/products") {
+        const isPcd = config?.params?.scope === "PCD";
+        return Promise.resolve({
+          data: {
+            data: {
+              products: [
+                isPcd
+                  ? { id: "prod-pcd-1", name: "UBICO-Q10", sku: "UB-Q10", price: "299", ptr: "299", mrp: "440", gstPct: "5", stockQty: 36 }
+                  : { id: "prod-our-1", name: "CardioCare 10mg", sku: "CC-10", price: "120", ptr: "120", mrp: "150", gstPct: "5", stockQty: 20 },
+              ],
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { data: {} } });
+    });
+
+    try {
+      render(<OrdersDashboard />);
+      expect(await screen.findByText("Book Secondary Order")).toBeInTheDocument();
+      expect(await screen.findByText(/Headroom: ₹50,000/i)).toBeInTheDocument();
+      expect(mockedGet).toHaveBeenCalledWith("/api/mr/entities", { params: { type: "CHEMIST", limit: 500 } });
+      await waitFor(() => {
+        const distSelect = document.querySelector('select[name="distributorId"]') as HTMLSelectElement | null;
+        expect(distSelect).not.toBeNull();
+        expect(distSelect!.value).toBe("dist-1");
+        expect(distSelect!.textContent).toContain("Hyderabad Distributor");
+      });
+    } finally {
+      window.history.pushState({}, "", "/");
+    }
+  });
 });

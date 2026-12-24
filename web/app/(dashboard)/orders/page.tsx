@@ -335,6 +335,7 @@ export default function OrdersDashboard() {
   const [loading, setLoading] = useState(true);
   const [role, setRole] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
+  const [initialChemistId, setInitialChemistId] = useState<string>("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -641,6 +642,11 @@ export default function OrdersDashboard() {
       if (decoded === "ADMIN" && (reqScope === "PCD" || reqScope === "COMPANY")) {
         initialScope = reqScope;
         setBillingScope(reqScope);
+      }
+      const reqChemistId = sp.get("chemistId")?.trim();
+      if (reqChemistId && (decoded === "MR" || decoded === "ASM" || decoded === "ADMIN" || decoded === "MD")) {
+        setInitialChemistId(reqChemistId);
+        setShowForm(true);
       }
     }
     loadInvoices(1, initialScope);
@@ -3322,10 +3328,15 @@ export default function OrdersDashboard() {
       {showForm && (
         <NewOrderModal
           isStrictAdmin={isStrictAdmin}
+          initialChemistId={initialChemistId}
           defaultPool={billingScope === "PCD" ? "PCD" : billingScope === "COMPANY" ? "COMPANY" : "ALL"}
-          onClose={() => setShowForm(false)}
+          onClose={() => {
+            setShowForm(false);
+            setInitialChemistId("");
+          }}
           onCreated={() => {
             setShowForm(false);
+            setInitialChemistId("");
             load(1, orderStatusFilter, orderSearch, billingScope);
             loadInvoices(1, billingScope);
             loadInvoicingSummary(billingScope);
@@ -3802,11 +3813,13 @@ function OrderLineItemsEditor({
 // ─── New Order Modal (With Credit Pre-Check & Active Scheme Auto-Preview) ────
 function NewOrderModal({
   isStrictAdmin = false,
+  initialChemistId = "",
   defaultPool = "ALL",
   onClose,
   onCreated,
 }: {
   isStrictAdmin?: boolean;
+  initialChemistId?: string;
   defaultPool?: "ALL" | "COMPANY" | "PCD";
   onClose: () => void;
   onCreated: () => void;
@@ -3819,7 +3832,7 @@ function NewOrderModal({
   const [chemistCredit, setChemistCredit] = useState<ChemistCreditInfo | null>(null);
   const [creditLoading, setCreditLoading] = useState(false);
 
-  const [chemistId, setChemistId] = useState("");
+  const [chemistId, setChemistId] = useState(initialChemistId);
   const [distributorId, setDistributorId] = useState("");
   const [doctorId, setDoctorId] = useState("");
   const [items, setItems] = useState<LineItem[]>([
@@ -3896,36 +3909,61 @@ function NewOrderModal({
       })
       .catch(() => {});
 
+    // Load full chemist directory via /api/mr/entities so MRs with 0 or partial
+    // territory assignments can still book against any chemist (assigned territories sort first).
     apiClient
-      .get("/api/manager/entities", { params: { type: "CHEMIST", limit: 500 } })
+      .get("/api/mr/entities", { params: { type: "CHEMIST", limit: 500 } })
       .then((res) => {
         const ents = res.data?.data?.entities || [];
-        if (ents.length > 0) setChemists(ents);
-        else {
-          apiClient
-            .get("/api/mr/entities", { params: { type: "CHEMIST", limit: 500 } })
-            .then((r2) => setChemists(r2.data?.data?.entities || []));
+        if (ents.length > 0) {
+          setChemists(ents);
+          return;
         }
+        return apiClient
+          .get("/api/manager/entities", { params: { type: "CHEMIST", limit: 500 } })
+          .then((r2) => setChemists(r2.data?.data?.entities || []));
       })
       .catch(() => {
         apiClient
-          .get("/api/mr/entities", { params: { type: "CHEMIST", limit: 500 } })
+          .get("/api/manager/entities", { params: { type: "CHEMIST", limit: 500 } })
           .then((r2) => setChemists(r2.data?.data?.entities || []))
-          .catch((err) => console.error("Failed to load chemists:", err));
+          .catch((err) => {
+            console.error("Failed to load chemists:", err);
+            setError("Failed to load chemists list. Please reopen or refresh.");
+          });
       });
 
-    apiClient
-      .get("/api/manager/entities", { params: { type: "DISTRIBUTOR", limit: 500 } })
-      .then((res) => {
-        setDistributors(res.data?.data?.entities || []);
-      })
-      .catch((err) => console.error("Failed to load distributors:", err));
-
+    // Load all active distributors from booking-context (never filtered out by MR territory scope).
     apiClient
       .get("/api/orders/booking-context")
-      .then((res) => setActiveSchemes(res.data?.data?.activeSchemes || []))
-      .catch(() => {});
+      .then((res) => {
+        setActiveSchemes(res.data?.data?.activeSchemes || []);
+        const ctxDistributors: Entity[] = res.data?.data?.distributors || [];
+        if (ctxDistributors.length > 0) {
+          setDistributors(ctxDistributors);
+          return;
+        }
+        return apiClient
+          .get("/api/manager/entities", { params: { type: "DISTRIBUTOR", limit: 500 } })
+          .then((r2) => setDistributors(r2.data?.data?.entities || []));
+      })
+      .catch(() => {
+        apiClient
+          .get("/api/manager/entities", { params: { type: "DISTRIBUTOR", limit: 500 } })
+          .then((res) => setDistributors(res.data?.data?.entities || []))
+          .catch((err) => {
+            console.error("Failed to load distributors:", err);
+            setError("Failed to load distributors list. Please reopen or refresh.");
+          });
+      });
   }, []);
+
+  // Auto-match distributor once chemists & distributors load for a deep-linked ?chemistId=
+  useEffect(() => {
+    if (!initialChemistId || distributorId || !selectedChemist?.territoryId || distributors.length === 0) return;
+    const matching = distributors.find((d) => d.territoryId === selectedChemist.territoryId);
+    if (matching) setDistributorId(matching.id);
+  }, [initialChemistId, distributorId, selectedChemist, distributors]);
 
   useEffect(() => {
     let cancelled = false;

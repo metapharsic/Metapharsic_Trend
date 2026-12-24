@@ -33,13 +33,37 @@ async function getBookingContext(req: AuthedRequest) {
       orderBy: [{ discountPct: "desc" }, { minQuantity: "asc" }],
     });
 
+    // Return all active distributors so MRs (including those with 0 or cross-area
+    // territories) can always select a distributor when booking secondary orders.
+    const distributorsPromise = db.distributor
+      .findMany({
+        select: {
+          id: true,
+          name: true,
+          address: true,
+          territoryId: true,
+          territory: { select: { name: true } },
+        },
+        orderBy: { name: "asc" },
+      })
+      .then((rows) =>
+        rows.map((d) => ({
+          id: d.id,
+          name: d.name,
+          address: d.address,
+          territoryId: d.territoryId,
+          territoryName: d.territory?.name ?? null,
+        }))
+      );
+
     if (!chemistId) {
-      const activeSchemes = await activeSchemesPromise;
-      return ok({ activeSchemes, chemistCredit: null });
+      const [activeSchemes, distributors] = await Promise.all([activeSchemesPromise, distributorsPromise]);
+      return ok({ activeSchemes, distributors, chemistCredit: null });
     }
 
-    const [activeSchemes, chemist, priorOrders, priorCollections, unpaidInvoicesCount] = await Promise.all([
+    const [activeSchemes, distributors, chemist, priorOrders, priorCollections, unpaidInvoicesCount] = await Promise.all([
       activeSchemesPromise,
+      distributorsPromise,
       db.chemist.findUnique({
         where: { id: chemistId },
         select: { id: true, name: true, creditLimit: true },
@@ -67,6 +91,7 @@ async function getBookingContext(req: AuthedRequest) {
 
     return ok({
       activeSchemes,
+      distributors,
       chemistCredit: {
         chemistId: chemist.id,
         chemistName: chemist.name,
