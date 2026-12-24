@@ -12,6 +12,7 @@ import {
   A4_LANDSCAPE_PRINT_CSS,
   A4TaxInvoiceSheet,
   resolveInvoiceBuyerDetails,
+  shouldDefaultRotateLandscape,
   type InvoiceCompanySettings,
   type InvoiceOrderDetail,
 } from "@/components/invoices/a4-tax-invoice-sheet";
@@ -33,6 +34,7 @@ export default function InvoicePage() {
   const [editingInvoice, setEditingInvoice] = useState(false);
   const [waStatus, setWaStatus] = useState<string | null>(null);
   const [waBusy, setWaBusy] = useState(false);
+  const [rotateForPortraitPrinter, setRotateForPortraitPrinter] = useState(false);
 
   const loadData = () => {
     if (!orderId) return;
@@ -62,6 +64,7 @@ export default function InvoicePage() {
       try {
         localStorage.removeItem("tmr_invoice_paper_size");
       } catch {}
+      setRotateForPortraitPrinter(shouldDefaultRotateLandscape());
     }
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -186,7 +189,8 @@ export default function InvoicePage() {
     inWordsFn: numberToWords,
   };
 
-  const canRotateLandscape = order.items.length <= A4_LANDSCAPE_MAX_ROTATE_LINES;
+  const isSinglePage = order.items.length <= A4_LANDSCAPE_MAX_ROTATE_LINES;
+  const sheetClassName = `a4-sheet${rotateForPortraitPrinter && isSinglePage ? " force-rotate-landscape" : ""}`;
 
   return (
     <div className="min-h-screen bg-slate-200 py-6 px-3 print:bg-white print:p-0 print:m-0 print:w-full">
@@ -206,6 +210,20 @@ export default function InvoicePage() {
             <span className="inline-flex items-center gap-1.5 bg-emerald-700/90 border border-emerald-500/60 px-2.5 py-1 text-[11px] font-mono font-bold uppercase tracking-wide">
               A4 Landscape Horizontal (297 × 210 mm)
             </span>
+            {isSinglePage && (
+              <button
+                type="button"
+                onClick={() => setRotateForPortraitPrinter((v) => !v)}
+                className={`px-2.5 py-1 text-[11px] font-mono font-bold border transition cursor-pointer ${
+                  rotateForPortraitPrinter
+                    ? "bg-amber-500 text-slate-950 border-amber-300"
+                    : "bg-slate-800 text-slate-200 border-slate-600 hover:bg-slate-700"
+                }`}
+                title="Turn ON if your printer or iPhone AirPrint forces Portrait paper so the invoice still prints horizontally on 1 page"
+              >
+                {rotateForPortraitPrinter ? "Rotate 90°: ON (Portrait Printer)" : "Rotate 90°: OFF (Landscape)"}
+              </button>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -296,18 +314,18 @@ export default function InvoicePage() {
       {/* A4 Landscape Sheet Rendering */}
       {viewMode === "ALL_THREE" ? (
         <div className="space-y-6 print:space-y-0 max-w-[1160px] mx-auto print:max-w-none print:w-full">
-          <div className="a4-sheet" data-landscape-rotate={canRotateLandscape ? "true" : "false"}>
+          <div className={sheetClassName} data-single-page={isSinglePage ? "true" : "false"}>
             <A4TaxInvoiceSheet copyLabel={copyLabelMap.ORIGINAL} {...sharedSheetProps} />
           </div>
-          <div className="a4-sheet page-break" data-landscape-rotate={canRotateLandscape ? "true" : "false"}>
+          <div className={`${sheetClassName} page-break`} data-single-page={isSinglePage ? "true" : "false"}>
             <A4TaxInvoiceSheet copyLabel={copyLabelMap.DUPLICATE} {...sharedSheetProps} />
           </div>
-          <div className="a4-sheet page-break" data-landscape-rotate={canRotateLandscape ? "true" : "false"}>
+          <div className={`${sheetClassName} page-break`} data-single-page={isSinglePage ? "true" : "false"}>
             <A4TaxInvoiceSheet copyLabel={copyLabelMap.TRIPLICATE} {...sharedSheetProps} />
           </div>
         </div>
       ) : (
-        <div className="a4-sheet max-w-[1160px] mx-auto print:max-w-none print:w-full" data-landscape-rotate={canRotateLandscape ? "true" : "false"}>
+        <div className={`${sheetClassName} max-w-[1160px] mx-auto print:max-w-none print:w-full`} data-single-page={isSinglePage ? "true" : "false"}>
           <A4TaxInvoiceSheet copyLabel={copyLabelMap[viewMode]} {...sharedSheetProps} />
         </div>
       )}

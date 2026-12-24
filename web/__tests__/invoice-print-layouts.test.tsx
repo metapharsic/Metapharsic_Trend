@@ -164,15 +164,26 @@ describe("Invoice Print Layout — Full A4 Portrait Pattern Only", () => {
     expect(screen.getByText(/Receiver's Signature:/i)).toBeInTheDocument();
     expect(screen.getByText(/Authorised Signatory/i)).toBeInTheDocument();
 
-    // Strict top-level A4 landscape CSS + Portrait AirPrint auto-rotate fallback; no A5/A3/2-Up buttons
+    // Strict top-level A4 landscape CSS + explicit Portrait-Printer rotate mode (no buggy Blink orientation query)
     const printCss = container.querySelector("style")?.textContent || "";
     expect(printCss).toMatch(/^\s*@page\s*\{\s*size:\s*A4 landscape;/m);
     expect(printCss).toContain("size: A4 landscape;");
-    expect(printCss).toContain("@media print and (orientation: portrait)");
+    expect(printCss).not.toContain("@media print and (orientation: portrait)");
+    expect(printCss).toContain(".a4-sheet.force-rotate-landscape");
     expect(printCss).toContain("transform: rotate(90deg)");
+    expect(printCss).toContain("min-height: 192mm");
+    expect(printCss).toContain("width: 262mm !important;");
+    expect(printCss).toContain("min-height: 184mm !important;");
     expect(printCss).toContain("display: table-header-group");
+    expect(container.querySelector(".invoice-body")).toBeInTheDocument();
     expect(printCss).not.toMatch(/\.invoice-card\s*\{[^}]*break-inside:\s*avoid/);
-    expect(container.querySelector(".a4-sheet")).toHaveAttribute("data-landscape-rotate", "true");
+    expect(container.querySelector(".a4-sheet")).toHaveAttribute("data-single-page", "true");
+    expect(container.querySelector(".a4-sheet")).not.toHaveClass("force-rotate-landscape");
+
+    // Manual Portrait-Printer toggle enables 90deg horizontal rotation class
+    fireEvent.click(screen.getByRole("button", { name: /Rotate 90°: OFF/i }));
+    expect(container.querySelector(".a4-sheet")).toHaveClass("force-rotate-landscape");
+    expect(screen.getByRole("button", { name: /Rotate 90°: ON/i })).toBeInTheDocument();
 
     // Verify colgroup sums to exactly 100% and multi-word headers can wrap without bleeding across borders
     const colWidths = Array.from(container.querySelectorAll("colgroup col")).map((c) =>
@@ -313,6 +324,6 @@ describe("Invoice Print Layout — Full A4 Portrait Pattern Only", () => {
     );
     expect(cols).toHaveLength(16);
     expect(cols.reduce((a, b) => a + b, 0)).toBeCloseTo(100, 1);
-    expect(container.querySelector(".a4-sheet")).toHaveAttribute("data-landscape-rotate", "false");
+    expect(container.querySelector(".a4-sheet")).toHaveAttribute("data-single-page", "false");
   });
 });

@@ -10,6 +10,7 @@ import {
   A4_LANDSCAPE_PRINT_CSS,
   A4TaxInvoiceSheet,
   resolveInvoiceBuyerDetails,
+  shouldDefaultRotateLandscape,
   type InvoiceCompanySettings,
   type InvoiceOrderDetail,
 } from "@/components/invoices/a4-tax-invoice-sheet";
@@ -28,6 +29,11 @@ function BatchPrintContent() {
   const [company, setCompany] = useState<InvoiceCompanySettings | null>(null);
   const [qrMap, setQrMap] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
+  const [rotateForPortraitPrinter, setRotateForPortraitPrinter] = useState(false);
+
+  useEffect(() => {
+    setRotateForPortraitPrinter(shouldDefaultRotateLandscape());
+  }, []);
 
   useEffect(() => {
     if (orderIds.length === 0) {
@@ -116,14 +122,28 @@ function BatchPrintContent() {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => window.print()}
-          disabled={orders.length === 0}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
-        >
-          <Printer size={14} /> Print All A4 ({orders.length})
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setRotateForPortraitPrinter((v) => !v)}
+            className={`px-3 py-2 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+              rotateForPortraitPrinter
+                ? "bg-amber-400 text-slate-950 border-amber-300"
+                : "bg-white/10 text-slate-200 border-white/20 hover:bg-white/20"
+            }`}
+            title="Turn ON if your printer or iPhone AirPrint forces Portrait paper so each invoice still prints horizontally on 1 page"
+          >
+            {rotateForPortraitPrinter ? "Rotate 90°: ON (Portrait Printer)" : "Rotate 90°: OFF (Landscape)"}
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            disabled={orders.length === 0}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+          >
+            <Printer size={14} /> Print All A4 ({orders.length})
+          </button>
+        </div>
       </div>
 
       {orders.length === 0 ? (
@@ -155,11 +175,12 @@ function BatchPrintContent() {
             const bookedBy = order.employee ? `${order.employee.firstName} ${order.employee.lastName}` : "—";
             const finalGrandTotal = Number(inv?.grandTotal ?? inv?.amount ?? 0);
 
+            const isSinglePage = (order.items || []).length <= A4_LANDSCAPE_MAX_ROTATE_LINES;
             return (
               <div
                 key={order.id}
-                className="batch-page-group"
-                data-landscape-rotate={(order.items || []).length <= A4_LANDSCAPE_MAX_ROTATE_LINES ? "true" : "false"}
+                className={`batch-page-group${rotateForPortraitPrinter && isSinglePage ? " force-rotate-landscape" : ""}`}
+                data-single-page={isSinglePage ? "true" : "false"}
               >
                 <A4TaxInvoiceSheet
                   copyLabel="ORIGINAL FOR RECIPIENT"

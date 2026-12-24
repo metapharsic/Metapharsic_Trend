@@ -236,10 +236,21 @@ export function resolveInvoiceBuyerDetails(order: {
 
 export const A4_LANDSCAPE_MAX_ROTATE_LINES = 12;
 
+/**
+ * iOS/iPadOS browsers (and WebKit AirPrint) ignore CSS `@page { size: A4 landscape }`
+ * and always serve Portrait paper, so they default to the 90deg horizontal rotation mode.
+ * Desktop Chromium/Edge/Firefox honor `@page { size: A4 landscape }` natively.
+ */
+export function shouldDefaultRotateLandscape(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  return /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
 export const A4_LANDSCAPE_PRINT_CSS = `
   @page {
     size: A4 landscape;
-    margin: 5mm 6mm;
+    margin: 6mm;
   }
   .invoice-card table tbody tr,
   .invoice-card table tbody td {
@@ -252,6 +263,7 @@ export const A4_LANDSCAPE_PRINT_CSS = `
       height: auto !important;
       margin: 0 !important;
       padding: 0 !important;
+      overflow: visible !important;
       background: #ffffff !important;
       color: #000000 !important;
       -webkit-print-color-adjust: exact !important;
@@ -286,8 +298,36 @@ export const A4_LANDSCAPE_PRINT_CSS = `
       width: 100% !important;
       max-width: 100% !important;
       border-radius: 0 !important;
-      padding: 2.5mm 3mm !important;
+      padding: 2mm 2.5mm !important;
       box-sizing: border-box !important;
+    }
+    /* Full-page 1-sheet layout for <=12 line items (fills entire A4 landscape sheet cleanly) */
+    .a4-sheet[data-single-page="true"],
+    .batch-page-group[data-single-page="true"] {
+      break-inside: avoid !important;
+      page-break-inside: avoid !important;
+    }
+    .a4-sheet[data-single-page="true"] > .invoice-card,
+    .batch-page-group[data-single-page="true"] > .invoice-card {
+      min-height: 192mm !important;
+      display: flex !important;
+      flex-direction: column !important;
+      justify-content: space-between !important;
+    }
+    .a4-sheet[data-single-page="true"] .invoice-body,
+    .batch-page-group[data-single-page="true"] .invoice-body {
+      flex: 1 1 auto !important;
+      display: flex !important;
+      flex-direction: column !important;
+      gap: 1.2mm !important;
+    }
+    .a4-sheet[data-single-page="true"] .invoice-body > *,
+    .batch-page-group[data-single-page="true"] .invoice-body > * {
+      margin-top: 0 !important;
+    }
+    .a4-sheet[data-single-page="true"] .invoice-table-wrap,
+    .batch-page-group[data-single-page="true"] .invoice-table-wrap {
+      flex: 1 1 auto !important;
     }
     .invoice-table-wrap {
       overflow: visible !important;
@@ -331,14 +371,14 @@ export const A4_LANDSCAPE_PRINT_CSS = `
     }
     .invoice-card .invoice-table th {
       font-size: 6.7pt !important;
-      padding: 2.5pt 2pt !important;
+      padding: 2pt 1.8pt !important;
       line-height: 1.15 !important;
       overflow-wrap: break-word !important;
     }
     .invoice-card .invoice-table td {
-      font-size: 7pt !important;
-      padding: 2.5pt 2pt !important;
-      line-height: 1.2 !important;
+      font-size: 6.9pt !important;
+      padding: 1.9pt 1.8pt !important;
+      line-height: 1.15 !important;
       font-variant-numeric: tabular-nums !important;
     }
     .invoice-title {
@@ -353,39 +393,43 @@ export const A4_LANDSCAPE_PRINT_CSS = `
       font-size: 14pt !important;
       font-weight: 900 !important;
     }
-  }
-  /* Fallback when a mobile browser / AirPrint ignores @page landscape and serves Portrait paper */
-  @media print and (orientation: portrait) {
-    .a4-sheet[data-landscape-rotate="true"],
-    .batch-page-group[data-landscape-rotate="true"] {
+    /* Explicit Portrait-Printer / iOS AirPrint horizontal rotation mode (never uses buggy
+       @media (orientation: portrait), which Chromium falsely triggers on landscape pages).
+       Sized to 262mm x 184mm so all 4 borders print unclipped on both A4 & US Letter. */
+    .a4-sheet.force-rotate-landscape[data-single-page="true"],
+    .batch-page-group.force-rotate-landscape[data-single-page="true"] {
       position: relative !important;
-      width: 192mm !important;
-      height: 274mm !important;
+      width: 184mm !important;
+      height: 262mm !important;
       margin: 0 auto !important;
       padding: 0 !important;
       overflow: visible !important;
       break-inside: avoid !important;
       page-break-inside: avoid !important;
     }
-    .a4-sheet[data-landscape-rotate="true"] > .invoice-card,
-    .batch-page-group[data-landscape-rotate="true"] > .invoice-card {
+    .a4-sheet.force-rotate-landscape[data-single-page="true"] > .invoice-card,
+    .batch-page-group.force-rotate-landscape[data-single-page="true"] > .invoice-card {
       position: absolute !important;
       top: 0 !important;
-      left: 192mm !important;
-      width: 274mm !important;
+      left: 184mm !important;
+      width: 262mm !important;
+      min-height: 184mm !important;
       max-width: none !important;
+      padding: 2mm 2.4mm !important;
+      box-sizing: border-box !important;
       transform-origin: top left !important;
       transform: rotate(90deg) !important;
     }
-    .a4-sheet[data-landscape-rotate="false"] .invoice-card .invoice-table th,
-    .batch-page-group[data-landscape-rotate="false"] .invoice-card .invoice-table th {
-      font-size: 5.2pt !important;
-      padding: 2pt 1.2pt !important;
+    .a4-sheet.force-rotate-landscape[data-single-page="true"] .invoice-card .invoice-table th,
+    .batch-page-group.force-rotate-landscape[data-single-page="true"] .invoice-card .invoice-table th {
+      font-size: 6.1pt !important;
+      padding: 1.7pt 1.4pt !important;
     }
-    .a4-sheet[data-landscape-rotate="false"] .invoice-card .invoice-table td,
-    .batch-page-group[data-landscape-rotate="false"] .invoice-card .invoice-table td {
-      font-size: 5.3pt !important;
-      padding: 2pt 1.2pt !important;
+    .a4-sheet.force-rotate-landscape[data-single-page="true"] .invoice-card .invoice-table td,
+    .batch-page-group.force-rotate-landscape[data-single-page="true"] .invoice-card .invoice-table td {
+      font-size: 6.3pt !important;
+      padding: 1.5pt 1.4pt !important;
+      line-height: 1.12 !important;
     }
   }
 `;
@@ -472,7 +516,7 @@ export function A4TaxInvoiceSheet({
         variant="invoice"
       />
 
-      <div className="relative z-10 space-y-1.5">
+      <div className="invoice-body relative z-10 space-y-1.5">
         {/* SECTION 1: CORPORATE LETTERHEAD & COPY BADGE */}
         <div className="flex items-start justify-between gap-3 pb-2 border-b-2 border-slate-900">
           <div className="flex items-start gap-2.5 min-w-0">
@@ -641,18 +685,18 @@ export function A4TaxInvoiceSheet({
               {taxSplit === "CGST_SGST" ? (
                 <>
                   <col style={{ width: "2.3%" }} />
-                  <col style={{ width: "14%" }} />
-                  <col style={{ width: "6.8%" }} />
-                  <col style={{ width: "5.8%" }} />
-                  <col style={{ width: "8.2%" }} />
-                  <col style={{ width: "7.2%" }} />
-                  <col style={{ width: "3.6%" }} />
-                  <col style={{ width: "3.4%" }} />
-                  <col style={{ width: "6%" }} />
-                  <col style={{ width: "6%" }} />
-                  <col style={{ width: "3.9%" }} />
+                  <col style={{ width: "13.2%" }} />
+                  <col style={{ width: "6.6%" }} />
+                  <col style={{ width: "7.6%" }} />
+                  <col style={{ width: "8%" }} />
+                  <col style={{ width: "7%" }} />
+                  <col style={{ width: "3.5%" }} />
+                  <col style={{ width: "3.3%" }} />
+                  <col style={{ width: "5.9%" }} />
+                  <col style={{ width: "5.9%" }} />
+                  <col style={{ width: "3.8%" }} />
                   <col style={{ width: "7.5%" }} />
-                  <col style={{ width: "4.1%" }} />
+                  <col style={{ width: "4.2%" }} />
                   <col style={{ width: "6.5%" }} />
                   <col style={{ width: "6.5%" }} />
                   <col style={{ width: "8.2%" }} />
@@ -660,18 +704,18 @@ export function A4TaxInvoiceSheet({
               ) : (
                 <>
                   <col style={{ width: "2.4%" }} />
-                  <col style={{ width: "16%" }} />
-                  <col style={{ width: "7.2%" }} />
-                  <col style={{ width: "6.6%" }} />
-                  <col style={{ width: "8.8%" }} />
-                  <col style={{ width: "7.6%" }} />
-                  <col style={{ width: "3.9%" }} />
-                  <col style={{ width: "3.6%" }} />
+                  <col style={{ width: "14.8%" }} />
+                  <col style={{ width: "7%" }} />
+                  <col style={{ width: "8.4%" }} />
+                  <col style={{ width: "8.6%" }} />
+                  <col style={{ width: "7.4%" }} />
+                  <col style={{ width: "3.8%" }} />
+                  <col style={{ width: "3.5%" }} />
                   <col style={{ width: "6.4%" }} />
                   <col style={{ width: "6.4%" }} />
                   <col style={{ width: "4.1%" }} />
                   <col style={{ width: "8%" }} />
-                  <col style={{ width: "4.4%" }} />
+                  <col style={{ width: "4.6%" }} />
                   <col style={{ width: "6.2%" }} />
                   <col style={{ width: "8.4%" }} />
                 </>
@@ -746,7 +790,7 @@ export function A4TaxInvoiceSheet({
               })}
             </tbody>
             <tfoot>
-              <tr className="bg-slate-100 text-slate-950 font-mono font-black text-[8.5px] border-t-2 border-slate-900">
+              <tr className="bg-slate-100 text-slate-950 font-mono font-black text-[8.5px] border-t-2 border-b-2 border-slate-900">
                 <td colSpan={6} className="py-1.5 px-1.5 text-left border-r border-slate-400 font-sans uppercase">
                   <b>Total:</b> {order.items.length} Lines
                 </td>
