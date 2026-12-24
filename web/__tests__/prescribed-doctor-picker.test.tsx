@@ -54,4 +54,19 @@ describe("PrescribedDoctorPicker — searchable scrollable doctor list & name fo
     fireEvent.click(screen.getByText("Dr. Amina Begum"));
     expect(onChange).toHaveBeenCalledWith("d3");
   });
+
+  it("collapses multiple doctors when compactWhenMany is enabled until Choose Doctor is clicked", async () => {
+    const onChange = jest.fn();
+    render(
+      <PrescribedDoctorPicker chemistId="chem-1" doctorId="" onChange={onChange} compactWhenMany />
+    );
+
+    expect(await screen.findByText(/Prescribed Doctor \(3 Tagged\)/i)).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/Search doctor name/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Choose Doctor/i }));
+    expect(await screen.findByPlaceholderText(/Search doctor name/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Dr. Amina Begum"));
+    expect(onChange).toHaveBeenCalledWith("d3");
+  });
 });

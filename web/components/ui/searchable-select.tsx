@@ -98,6 +98,7 @@ export function SearchableSelect({
   });
 
   const [isOpen, setIsOpen] = useState(false);
+  const [openUpward, setOpenUpward] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
 
@@ -218,10 +219,23 @@ export function SearchableSelect({
     [controlledValue, onChange, onValueChange, name, id]
   );
 
+  const updatePlacement = useCallback(() => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect || typeof window === "undefined") {
+      setOpenUpward(false);
+      return;
+    }
+    const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
+    const spaceBelow = viewportHeight - rect.bottom;
+    const spaceAbove = rect.top;
+    setOpenUpward(spaceBelow < 280 && spaceAbove > spaceBelow && spaceAbove > 180);
+  }, []);
+
   // Toggle dropdown
   const handleToggle = () => {
     if (disabled) return;
     if (!isOpen) {
+      updatePlacement();
       setIsOpen(true);
       setSearchTerm("");
       setHighlightedIndex(-1);
@@ -265,14 +279,19 @@ export function SearchableSelect({
     };
   }, [isOpen]);
 
-  // Auto-focus search input when opening
+  // Auto-focus search input only on fine-pointer/desktop devices so touch phones
+  // don't immediately pop the soft keyboard and obscure the dropdown options.
   useEffect(() => {
-    if (isOpen) {
-      const timer = setTimeout(() => {
-        searchInputRef.current?.focus();
-      }, 50);
-      return () => clearTimeout(timer);
-    }
+    if (!isOpen) return;
+    const isTouchDevice =
+      typeof window !== "undefined" &&
+      (window.matchMedia?.("(pointer: coarse)").matches ?? false);
+    if (isTouchDevice) return;
+
+    const timer = setTimeout(() => {
+      searchInputRef.current?.focus();
+    }, 50);
+    return () => clearTimeout(timer);
   }, [isOpen]);
 
   // Keyboard navigation
@@ -415,7 +434,9 @@ export function SearchableSelect({
         <div
           role="listbox"
           tabIndex={-1}
-          className={`absolute z-50 mt-1.5 w-full min-w-0 sm:min-w-[220px] max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden animate-in fade-in-50 zoom-in-95 duration-100 ${
+          className={`absolute z-50 w-full min-w-0 sm:min-w-[220px] max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden animate-in fade-in-50 zoom-in-95 duration-100 ${
+            openUpward ? "bottom-full mb-1.5" : "mt-1.5"
+          } ${
             align === "right" ? "right-0" : "left-0"
           } ${dropdownClassName}`}
         >
@@ -435,7 +456,7 @@ export function SearchableSelect({
                   setHighlightedIndex(0);
                 }}
                 placeholder={searchPlaceholder}
-                className="w-full pl-8 pr-7 py-1.5 text-xs bg-white border border-slate-200 rounded-lg outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 text-slate-800 placeholder:text-slate-400"
+                className="w-full pl-8 pr-7 py-2 sm:py-1.5 text-base sm:text-xs bg-white border border-slate-200 rounded-lg outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 text-slate-800 placeholder:text-slate-400"
               />
               {searchTerm && (
                 <button
@@ -468,7 +489,7 @@ export function SearchableSelect({
           {/* Options Scroll Container */}
           <div
             ref={optionsListRef}
-            className="max-h-60 overflow-y-auto p-1 divide-y divide-slate-50"
+            className="max-h-52 sm:max-h-60 overflow-y-auto overscroll-contain p-1 divide-y divide-slate-50"
           >
             {filteredOptions.length === 0 ? (
               <div className="py-6 px-4 text-center">

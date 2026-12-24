@@ -906,7 +906,8 @@ export default function OrdersDashboard() {
                   : "Bulk fulfilment workflow, multi-cadence GST invoicing, overdue aging intelligence, and workbook exports."}
               </p>
 
-              <div className="mt-3.5 flex flex-wrap items-center gap-2">
+              {isStrictAdmin && (
+                <div className="mt-3.5 flex flex-wrap items-center gap-2">
                   <div className="inline-flex rounded-xl bg-white/10 border border-white/15 p-1 gap-1">
                     <button
                       type="button"
@@ -942,15 +943,14 @@ export default function OrdersDashboard() {
                       <Scale size={13} /> PCD Bills
                     </button>
                   </div>
-                  {isStrictAdmin && (
-                    <Link
-                      href="/pcd?sub=DISPATCH"
-                      className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-300 hover:text-indigo-200 underline underline-offset-2"
-                    >
-                      PCD Monopoly Dispatch &amp; Legal Gate →
-                    </Link>
-                  )}
+                  <Link
+                    href="/pcd?sub=DISPATCH"
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-300 hover:text-indigo-200 underline underline-offset-2"
+                  >
+                    PCD Monopoly Dispatch &amp; Legal Gate →
+                  </Link>
                 </div>
+              )}
             </div>
 
             {/* Header Actions */}
@@ -3334,13 +3334,15 @@ export default function OrdersDashboard() {
             setShowForm(false);
             setInitialChemistId("");
           }}
-          onCreated={() => {
-            setShowForm(false);
-            setInitialChemistId("");
+          onCreated={(summary) => {
             load(1, orderStatusFilter, orderSearch, billingScope);
             loadInvoices(1, billingScope);
             loadInvoicingSummary(billingScope);
-            showToast("Order booked & GST tax invoice generated.");
+            showToast(
+              summary?.isPcdOrder && !isStrictAdmin
+                ? `Order ${summary.orderId.slice(0, 8).toUpperCase()} booked (PCD invoice routed to Admin).`
+                : `Order booked & GST tax invoice ${summary?.invoiceNo || ""} generated.`
+            );
           }}
         />
       )}
@@ -3616,7 +3618,7 @@ function OrderLineItemsEditor({
                         ? "Select PCD medicine"
                         : rowPool === "COMPANY"
                         ? "Select Our product"
-                        : "Select product"}
+                        : "Select product (Our or PCD)"}
                     </option>
                     {rowPool === "ALL" && pcdProducts.length > 0 ? (
                       <>
@@ -3651,7 +3653,7 @@ function OrderLineItemsEditor({
                     value={item.quantity}
                     onChange={(e) => onUpdate(index, { quantity: Math.max(1, Number(e.target.value) || 1) })}
                     title="Billed Quantity"
-                    className="w-16 sm:w-20 shrink-0 border border-slate-300 bg-white rounded-xl px-2 sm:px-2.5 py-2 text-sm text-right font-bold"
+                    className="w-16 sm:w-20 shrink-0 border border-slate-300 bg-white rounded-xl px-2 sm:px-2.5 py-2 text-base sm:text-sm text-right font-bold"
                   />
 
                   {items.length > 1 && (
@@ -3710,7 +3712,7 @@ function OrderLineItemsEditor({
                           value={item.batchNo}
                           onChange={(e) => onUpdate(index, { batchNo: e.target.value })}
                           placeholder="Batch no."
-                          className="w-full min-w-0 max-w-full border border-slate-200 bg-white rounded-lg px-2 py-1.5 text-xs"
+                          className="w-full min-w-0 max-w-full border border-slate-200 bg-white rounded-lg px-2 py-1.5 text-base sm:text-xs"
                         />
                       </div>
                       <div className="min-w-0">
@@ -3720,7 +3722,7 @@ function OrderLineItemsEditor({
                           type="date"
                           value={item.expDate}
                           onChange={(e) => onUpdate(index, { expDate: e.target.value })}
-                          className="block appearance-none w-full min-w-0 max-w-full border border-slate-200 bg-white rounded-lg px-2 py-1.5 text-xs"
+                          className="block appearance-none w-full min-w-0 max-w-full border border-slate-200 bg-white rounded-lg px-2 py-1.5 text-base sm:text-xs"
                         />
                       </div>
                       <div className="min-w-0">
@@ -3732,7 +3734,7 @@ function OrderLineItemsEditor({
                           value={item.freeQty || ""}
                           onChange={(e) => onUpdate(index, { freeQty: Math.max(0, Number(e.target.value) || 0) })}
                           placeholder="0"
-                          className="w-full min-w-0 max-w-full border border-slate-200 bg-white rounded-lg px-2 py-1.5 text-xs"
+                          className="w-full min-w-0 max-w-full border border-slate-200 bg-white rounded-lg px-2 py-1.5 text-base sm:text-xs"
                         />
                       </div>
                       <div className="min-w-0">
@@ -3750,7 +3752,7 @@ function OrderLineItemsEditor({
                             onUpdate(index, { discountPct: Math.min(100, Math.max(0, Number(e.target.value) || 0)) })
                           }
                           placeholder="0"
-                          className="w-full min-w-0 max-w-full border border-slate-200 bg-white rounded-lg px-2 py-1.5 text-xs disabled:bg-indigo-50 disabled:text-indigo-700 disabled:font-bold"
+                          className="w-full min-w-0 max-w-full border border-slate-200 bg-white rounded-lg px-2 py-1.5 text-base sm:text-xs disabled:bg-indigo-50 disabled:text-indigo-700 disabled:font-bold"
                         />
                       </div>
                     </div>
@@ -3810,6 +3812,15 @@ function OrderLineItemsEditor({
   );
 }
 
+interface CreatedOrderSummary {
+  orderId: string;
+  invoiceId: string;
+  invoiceNo: string;
+  grandTotal: number;
+  chemistName: string;
+  isPcdOrder: boolean;
+}
+
 // ─── New Order Modal (With Credit Pre-Check & Active Scheme Auto-Preview) ────
 function NewOrderModal({
   isStrictAdmin = false,
@@ -3822,7 +3833,7 @@ function NewOrderModal({
   initialChemistId?: string;
   defaultPool?: "ALL" | "COMPANY" | "PCD";
   onClose: () => void;
-  onCreated: () => void;
+  onCreated: (summary?: CreatedOrderSummary) => void;
 }) {
   const [chemists, setChemists] = useState<Entity[]>([]);
   const [distributors, setDistributors] = useState<Entity[]>([]);
@@ -3849,6 +3860,9 @@ function NewOrderModal({
   const [error, setError] = useState<string | null>(null);
   const [chemistSearch, setChemistSearch] = useState("");
   const [chemistDropdownOpen, setChemistDropdownOpen] = useState(false);
+  const [createdSummary, setCreatedSummary] = useState<CreatedOrderSummary | null>(null);
+  const [waBusy, setWaBusy] = useState(false);
+  const [waStatus, setWaStatus] = useState<string | null>(null);
 
   const assignedTerritorySet = useMemo(
     () => new Set(assignedTerritoryIds),
@@ -4041,7 +4055,7 @@ function NewOrderModal({
 
     setSubmitting(true);
     try {
-      await apiClient.post("/api/orders/secondary", {
+      const res = await apiClient.post("/api/orders/secondary", {
         chemistId,
         distributorId,
         doctorId: doctorId || undefined,
@@ -4059,7 +4073,26 @@ function NewOrderModal({
           discountPct: it.discountPct || undefined,
         })),
       });
-      onCreated();
+      const respOrder = res?.data?.data?.order;
+      const respInvoice = res?.data?.data?.invoice;
+      const isPcdOrder = validItems.some(
+        (it) => products.find((p) => p.id === it.productId)?.inventoryScope === "PCD"
+      );
+      const summary: CreatedOrderSummary | undefined = respOrder?.id
+        ? {
+            orderId: respOrder.id,
+            invoiceId: respInvoice?.id ?? "",
+            invoiceNo: respInvoice?.invoiceNo ?? "",
+            grandTotal: Number(respInvoice?.grandTotal ?? respInvoice?.amount ?? totalsPreview.grandTotal),
+            chemistName: selectedChemist?.name ?? "Chemist",
+            isPcdOrder,
+          }
+        : undefined;
+      setWaStatus(null);
+      if (summary) {
+        setCreatedSummary(summary);
+      }
+      onCreated(summary);
     } catch (err: unknown) {
       const message =
         (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message ??
@@ -4070,18 +4103,143 @@ function NewOrderModal({
     }
   };
 
+  const resetForNextOrder = () => {
+    setCreatedSummary(null);
+    setWaStatus(null);
+    setError(null);
+    setChemistId("");
+    setDistributorId("");
+    setDoctorId("");
+    setChemistSearch("");
+    setItems([
+      { productId: "", itemPool: defaultPool, quantity: 1, batchNo: "", expDate: "", freeQty: 0, discountPct: 0 },
+    ]);
+    setLrNo("");
+    setDueDate("");
+    setTransport("");
+    setVehicleNo("");
+    setCases("");
+  };
+
+  if (createdSummary) {
+    const canViewInvoice = isStrictAdmin || !createdSummary.isPcdOrder;
+    return (
+      <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center z-50 p-0 sm:p-4 overflow-hidden">
+        <div className="bg-white rounded-t-2xl sm:rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+          <div className="p-5 sm:p-6 space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                  <CheckCircle2 size={22} />
+                </div>
+                <div>
+                  <h2 className="text-lg font-display font-bold text-slate-900">
+                    {canViewInvoice ? "Invoice Generated" : "Order Booked"}
+                  </h2>
+                  <p className="text-xs text-slate-500">{createdSummary.chemistName}</p>
+                </div>
+              </div>
+              <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-700 p-1">
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2 text-sm">
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">Order Ref</span>
+                <span className="font-mono font-bold text-slate-900">
+                  {createdSummary.orderId.slice(0, 8).toUpperCase()}
+                </span>
+              </div>
+              {createdSummary.invoiceNo && canViewInvoice && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Invoice No</span>
+                  <span className="font-mono font-bold text-indigo-700 text-right break-all">
+                    {createdSummary.invoiceNo}
+                  </span>
+                </div>
+              )}
+              <div className="flex justify-between gap-2 border-t border-slate-200 pt-2">
+                <span className="font-bold text-slate-700">Grand Total (incl. GST)</span>
+                <span className="font-display font-bold text-slate-900 tabular-nums">
+                  {currency(createdSummary.grandTotal)}
+                </span>
+              </div>
+            </div>
+
+            {canViewInvoice ? (
+              <div className="space-y-2">
+                <Link
+                  href={`/invoices/${createdSummary.orderId}`}
+                  className="w-full inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-3 rounded-xl text-sm font-bold shadow-sm"
+                >
+                  <Printer size={16} /> View / Print Invoice
+                </Link>
+                {createdSummary.invoiceId && (
+                  <button
+                    type="button"
+                    disabled={waBusy}
+                    onClick={async () => {
+                      setWaBusy(true);
+                      try {
+                        const msg = await sendInvoiceOnWhatsApp(
+                          createdSummary.invoiceId,
+                          createdSummary.invoiceNo
+                        );
+                        setWaStatus(msg);
+                      } finally {
+                        setWaBusy(false);
+                      }
+                    }}
+                    className="w-full inline-flex items-center justify-center gap-2 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 px-4 py-2.5 rounded-xl text-sm font-bold disabled:opacity-50"
+                  >
+                    <Share2 size={15} /> {waBusy ? "Preparing WhatsApp…" : "Send on WhatsApp"}
+                  </button>
+                )}
+                {waStatus && <p className="text-xs font-medium text-emerald-700 text-center">{waStatus}</p>}
+              </div>
+            ) : (
+              <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs font-medium text-amber-900">
+                This order includes PCD items. Per Admin-only policy, the PCD invoice is available in Admin Login for review and printing.
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={resetForNextOrder}
+                className="border border-slate-300 text-slate-700 px-4 py-2.5 rounded-xl text-xs font-bold hover:bg-slate-50"
+              >
+                Book Another Order
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="bg-slate-900 text-white px-4 py-2.5 rounded-xl text-xs font-bold hover:bg-slate-800"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center z-50 p-0 sm:p-4 overflow-hidden">
-      <div className="bg-white rounded-t-2xl sm:rounded-2xl p-4 sm:p-6 w-full max-w-2xl min-w-0 space-y-4 shadow-2xl max-h-[92dvh] overflow-y-auto overflow-x-hidden">
-        <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3 min-w-0">
+      <div className="bg-white rounded-t-2xl sm:rounded-2xl w-full max-w-2xl min-w-0 shadow-2xl flex flex-col max-h-[92dvh] overflow-hidden">
+        <div className="shrink-0 flex items-start justify-between gap-2 border-b border-slate-100 px-4 sm:px-6 pt-4 sm:pt-5 pb-3 min-w-0 bg-white">
           <div className="min-w-0">
             <h2 className="text-lg font-display font-bold text-slate-900">Book Secondary Order</h2>
             <p className="text-xs text-slate-500">Live credit check, auto-schemes, stock deduction &amp; GST invoice</p>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-700 p-1 shrink-0">
+          <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-700 p-1 shrink-0">
             <X size={18} />
           </button>
         </div>
+
+        <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 sm:px-6 py-4 space-y-4 min-w-0">
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">
           <div className="relative min-w-0">
@@ -4177,7 +4335,7 @@ function NewOrderModal({
                         setChemistDropdownOpen(true);
                       }}
                       onFocus={() => setChemistDropdownOpen(true)}
-                      className="w-full pl-9 pr-8 border border-slate-300 rounded-xl py-2 text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                      className="w-full pl-9 pr-8 border border-slate-300 rounded-xl py-2 text-base sm:text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                     />
                     {chemistSearch && (
                       <button
@@ -4191,7 +4349,7 @@ function NewOrderModal({
                   </div>
 
                   {chemistDropdownOpen && (
-                    <div className="absolute z-30 mt-1.5 w-full bg-white border border-slate-200 rounded-xl shadow-2xl max-h-56 overflow-y-auto divide-y divide-slate-100">
+                    <div className="absolute z-40 mt-1.5 w-full bg-white border border-slate-200 rounded-xl shadow-2xl max-h-56 overflow-y-auto overscroll-contain divide-y divide-slate-100">
                       <div className="p-2 bg-slate-50 text-[11px] font-semibold text-slate-500 flex justify-between items-center sticky top-0 border-b border-slate-200">
                         <span>{filteredChemists.length} Chemists</span>
                         <button
@@ -4323,7 +4481,12 @@ function NewOrderModal({
         )}
 
         {/* Prescribed Doctor Linkage */}
-        <PrescribedDoctorPicker chemistId={chemistId} doctorId={doctorId} onChange={setDoctorId} />
+        <PrescribedDoctorPicker
+          chemistId={chemistId}
+          doctorId={doctorId}
+          onChange={setDoctorId}
+          compactWhenMany
+        />
 
         {/* Shared Line Item Editor */}
         <OrderLineItemsEditor
@@ -4405,16 +4568,19 @@ function NewOrderModal({
           )}
         </div>
 
-        {error && <p className="text-sm font-medium text-red-600">{error}</p>}
+        </div>
 
-        <button
-          type="button"
-          onClick={handleSubmit}
-          disabled={submitting}
-          className="w-full bg-emerald-600 text-white px-4 py-3 rounded-xl text-sm font-bold hover:bg-emerald-700 disabled:opacity-50 shadow-sm"
-        >
-          {submitting ? "Booking Order…" : "Book Order & Issue Tax Invoice"}
-        </button>
+        <div className="shrink-0 px-4 sm:px-6 py-3 sm:py-4 border-t border-slate-100 bg-white space-y-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          {error && <p className="text-sm font-medium text-red-600">{error}</p>}
+          <button
+            type="button"
+            onClick={handleSubmit}
+            disabled={submitting}
+            className="w-full bg-emerald-600 text-white px-4 py-3 rounded-xl text-sm font-bold hover:bg-emerald-700 disabled:opacity-50 shadow-sm"
+          >
+            {submitting ? "Booking Order…" : "Book Order & Issue Tax Invoice"}
+          </button>
+        </div>
       </div>
     </div>
   );

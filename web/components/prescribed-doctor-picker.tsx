@@ -24,6 +24,7 @@ interface PrescribedDoctorPickerProps {
   doctorId: string;
   onChange: (doctorId: string) => void;
   initialDoctor?: PrescribedDoctorOption | null;
+  compactWhenMany?: boolean;
 }
 
 export function PrescribedDoctorPicker({
@@ -31,6 +32,7 @@ export function PrescribedDoctorPicker({
   doctorId,
   onChange,
   initialDoctor = null,
+  compactWhenMany = false,
 }: PrescribedDoctorPickerProps) {
   const [doctors, setDoctors] = useState<PrescribedDoctorOption[]>([]);
   const [loading, setLoading] = useState(false);
@@ -80,11 +82,11 @@ export function PrescribedDoctorPicker({
         } else if (data.multiple) {
           setSelectedDoctor(null);
           setWasAutoSelected(false);
-          setIsOptionOpen(true);
+          setIsOptionOpen(!(compactWhenMany && docs.length > 2));
         } else {
           setSelectedDoctor(null);
           setWasAutoSelected(false);
-          setIsOptionOpen(docs.length > 0);
+          setIsOptionOpen(compactWhenMany && docs.length > 2 ? false : docs.length > 0);
         }
       })
       .catch((err) => console.error("Failed to load prescribed doctors for chemist:", err))
@@ -137,14 +139,37 @@ export function PrescribedDoctorPicker({
             Change Option
           </button>
         </div>
+      ) : !isOptionOpen && doctors.length > 0 ? (
+        <div className="border border-purple-200 bg-purple-50/50 rounded-xl px-3 py-2.5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="p-1.5 rounded-lg bg-purple-100 text-purple-700 shrink-0">
+              <Stethoscope size={14} />
+            </div>
+            <div className="min-w-0 text-left">
+              <p className="text-xs font-bold text-purple-950 truncate">
+                Prescribed Doctor ({doctors.length} Tagged)
+              </p>
+              <p className="text-[11px] text-purple-700 truncate">
+                Optional — Counter Sale unless selected
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsOptionOpen(true)}
+            className="px-2.5 py-1.5 rounded-lg bg-white border border-purple-200 text-purple-800 text-xs font-bold hover:bg-purple-100 shrink-0"
+          >
+            Choose Doctor
+          </button>
+        </div>
       ) : (
         <div className="border border-purple-200 bg-purple-50/50 rounded-xl p-3 space-y-2.5">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <label className="text-xs font-bold text-purple-950 uppercase tracking-wider flex items-center gap-1.5">
               <Stethoscope size={14} className="text-purple-700" />
               <span>Prescribed Doctor {doctors.length > 1 ? `(${doctors.length} Tagged)` : ""}</span>
             </label>
-            {selectedDoctor && (
+            {selectedDoctor ? (
               <button
                 type="button"
                 onClick={() => {
@@ -155,6 +180,16 @@ export function PrescribedDoctorPicker({
               >
                 Keep {formatDoctorName(selectedDoctor.fullName)}
               </button>
+            ) : (
+              compactWhenMany && doctors.length > 2 && (
+                <button
+                  type="button"
+                  onClick={() => setIsOptionOpen(false)}
+                  className="text-[11px] text-purple-700 hover:underline font-semibold"
+                >
+                  Hide
+                </button>
+              )
             )}
           </div>
 

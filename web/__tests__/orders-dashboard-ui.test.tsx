@@ -601,6 +601,9 @@ describe("Orders & Invoicing Central UI", () => {
     try {
       render(<OrdersDashboard />);
       expect(await screen.findByText("Book Secondary Order")).toBeInTheDocument();
+      // Admin-only scope pills stay hidden from MRs
+      expect(screen.queryByRole("button", { name: /All Bills \(Our \+ PCD\)/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /PCD Bills/i })).not.toBeInTheDocument();
       expect(await screen.findByText(/Headroom: ₹50,000/i)).toBeInTheDocument();
       expect(mockedGet).toHaveBeenCalledWith("/api/mr/entities", { params: { type: "CHEMIST", limit: 500 } });
       await waitFor(() => {
@@ -609,6 +612,45 @@ describe("Orders & Invoicing Central UI", () => {
         expect(distSelect!.value).toBe("dist-1");
         expect(distSelect!.textContent).toContain("Hyderabad Distributor");
       });
+
+      // Book a COMPANY order -> shows Invoice Generated screen with View / Print link
+      mockedPost.mockResolvedValueOnce({
+        data: {
+          data: {
+            order: { id: "ord-comp-99" },
+            invoice: { id: "inv-comp-99", invoiceNo: "INV-COMP-99", grandTotal: 126 },
+          },
+        },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /Select product \(Our or PCD\)/i }));
+      fireEvent.click(await screen.findByRole("option", { name: /\[OUR\] CardioCare 10mg/i }));
+      fireEvent.click(screen.getByRole("button", { name: /Book Order & Issue Tax Invoice/i }));
+      expect(await screen.findByText("Invoice Generated")).toBeInTheDocument();
+      expect(screen.getByText("INV-COMP-99")).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: /View \/ Print Invoice/i })).toHaveAttribute(
+        "href",
+        "/invoices/ord-comp-99"
+      );
+
+      // Book a PCD order as MR -> shows Admin-only notice with NO broken View / Print link
+      mockedPost.mockResolvedValueOnce({
+        data: {
+          data: {
+            order: { id: "ord-pcd-77" },
+            invoice: { id: "inv-pcd-77", invoiceNo: "INV-PCD-77", grandTotal: 314 },
+          },
+        },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /Book Another Order/i }));
+      fireEvent.focus(screen.getByPlaceholderText(/Search chemist name/i));
+      const chemMatches = await screen.findAllByText("Apollo Pharmacy", { selector: "p.text-sm" });
+      fireEvent.click(chemMatches[chemMatches.length - 1]);
+      fireEvent.click(screen.getByRole("button", { name: /Select product \(Our or PCD\)/i }));
+      fireEvent.click(await screen.findByRole("option", { name: /\[PCD\] UBICO-Q10/i }));
+      fireEvent.click(screen.getByRole("button", { name: /Book Order & Issue Tax Invoice/i }));
+      expect(await screen.findByText("Order Booked")).toBeInTheDocument();
+      expect(screen.getByText(/Admin-only policy/i)).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /View \/ Print Invoice/i })).not.toBeInTheDocument();
     } finally {
       window.history.pushState({}, "", "/");
     }
