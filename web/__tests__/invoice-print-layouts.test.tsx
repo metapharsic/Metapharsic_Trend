@@ -192,4 +192,58 @@ describe("Invoice Print Layout — Full A4 Portrait Pattern Only", () => {
     expect(screen.getAllByText(/Bank Remittance \(NEFT \/ RTGS\):/i).length).toBe(2);
     expect(screen.queryByRole("button", { name: /A5/i })).not.toBeInTheDocument();
   });
+
+  it("falls back to Chemist DL No, GSTIN, phone, address, contact person, and avoids double M/S prefix", async () => {
+    const order = buildSampleOrder(
+      "ord-11112222",
+      "INV-DL-FALLBACK",
+      "M/s TAJ MEDICAL AND GENERAL STORES"
+    );
+    (order.chemist as any).licenseNo = "TS/HYD/2017-30000";
+    (order.chemist as any).gstNo = "36AAACT1234F1Z2";
+    (order.chemist as any).mobile = "9885829202";
+    (order.chemist as any).contactPerson = "Mohammed Zubair";
+    (order.chemist as any).email = "taj@example.com";
+    (order.chemist as any).dlExpiryDate = "2029-12-31T00:00:00.000Z";
+    (order.chemist as any).address = "Road No. 11, Bhavani Nagar, Talab Katta";
+    order.invoice.partyDlNo = "";
+    order.invoice.partyGstNo = "";
+    order.invoice.partyPhone = "";
+    order.invoice.partyAddress = "";
+
+    mockedGet.mockImplementationOnce(async () => ({
+      data: { data: { order } },
+    }));
+
+    render(<InvoicePage />);
+
+    expect(await screen.findByText("M/s TAJ MEDICAL AND GENERAL STORES")).toBeInTheDocument();
+    expect(screen.queryByText(/M\/S M\/s/i)).not.toBeInTheDocument();
+    expect(screen.getByText("TS/HYD/2017-30000")).toBeInTheDocument();
+    expect(screen.getByText("36AAACT1234F1Z2")).toBeInTheDocument();
+    expect(screen.getByText("9885829202")).toBeInTheDocument();
+    expect(screen.getByText("Road No. 11, Bhavani Nagar, Talab Katta")).toBeInTheDocument();
+    expect(screen.getByText(/Attn: Mohammed Zubair/i)).toBeInTheDocument();
+    expect(screen.getByText("taj@example.com")).toBeInTheDocument();
+    expect(screen.getAllByText(/Telangana \(36\)/i).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("extracts DL numbers mistakenly stored inside partyGstNo or partyName without DB edits", async () => {
+    const order = buildSampleOrder(
+      "ord-11112222",
+      "INV-LEGACY-DL",
+      "ARUN MEDICAL & GENERAL STORES DL No.: Hyd/1059/95"
+    );
+    order.invoice.partyDlNo = null;
+    order.invoice.partyGstNo = "Licence No. is 63/HD/AP/97/R";
+
+    mockedGet.mockImplementationOnce(async () => ({
+      data: { data: { order } },
+    }));
+
+    render(<InvoicePage />);
+
+    expect(await screen.findByText("63/HD/AP/97/R")).toBeInTheDocument();
+    expect(screen.getByText("UNREGISTERED")).toBeInTheDocument();
+  });
 });

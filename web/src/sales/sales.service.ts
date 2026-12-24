@@ -270,7 +270,7 @@ export class SalesService {
           invoiceNo,
           amount: totals.grandTotal,
           paid: false,
-          partyName: party ? party.name : "Cash Customer",
+          partyName: party ? ((party as any)?.billingName || party.name) : "Cash Customer",
           partyGstNo: (party as any)?.gstNo ?? null,
           partyAddress: (party as any)?.address ?? null,
           partyDlNo: (party as any)?.licenseNo ?? null,

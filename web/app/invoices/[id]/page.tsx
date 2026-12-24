@@ -9,6 +9,7 @@ import { apiClient } from "@/lib/api-client";
 import { EditInvoiceModal } from "@/components/edit-invoice-modal";
 import {
   A4TaxInvoiceSheet,
+  resolveInvoiceBuyerDetails,
   type InvoiceCompanySettings,
   type InvoiceOrderDetail,
 } from "@/components/invoices/a4-tax-invoice-sheet";
@@ -124,12 +125,16 @@ export default function InvoicePage() {
     gstPct: Number(item.gstPct),
   }));
   const inv = order.invoice;
-  const buyerGstin = inv?.partyGstNo ?? order.chemist?.gstNo ?? null;
-  const buyerName = inv?.partyName ?? order.chemist?.name ?? order.doctor?.fullName ?? "—";
-  const buyerAddress = inv?.partyAddress ?? order.chemist?.address ?? order.doctor?.clinicAddress ?? "—";
-  const buyerTerritory = order.chemist?.territory?.name ?? order.doctor?.territory?.name ?? null;
-  const buyerSubArea = order.chemist?.subArea ?? order.doctor?.subArea ?? null;
-  const buyerBeat = order.chemist?.beatName ?? order.doctor?.beatName ?? null;
+  const {
+    buyerGstin,
+    buyerName,
+    buyerAddress,
+    buyerDlNo,
+    buyerPhone,
+    buyerTerritory,
+    buyerSubArea,
+    buyerBeat,
+  } = resolveInvoiceBuyerDetails(order);
   const taxSplit = determineTaxSplit(company?.gstin, buyerGstin);
   const classSummary = taxClassSummaryWithSplit(gstLines, taxSplit);
   const bookedBy = order.employee ? `${order.employee.firstName} ${order.employee.lastName}` : "—";
@@ -171,6 +176,8 @@ export default function InvoicePage() {
     buyerGstin,
     buyerName,
     buyerAddress,
+    buyerDlNo,
+    buyerPhone,
     buyerTerritory,
     buyerSubArea,
     buyerBeat,

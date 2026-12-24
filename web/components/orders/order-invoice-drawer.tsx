@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
 import { DocumentWatermark } from "@/components/ui/document-watermark";
+import { resolveInvoiceBuyerDetails } from "@/components/invoices/a4-tax-invoice-sheet";
 
 interface OrderInvoiceDrawerProps {
   orderId: string;
@@ -226,12 +227,23 @@ export function OrderInvoiceDrawer({
                     <FileText size={12} className="text-indigo-600" />
                     Consignee Snapshot
                   </div>
-                  <p className="text-sm font-bold text-slate-900">{inv?.partyName || order.chemist?.name || "—"}</p>
-                  <p className="text-slate-500">{inv?.partyAddress || order.chemist?.address || "—"}</p>
-                  <div className="flex flex-wrap gap-2 pt-1 text-[11px] text-slate-600 font-mono">
-                    {inv?.partyGstNo && <span>GSTIN: {inv.partyGstNo}</span>}
-                    {inv?.partyDlNo && <span>DL: {inv.partyDlNo}</span>}
-                  </div>
+                  {(() => {
+                    const buyer = resolveInvoiceBuyerDetails(order);
+                    return (
+                      <>
+                        <p className="text-sm font-bold text-slate-900">{buyer.buyerName}</p>
+                        <p className="text-slate-500">{buyer.buyerAddress}</p>
+                        <div className="flex flex-wrap gap-x-3 gap-y-1 pt-1 text-[11px] text-slate-700 font-mono">
+                          <span>GSTIN: {buyer.buyerGstin || "UNREGISTERED"}</span>
+                          <span>DL No: {buyer.buyerDlNo || "—"}</span>
+                          {buyer.buyerPhone && <span>Ph: {buyer.buyerPhone}</span>}
+                        </div>
+                        {buyer.buyerContactPerson && (
+                          <p className="text-[11px] text-slate-600">Attn: {buyer.buyerContactPerson}</p>
+                        )}
+                      </>
+                    );
+                  })()}
                   <div className="flex flex-wrap gap-1.5 pt-1">
                     {order.chemist?.territory?.name && (
                       <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded bg-sky-50 text-sky-700 font-bold text-[10px]">

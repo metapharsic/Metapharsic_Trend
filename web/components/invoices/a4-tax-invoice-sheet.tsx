@@ -67,9 +67,15 @@ export interface InvoiceOrderDetail {
   createdAt: string;
   chemist: {
     name: string;
+    billingName?: string | null;
+    contactPerson?: string | null;
     address: string;
     mobile: string | null;
+    email?: string | null;
     gstNo: string | null;
+    licenseNo?: string | null;
+    dlExpiryDate?: string | null;
+    dlStatus?: string | null;
     subArea?: string | null;
     beatName?: string | null;
     territory?: { id: string; name: string } | null;
@@ -138,6 +144,73 @@ export function amountToWords(num: number): string {
   return `INR ${inWords(rounded).replace(/\s+/g, " ").trim().toUpperCase()} ONLY`;
 }
 
+function pickNonEmpty(...values: Array<string | null | undefined>): string | null {
+  for (const v of values) {
+    if (typeof v === "string" && v.trim().length > 0) return v.trim();
+  }
+  return null;
+}
+
+export interface ResolvedBuyerDetails {
+  buyerName: string;
+  buyerAddress: string;
+  buyerGstin: string | null;
+  buyerDlNo: string | null;
+  buyerDlExpiry: string | null;
+  buyerPhone: string | null;
+  buyerContactPerson: string | null;
+  buyerEmail: string | null;
+  buyerTerritory: string | null;
+  buyerSubArea: string | null;
+  buyerBeat: string | null;
+}
+
+export function resolveInvoiceBuyerDetails(order: {
+  invoice?: Partial<InvoiceRecord> | null;
+  chemist?: InvoiceOrderDetail["chemist"];
+  doctor?: InvoiceOrderDetail["doctor"];
+}): ResolvedBuyerDetails {
+  const inv = order.invoice;
+  let buyerName =
+    pickNonEmpty(inv?.partyName, order.chemist?.billingName, order.chemist?.name, order.doctor?.fullName) || "—";
+  const buyerAddress =
+    pickNonEmpty(inv?.partyAddress, order.chemist?.address, order.doctor?.clinicAddress) || "—";
+  let buyerGstin = pickNonEmpty(inv?.partyGstNo, order.chemist?.gstNo);
+  let buyerDlNo = pickNonEmpty(inv?.partyDlNo, order.chemist?.licenseNo);
+  const buyerPhone = pickNonEmpty(inv?.partyPhone, order.chemist?.mobile, order.doctor?.mobile);
+  const buyerContactPerson = pickNonEmpty(order.chemist?.contactPerson);
+  const buyerEmail = pickNonEmpty(order.chemist?.email);
+  const buyerDlExpiry = order.chemist?.dlExpiryDate ?? null;
+
+  // Guard against legacy rows where a Drug Licence was typed into GSTIN or Party Name
+  if (buyerGstin && /\blicen[cs]e\b|\bd\.?\s*l\.?\s*no\b/i.test(buyerGstin)) {
+    if (!buyerDlNo) {
+      buyerDlNo = buyerGstin.replace(/^(?:drug\s*)?(?:licen[cs]e|d\.?\s*l\.?)\s*(?:no\.?|number)?\s*(?:is|:|-)?\s*/i, "").trim() || buyerGstin;
+    }
+    buyerGstin = null;
+  }
+  if (!buyerDlNo && buyerName !== "—") {
+    const embedded = buyerName.match(/\bD\.?\s*L\.?\s*(?:No\.?)?\s*[:\-]?\s*([A-Za-z0-9\/\-]{4,})/i);
+    if (embedded?.[1]) {
+      buyerDlNo = embedded[1].trim();
+    }
+  }
+
+  return {
+    buyerName,
+    buyerAddress,
+    buyerGstin,
+    buyerDlNo,
+    buyerDlExpiry,
+    buyerPhone,
+    buyerContactPerson,
+    buyerEmail,
+    buyerTerritory: order.chemist?.territory?.name ?? order.doctor?.territory?.name ?? null,
+    buyerSubArea: order.chemist?.subArea ?? order.doctor?.subArea ?? null,
+    buyerBeat: order.chemist?.beatName ?? order.doctor?.beatName ?? null,
+  };
+}
+
 export interface A4TaxInvoiceSheetProps {
   copyLabel: string;
   order: InvoiceOrderDetail;
@@ -153,9 +226,11 @@ export interface A4TaxInvoiceSheetProps {
   }>;
   bookedBy: string;
   finalGrandTotal: number;
-  buyerGstin: string | null;
-  buyerName: string;
-  buyerAddress: string;
+  buyerGstin?: string | null;
+  buyerName?: string;
+  buyerAddress?: string;
+  buyerDlNo?: string | null;
+  buyerPhone?: string | null;
   buyerTerritory?: string | null;
   buyerSubArea?: string | null;
   buyerBeat?: string | null;
@@ -171,15 +246,28 @@ export function A4TaxInvoiceSheet({
   classSummary,
   bookedBy,
   finalGrandTotal,
-  buyerGstin,
-  buyerName,
-  buyerAddress,
-  buyerTerritory,
-  buyerSubArea,
-  buyerBeat,
+  buyerGstin: buyerGstinProp,
+  buyerName: buyerNameProp,
+  buyerAddress: buyerAddressProp,
+  buyerDlNo: buyerDlNoProp,
+  buyerPhone: buyerPhoneProp,
+  buyerTerritory: buyerTerritoryProp,
+  buyerSubArea: buyerSubAreaProp,
+  buyerBeat: buyerBeatProp,
   inWordsFn = amountToWords,
 }: A4TaxInvoiceSheetProps) {
   const inv = order.invoice;
+  const resolved = resolveInvoiceBuyerDetails(order);
+  const buyerGstin = pickNonEmpty(buyerGstinProp, resolved.buyerGstin);
+  const buyerName = pickNonEmpty(buyerNameProp, resolved.buyerName) || "—";
+  const buyerAddress = pickNonEmpty(buyerAddressProp, resolved.buyerAddress) || "—";
+  const buyerDlNo = pickNonEmpty(buyerDlNoProp, resolved.buyerDlNo);
+  const buyerPhone = pickNonEmpty(buyerPhoneProp, resolved.buyerPhone);
+  const buyerTerritory = pickNonEmpty(buyerTerritoryProp, resolved.buyerTerritory);
+  const buyerSubArea = pickNonEmpty(buyerSubAreaProp, resolved.buyerSubArea);
+  const buyerBeat = pickNonEmpty(buyerBeatProp, resolved.buyerBeat);
+  const displayBuyerName = /^m\/s\.?\s+/i.test(buyerName) ? buyerName : `M/S ${buyerName}`;
+  const sellerDl = [company?.dlNo1, company?.dlNo2].filter((d) => d && d.trim()).join(", ") || "TG/MDL/2026-147387";
   const sellerState = getStateFromGstin(company?.gstin ?? null);
   const buyerState = getStateFromGstin(buyerGstin);
 
@@ -277,7 +365,7 @@ export function A4TaxInvoiceSheet({
             <div className="grid grid-cols-2 gap-x-2 pt-0.5 text-[8.5px] font-mono border-t border-slate-200">
               <div className="break-all"><span className="text-slate-600 font-sans font-bold">GSTIN:</span> <b>{company?.gstin || "—"}</b></div>
               <div className="break-words"><span className="text-slate-600 font-sans font-bold">State:</span> <b>{sellerState.name} ({sellerState.code})</b></div>
-              <div className="break-all"><span className="text-slate-600 font-sans font-bold">DL:</span> <b>{company?.dlNo1 || "TG/MDL/2026-147387"}</b></div>
+              <div className="break-all"><span className="text-slate-600 font-sans font-bold">DL:</span> <b>{sellerDl}</b></div>
               <div className="break-words"><span className="text-slate-600 font-sans font-bold">PAN:</span> <b>{company?.panNo || "ACHFM7420L"}</b></div>
             </div>
           </div>
@@ -292,11 +380,21 @@ export function A4TaxInvoiceSheet({
               </span>
             </div>
             <p className="font-bold text-slate-950 text-[10.5px] leading-tight break-words">
-              M/S {buyerName}
+              {displayBuyerName}
             </p>
             <p className="text-slate-800 leading-tight text-[9px] break-words">{buyerAddress}</p>
-            {(buyerTerritory || buyerSubArea || buyerBeat) && (
+            {(resolved.buyerContactPerson || resolved.buyerEmail || buyerTerritory || buyerSubArea || buyerBeat) && (
               <div className="flex items-center gap-1 flex-wrap pt-0.5">
+                {resolved.buyerContactPerson && (
+                  <span className="font-mono text-[7.5px] font-semibold bg-slate-100 text-slate-900 border border-slate-300 px-1 rounded">
+                    Attn: {resolved.buyerContactPerson}
+                  </span>
+                )}
+                {resolved.buyerEmail && (
+                  <span className="font-mono text-[7.5px] text-slate-700 break-all">
+                    {resolved.buyerEmail}
+                  </span>
+                )}
                 {buyerTerritory && (
                   <span className="font-mono text-[7.5px] font-bold bg-sky-50 text-sky-950 border border-sky-300 px-1 rounded">
                     Territory: {buyerTerritory}
@@ -314,11 +412,17 @@ export function A4TaxInvoiceSheet({
                 )}
               </div>
             )}
-            <div className="grid grid-cols-2 gap-x-2 pt-0.5 text-[8.5px] font-mono border-t border-slate-200">
+            <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 pt-0.5 text-[8.5px] font-mono border-t border-slate-200">
               <div className="break-all"><span className="text-slate-600 font-sans font-bold">GSTIN:</span> <b>{buyerGstin || "UNREGISTERED"}</b></div>
-              <div className="break-words"><span className="text-slate-600 font-sans font-bold">State:</span> <b>{buyerState.name} ({buyerState.code})</b></div>
-              <div className="break-all"><span className="text-slate-600 font-sans font-bold">DL No:</span> <b>{inv?.partyDlNo || "—"}</b></div>
-              <div className="break-words"><span className="text-slate-600 font-sans font-bold">Contact:</span> <b>{inv?.partyPhone || order.chemist?.mobile || "—"}</b></div>
+              <div className="break-words"><span className="text-slate-600 font-sans font-bold">State:</span> <b>{buyerState.code !== "—" ? `${buyerState.name} (${buyerState.code})` : "—"}</b></div>
+              <div className="break-all">
+                <span className="text-slate-600 font-sans font-bold">DL No:</span>{" "}
+                <b>{buyerDlNo || "—"}</b>
+                {buyerDlNo && resolved.buyerDlExpiry && (
+                  <span className="text-[7.2px] text-slate-600 font-normal"> (Exp: {formatInvoiceDate(resolved.buyerDlExpiry)})</span>
+                )}
+              </div>
+              <div className="break-words"><span className="text-slate-600 font-sans font-bold">Contact:</span> <b>{buyerPhone || "—"}</b></div>
             </div>
           </div>
         </div>

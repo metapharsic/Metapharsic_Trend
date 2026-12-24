@@ -7,6 +7,7 @@ import QRCode from "qrcode";
 import { apiClient } from "@/lib/api-client";
 import {
   A4TaxInvoiceSheet,
+  resolveInvoiceBuyerDetails,
   type InvoiceCompanySettings,
   type InvoiceOrderDetail,
 } from "@/components/invoices/a4-tax-invoice-sheet";
@@ -210,12 +211,16 @@ function BatchPrintContent() {
         <div className="max-w-[1160px] mx-auto space-y-6 print:max-w-none print:space-y-0">
           {orders.map((order) => {
             const inv = order.invoice;
-            const buyerGstin = inv?.partyGstNo ?? order.chemist?.gstNo ?? null;
-            const buyerName = inv?.partyName ?? order.chemist?.name ?? order.doctor?.fullName ?? "Customer";
-            const buyerAddress = inv?.partyAddress ?? order.chemist?.address ?? order.doctor?.clinicAddress ?? "—";
-            const buyerTerritory = order.chemist?.territory?.name ?? order.doctor?.territory?.name ?? null;
-            const buyerSubArea = order.chemist?.subArea ?? order.doctor?.subArea ?? null;
-            const buyerBeat = order.chemist?.beatName ?? order.doctor?.beatName ?? null;
+            const {
+              buyerGstin,
+              buyerName,
+              buyerAddress,
+              buyerDlNo,
+              buyerPhone,
+              buyerTerritory,
+              buyerSubArea,
+              buyerBeat,
+            } = resolveInvoiceBuyerDetails(order);
             const taxSplit = determineTaxSplit(company?.gstin ?? null, buyerGstin);
             const gstLines = (order.items || []).map((item) => ({
               quantity: item.quantity,
@@ -241,6 +246,8 @@ function BatchPrintContent() {
                   buyerGstin={buyerGstin}
                   buyerName={buyerName}
                   buyerAddress={buyerAddress}
+                  buyerDlNo={buyerDlNo}
+                  buyerPhone={buyerPhone}
                   buyerTerritory={buyerTerritory}
                   buyerSubArea={buyerSubArea}
                   buyerBeat={buyerBeat}

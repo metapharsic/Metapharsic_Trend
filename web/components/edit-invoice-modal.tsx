@@ -147,7 +147,7 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
         setDueDate(inv.dueDate ? new Date(inv.dueDate).toISOString().slice(0, 10) : "");
         setPaid(Boolean(inv.paid));
 
-        setPartyName(inv.partyName || inv.order?.chemist?.name || "");
+        setPartyName(inv.partyName || inv.order?.chemist?.billingName || inv.order?.chemist?.name || "");
         setPartyGstNo(inv.partyGstNo || inv.order?.chemist?.gstNo || "");
         setPartyPhone(inv.partyPhone || inv.order?.chemist?.mobile || "");
         setPartyAddress(inv.partyAddress || inv.order?.chemist?.address || "");
