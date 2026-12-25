@@ -195,7 +195,6 @@ async function updateOrderItemsInner(req: AuthedRequest, id: string, body: unkno
   const uniqueProductIds = Array.from(new Set(productIds));
   const products = await db.product.findMany({
     where: { id: { in: uniqueProductIds } },
-    include: { pcdTerm: true },
   });
   if (products.length !== uniqueProductIds.length) {
     return badRequest("One or more products could not be found");
@@ -207,7 +206,7 @@ async function updateOrderItemsInner(req: AuthedRequest, id: string, body: unkno
   const priceMap = new Map(
     products.map((p) => [
       p.id,
-      p.inventoryScope === "PCD" && p.pcdTerm ? Number(p.pcdTerm.pcdRate) : Number(p.ptr ?? p.price),
+      p.ptr != null && Number(p.ptr) > 0 ? Number(p.ptr) : Number(p.price),
     ])
   );
   const productMap = new Map(products.map((p) => [p.id, p]));

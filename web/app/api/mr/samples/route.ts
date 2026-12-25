@@ -50,7 +50,12 @@ async function handler(req: AuthedRequest) {
       return pcdProducts
         .filter((p) => !existingProductIds.has(p.id))
         .map((p) => {
-          const unitValue = p.pcdTerm ? Number(p.pcdTerm.pcdRate) : Number(p.ptr ?? 0);
+          const unitValue =
+            p.ptr != null && Number(p.ptr) > 0
+              ? Number(p.ptr)
+              : p.pcdTerm
+              ? Number(p.pcdTerm.pcdRate)
+              : 0;
           return {
             productId: p.id,
             productName: p.name,

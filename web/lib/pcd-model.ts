@@ -330,7 +330,7 @@ export function computePcdUnitEconomics(
   const gstPct = Number(product.gstPct ?? 5);
 
   const hasExplicitPcdTerm = Boolean(term && Number(term.pcdRate) > 0);
-  const suggestedBase = ptr > 0 ? r2(ptr * 0.85) : mrp > 0 ? r2((mrp / (1 + gstPct / 100)) * 0.65) : 0;
+  const suggestedBase = ptr > 0 ? r2(ptr) : mrp > 0 ? r2(mrp * 0.8) : 0;
   const basePcdRate = hasExplicitPcdTerm ? r2(Number(term!.pcdRate)) : suggestedBase;
 
   const cashDiscountPct = Math.max(0, Math.min(50, Number(term?.cashDiscountPct ?? 0)));

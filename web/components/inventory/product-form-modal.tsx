@@ -165,7 +165,7 @@ export function ProductFormModal({
         currentBatchNo: initialProduct.currentBatchNo || "",
         currentMfgDate: initialProduct.currentMfgDate ? initialProduct.currentMfgDate.slice(0, 10) : "",
         currentExpDate: initialProduct.currentExpDate ? initialProduct.currentExpDate.slice(0, 10) : "",
-        pcdRate: String(round2(purchaseRate > 0 ? purchaseRate * 1.35 : ptr > 0 ? ptr * 0.72 : 65)),
+        pcdRate: String(round2(ptr > 0 ? ptr : mrp > 0 ? mrp * 0.8 : purchaseRate)),
         moqUnits: "100",
         defaultSchemeText: "10+1",
         cashDiscountPct: "0",

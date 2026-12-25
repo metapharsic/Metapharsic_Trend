@@ -268,4 +268,123 @@ describe("Central Product Inventory — 360° Medicine Knowledge & Profit Intell
     fireEvent.click(screen.getByRole("button", { name: /Stock Ledger/i }));
     await waitFor(() => expect(screen.getByText(/Opening 300 boxes/)).toBeInTheDocument());
   });
+
+  it("shows both OUR and PCD products with identical MRP and PTR rates, pool badges, and filter pills for MR login", async () => {
+    const mrPayload = btoa(JSON.stringify({ sub: "mr-1", role: "MR" }));
+    localStorage.setItem("accessToken", `hdr.${mrPayload}.sig`);
+
+    mockedGet.mockImplementation((url: string, config?: { params?: { scope?: string } }) => {
+      if (url === "/api/products" && config?.params?.scope === "PCD") {
+        return Promise.resolve({
+          data: {
+            data: {
+              products: [
+                {
+                  id: "prod-pcd-1",
+                  name: "ACROCET-M TAB",
+                  sku: "ACROCET-M-TAB",
+                  inventoryScope: "PCD",
+                  price: 73.62,
+                  mrp: 108.27,
+                  ptr: 86.62,
+                  composition: "Montelukast 10mg + Levocetirizine 5mg",
+                  strength: null,
+                  packSize: "10*10",
+                  therapySegment: "Respiratory & Anti-Allergic",
+                  hsnCode: "30049099",
+                  gstPct: 5,
+                  stockQty: 110,
+                },
+                {
+                  id: "prod-pcd-2",
+                  name: "UBICO-Q10",
+                  sku: "UBICO-Q10",
+                  inventoryScope: "PCD",
+                  price: 299.2,
+                  mrp: 440,
+                  ptr: null,
+                  composition: "Ubidecarenone (Coenzyme Q10)",
+                  strength: null,
+                  packSize: "3*10",
+                  therapySegment: "Cardiology & Antioxidants",
+                  hsnCode: "21069099",
+                  gstPct: 5,
+                  stockQty: 36,
+                },
+              ],
+            },
+          },
+        });
+      }
+      if (url === "/api/products") {
+        return Promise.resolve({
+          data: {
+            data: {
+              products: [
+                {
+                  id: "prod-our-1",
+                  name: "Metamox-CV",
+                  sku: "MET-CV-100",
+                  inventoryScope: "COMPANY",
+                  price: 157.4,
+                  mrp: 196.7,
+                  ptr: 157.4,
+                  composition: "Amoxicillin 500mg + Clavulanic Acid 125mg",
+                  strength: "625mg",
+                  packSize: "10X10 Alu Alu",
+                  therapySegment: "Anti-infectives",
+                  hsnCode: "30049099",
+                  gstPct: 5,
+                  stockQty: 239,
+                },
+              ],
+            },
+          },
+        });
+      }
+      if (url === "/api/mr/samples") {
+        return Promise.resolve({ data: { data: { samples: [] } } });
+      }
+      if (url === "/api/products/prod-pcd-1/intelligence") {
+        return Promise.resolve({ data: { data: { commercialRestricted: true } } });
+      }
+      return Promise.resolve({ data: { data: {} } });
+    });
+
+    render(<InventoryPage />);
+
+    // Both OUR and PCD items appear in Medicine Cards with MRP and PTR
+    expect(await screen.findByText("Metamox-CV")).toBeInTheDocument();
+    expect(screen.getByText("ACROCET-M TAB")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "UBICO-Q10" })).toBeInTheDocument();
+    expect(screen.getByText("Our + PCD Catalog · MRP & PTR")).toBeInTheDocument();
+    expect(screen.getByText("OUR")).toBeInTheDocument();
+    expect(screen.getAllByText("PCD")).toHaveLength(2);
+    expect(screen.getByText("₹108.27")).toBeInTheDocument();
+    expect(screen.getByText("₹86.62")).toBeInTheDocument();
+    expect(screen.getByText("₹440.00")).toBeInTheDocument();
+    expect(screen.getByText("₹299.20")).toBeInTheDocument();
+    // Confidential cost/profit stays hidden from MR
+    expect(screen.queryByText(/Realized Profit/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Stock Cost Outlay/i)).not.toBeInTheDocument();
+
+    // Pool filter pills work
+    fireEvent.click(screen.getByRole("button", { name: /^PCD \(2\)$/i }));
+    expect(screen.queryByText("Metamox-CV")).not.toBeInTheDocument();
+    expect(screen.getByText("ACROCET-M TAB")).toBeInTheDocument();
+
+    // Full Table keeps MRP and PTR consistent (including fallback to price when ptr is null)
+    fireEvent.click(screen.getByRole("button", { name: /^Full Table$/i }));
+    expect(screen.getByRole("columnheader", { name: /^MRP$/i })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /^PTR$/i })).toBeInTheDocument();
+    expect(screen.getByText("₹108.27")).toBeInTheDocument();
+    expect(screen.getByText("₹86.62")).toBeInTheDocument();
+    expect(screen.getByText("₹299.20")).toBeInTheDocument();
+
+    // Searching "pcd" under All matches PCD items only
+    fireEvent.click(screen.getByRole("button", { name: /^All \(3\)$/i }));
+    fireEvent.change(screen.getByPlaceholderText(/Search SKU, name, molecule/i), { target: { value: "pcd" } });
+    expect(screen.queryByText("Metamox-CV")).not.toBeInTheDocument();
+    expect(screen.getByText("ACROCET-M TAB")).toBeInTheDocument();
+  });
 });

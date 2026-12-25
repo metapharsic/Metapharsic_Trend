@@ -510,10 +510,11 @@ describe("Orders & Invoicing Central UI", () => {
     expect(await screen.findByText(/\[OUR\] CardioCare 10mg/i)).toBeInTheDocument();
     expect(await screen.findByText(/\[PCD\] UBICO-Q10/i)).toBeInTheDocument();
 
-    // Per-row Our Product / PCD toggles work on the item row
+    // Per-row Our Product / PCD toggles work on the item row, and PCD uses PTR (₹190) rather than pcdRate (₹162)
     expect(screen.getByRole("button", { name: /Our Product \(1\)/i })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /PCD \(1\)/i }));
-    expect(await screen.findByText(/\[PCD\] UBICO-Q10/i)).toBeInTheDocument();
+    expect(await screen.findByText(/\[PCD\] UBICO-Q10 .*₹190/i)).toBeInTheDocument();
+    expect(screen.queryByText(/₹162/)).not.toBeInTheDocument();
 
     // Switch top filter to PCD Bills
     fireEvent.click(screen.getByRole("button", { name: /PCD Bills/i }));

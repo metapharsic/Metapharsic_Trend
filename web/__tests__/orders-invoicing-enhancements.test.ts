@@ -218,7 +218,7 @@ describe("Orders & Invoicing Central API Enhancements", () => {
     );
     expect(mrMixedRes.status).toBe(201);
 
-    // Admin successfully books BOTH Our Company product (PTR 200) and PCD product (pcdRate 162) in ONE BILL
+    // Admin successfully books BOTH Our Company product (PTR 200) and PCD product (PTR 195, ignoring pcdRate 162) in ONE BILL
     const combinedRes = await createOrder(
       jsonRequest("/api/orders/secondary", {
         method: "POST",
@@ -239,7 +239,7 @@ describe("Orders & Invoicing Central API Enhancements", () => {
     const compLine = combinedData.order.items.find((it: any) => it.productId === fx.productId);
     const pcdLine = combinedData.order.items.find((it: any) => it.productId === pcdProd.id);
     expect(Number(compLine.price)).toBe(200);
-    expect(Number(pcdLine.price)).toBe(162);
+    expect(Number(pcdLine.price)).toBe(195);
 
     const updatedPcdProd = await testDb.product.findUniqueOrThrow({ where: { id: pcdProd.id } });
     expect(updatedPcdProd.stockQty).toBe(44);
@@ -285,18 +285,18 @@ describe("Orders & Invoicing Central API Enhancements", () => {
     expect(invRow.companyRevenue).toBe(600);
     expect(invRow.companyCost).toBe(240);
     expect(invRow.companyProfitAmount).toBe(360);
-    // PCD: rev 4*162=648, cost 4*95=380, profit 268
-    expect(invRow.pcdRevenue).toBe(648);
+    // PCD (billed at PTR 195): rev 4*195=780, cost 4*95=380, profit 400
+    expect(invRow.pcdRevenue).toBe(780);
     expect(invRow.pcdCost).toBe(380);
-    expect(invRow.pcdProfitAmount).toBe(268);
+    expect(invRow.pcdProfitAmount).toBe(400);
     // Combined sums reconcile cleanly
-    expect(invRow.revenue).toBe(1248);
-    expect(invRow.profitAmount).toBe(628);
+    expect(invRow.revenue).toBe(1380);
+    expect(invRow.profitAmount).toBe(760);
 
     expect(invRes.data.totals.companyRevenue).toBe(800);
     expect(invRes.data.totals.companyProfitAmount).toBe(480);
-    expect(invRes.data.totals.pcdRevenue).toBe(972);
-    expect(invRes.data.totals.pcdProfitAmount).toBe(402);
+    expect(invRes.data.totals.pcdRevenue).toBe(1170);
+    expect(invRes.data.totals.pcdProfitAmount).toBe(600);
 
     // Summary filter for PCD finds the combined order cleanly
     const pcdSumRes = await readJson(
@@ -314,7 +314,7 @@ describe("Orders & Invoicing Central API Enhancements", () => {
     );
     expect(mrGetOrderRes.status).toBe(403);
 
-    // Admin can update combined bill items cleanly while keeping separate pool rates
+    // Admin can update combined bill items cleanly while keeping PTR pricing for both pools
     const editCombinedRes = await updateOrderById(
       jsonRequest(`/api/orders/${combinedData.order.id}`, {
         method: "PUT",
@@ -329,6 +329,9 @@ describe("Orders & Invoicing Central API Enhancements", () => {
       { params: { id: combinedData.order.id } }
     );
     expect(editCombinedRes.status).toBe(200);
+    const editedCombinedData = (await readJson(editCombinedRes)).data;
+    const editedPcdLine = editedCombinedData.order.items.find((it: any) => it.productId === pcdProd.id);
+    expect(Number(editedPcdLine.price)).toBe(195);
 
     // MR can view, filter, and edit THEIR OWN mixed OUR+PCD invoice within 2 days (48h)
     const mrOwnData = (await readJson(mrMixedRes)).data;
@@ -376,7 +379,7 @@ describe("Orders & Invoicing Central API Enhancements", () => {
           date: "2030-01-01T00:00:00.000Z",
           items: [
             { productId: fx.productId, quantity: 1, price: 200, discountPct: 0, gstPct: 5, freeQty: 0 },
-            { productId: pcdProd.id, quantity: 3, price: 162, discountPct: 0, gstPct: 5, freeQty: 0 },
+            { productId: pcdProd.id, quantity: 3, price: 195, discountPct: 0, gstPct: 5, freeQty: 0 },
           ],
         },
       }),

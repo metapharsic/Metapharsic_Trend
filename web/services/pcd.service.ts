@@ -1028,8 +1028,8 @@ export class PcdService {
         const newPtr = prod.ptr != null && Number(prod.ptr) > 0 ? round2(Number(prod.ptr) / strips) : round2(newMrp * 0.8);
         const newPts = prod.pts != null && Number(prod.pts) > 0 ? round2(Number(prod.pts) / strips) : round2(newPtr * 0.9);
         const oldPcdRate = prod.pcdTerm ? Number(prod.pcdTerm.pcdRate) : Number(prod.price || 0);
-        const newPcdRate = oldPcdRate > 0 ? round2(oldPcdRate / strips) : round2(Math.max(newPurchaseRate * 1.15, newMrp * 0.68));
-        const newPrice = newPcdRate > 0 ? newPcdRate : newPtr;
+        const newPcdRate = oldPcdRate > 0 ? round2(oldPcdRate / strips) : newPtr;
+        const newPrice = newPtr;
 
         await tx.product.update({
           where: { id: prod.id },

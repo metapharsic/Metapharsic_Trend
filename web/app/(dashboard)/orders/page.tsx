@@ -125,10 +125,9 @@ interface Product {
 }
 
 function getProductRate(product: Product): number {
-  if (product.inventoryScope === "PCD" && product.pcdRate != null && product.pcdRate !== "") {
-    return Number(product.pcdRate) || 0;
-  }
-  return Number(product.ptr ?? product.price) || 0;
+  const ptrNum = product.ptr != null && product.ptr !== "" ? Number(product.ptr) : NaN;
+  if (Number.isFinite(ptrNum) && ptrNum > 0) return ptrNum;
+  return Number(product.price) || 0;
 }
 
 interface ActiveScheme {
@@ -3615,7 +3614,7 @@ function estimateOrderTotals(
       const qty = it.quantity || 0;
       const gross = listRate * qty;
       const isPcd = p.inventoryScope === "PCD";
-      const scheme = !isPcd ? computeBestScheme(schemes, it.productId, qty) : null;
+      const scheme = computeBestScheme(schemes, it.productId, qty);
       const effectiveDiscPct = scheme ? scheme.discountPct : it.discountPct || 0;
       const disc = gross * (effectiveDiscPct / 100);
       const net = gross - disc;
@@ -3672,7 +3671,7 @@ function OrderLineItemsEditor({
           Products{" "}
           <span className="font-normal normal-case text-slate-400">
             {pcdProducts.length > 0
-              ? "— Select Our Products (PTR) and/or PCD Exclusive Medicines per item in one bill"
+              ? "— Select Our Products and/or PCD Medicines per item in one bill (PTR pricing)"
               : "— PTR pricing governed by Admin master + auto-schemes"}
           </span>
         </label>
@@ -3683,10 +3682,9 @@ function OrderLineItemsEditor({
             const unitPrice = product ? getProductRate(product) : 0;
             const stock = product?.stockQty;
             const lowStock = typeof stock === "number" && stock < item.quantity;
-            const matchedScheme =
-              item.productId && !isPcdLine
-                ? computeBestScheme(activeSchemes, item.productId, item.quantity)
-                : null;
+            const matchedScheme = item.productId
+              ? computeBestScheme(activeSchemes, item.productId, item.quantity)
+              : null;
             const effectiveDisc = matchedScheme ? matchedScheme.discountPct : item.discountPct || 0;
             const netLine = unitPrice * item.quantity * (1 - effectiveDisc / 100);
             const rowPool: "ALL" | "COMPANY" | "PCD" =
@@ -3776,7 +3774,7 @@ function OrderLineItemsEditor({
                             </option>
                           ))}
                         </optgroup>
-                        <optgroup label={`PCD Exclusive Products (${pcdProducts.length}) — PCD Rate`}>
+                        <optgroup label={`PCD Exclusive Products (${pcdProducts.length}) — PTR Pricing`}>
                           {pcdProducts.map((p) => (
                             <option key={p.id} value={p.id}>
                               {formatProdOption(p)}
@@ -3827,7 +3825,7 @@ function OrderLineItemsEditor({
                           {isPcdLine ? "PCD" : "OUR PRODUCT"}
                         </span>
                         {product.mrp && <span>MRP: {currency(product.mrp)}</span>}
-                        <span>{isPcdLine ? "PCD Rate" : "PTR"}: {currency(unitPrice)}</span>
+                        <span>PTR: {currency(unitPrice)}</span>
                         {product.packSize && <span>Pack: {product.packSize}</span>}
                         {typeof stock === "number" && (
                           <span
@@ -3928,13 +3926,13 @@ function OrderLineItemsEditor({
               <span className="font-semibold tabular-nums">{currency(summary.companyGross)}</span>
             </div>
             <div className="flex justify-between text-indigo-700">
-              <span>PCD Exclusive Subtotal</span>
+              <span>PCD Exclusive Subtotal (PTR)</span>
               <span className="font-semibold tabular-nums">{currency(summary.pcdGross)}</span>
             </div>
           </>
         ) : (
           <div className="flex justify-between text-slate-600">
-            <span>{summary.pcdGross > 0 && summary.companyGross === 0 ? "PCD Subtotal" : "PTR Subtotal"}</span>
+            <span>PTR Subtotal</span>
             <span className="font-semibold tabular-nums">{currency(summary.gross)}</span>
           </div>
         )}

@@ -73,6 +73,7 @@ interface Product {
   id: string;
   name: string;
   sku: string;
+  inventoryScope?: "COMPANY" | "PCD";
   price: number;
   composition: string | null;
   strength: string | null;
@@ -159,6 +160,24 @@ function currency(v: number) {
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(v);
 }
 
+function decodeRoleFromToken(token: string | null): string | null {
+  if (!token) return null;
+  try {
+    const part = token.split(".")[1];
+    if (!part) return null;
+    const base64 = part.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+    return JSON.parse(atob(padded)).role ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function readPtr(p: Pick<Product, "ptr" | "price">): number {
+  if (p.ptr != null && Number(p.ptr) > 0) return Number(p.ptr);
+  return Number(p.price || 0);
+}
+
 export default function InventoryPage() {
   const [role, setRole] = useState<string | null>(null);
   const canManage = role === "ADMIN" || role === "MD" || role === "ASM" || role === "WAREHOUSE";
@@ -169,6 +188,7 @@ export default function InventoryPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
+  const [poolFilter, setPoolFilter] = useState<"ALL" | "COMPANY" | "PCD">("ALL");
   const [historyProduct, setHistoryProduct] = useState<Product | null>(null);
   const [inspectProduct, setInspectProduct] = useState<Product | null>(null);
   const [catalogView, setCatalogView] = useState<"cards" | "table">("cards");
@@ -206,16 +226,21 @@ export default function InventoryPage() {
     setError("");
     let effectiveRole = roleOverride ?? role;
     if (!effectiveRole && typeof window !== "undefined") {
-      try {
-        const tok = localStorage.getItem("accessToken");
-        if (tok) effectiveRole = JSON.parse(atob(tok.split(".")[1])).role;
-      } catch {}
+      effectiveRole = decodeRoleFromToken(localStorage.getItem("accessToken"));
     }
     const includePcdForField = effectiveRole !== "ADMIN";
     Promise.all([
       apiClient.get("/api/products", { params: { limit: 500 } }),
       includePcdForField
-        ? apiClient.get("/api/products", { params: { scope: "PCD", limit: 500 } }).catch(() => null)
+        ? apiClient.get("/api/products", { params: { scope: "PCD", limit: 500 } }).catch((err) => {
+            console.error("Failed to fetch PCD products", err);
+            setError(
+              err?.response?.data?.error?.message ||
+                err?.response?.data?.message ||
+                "Could not load PCD products right now."
+            );
+            return null;
+          })
         : Promise.resolve(null),
     ])
       .then(([compRes, pcdRes]) => {
@@ -239,14 +264,11 @@ export default function InventoryPage() {
 
   useEffect(() => {
     const token = localStorage.getItem("accessToken");
-    let decodedRole: string | null = null;
-    if (token) {
-      try {
-        decodedRole = JSON.parse(atob(token.split(".")[1])).role;
-        setRole(decodedRole);
-      } catch (e) {
-        console.error("Failed to decode token");
-      }
+    const decodedRole = decodeRoleFromToken(token);
+    if (decodedRole) {
+      setRole(decodedRole);
+    } else if (token) {
+      console.error("Failed to decode token");
     }
     if (typeof window !== "undefined") {
       const sp = new URLSearchParams(window.location.search);
@@ -258,7 +280,7 @@ export default function InventoryPage() {
         setPcdSubView(sub);
       }
     }
-    fetchProducts();
+    fetchProducts(decodedRole);
     if (decodedRole === "MR") {
       setMySamplesLoading(true);
       apiClient
@@ -417,9 +439,23 @@ export default function InventoryPage() {
     }
   };
 
+  const companyCount = products.filter((p) => p.inventoryScope !== "PCD").length;
+  const pcdCount = products.filter((p) => p.inventoryScope === "PCD").length;
+  const showPoolBadges = !isAdmin && pcdCount > 0;
+
   const filteredProducts = products.filter((p) => {
-    const query = searchQuery.toLowerCase();
+    if (showPoolBadges && poolFilter !== "ALL") {
+      const scope = p.inventoryScope === "PCD" ? "PCD" : "COMPANY";
+      if (scope !== poolFilter) return false;
+    }
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) return true;
+    const scopeMatch =
+      p.inventoryScope === "PCD"
+        ? query === "pcd"
+        : query === "our" || query === "ours" || query === "company";
     return (
+      scopeMatch ||
       p.name.toLowerCase().includes(query) ||
       p.sku.toLowerCase().includes(query) ||
       (p.composition || "").toLowerCase().includes(query) ||
@@ -500,7 +536,11 @@ export default function InventoryPage() {
                       : "bg-indigo-500/20 text-indigo-200 border-indigo-400/30"
                   }`}
                 >
-                  {inventoryTab === "PCD" && isAdmin ? "Exclusive PCD Pool · DMS Legal" : "PTR Billing Only"}
+                  {inventoryTab === "PCD" && isAdmin
+                    ? "Exclusive PCD Pool · DMS Legal"
+                    : showPoolBadges
+                    ? "Our + PCD Catalog · MRP & PTR"
+                    : "PTR Billing Only"}
                 </span>
               </div>
               <p className="text-xs text-slate-300 mt-1">
@@ -626,6 +666,16 @@ export default function InventoryPage() {
             <span className="px-2.5 py-1 rounded-lg bg-slate-800/90 border border-slate-700/80 text-slate-200 font-semibold">
               {products.length} Active Medicine{products.length === 1 ? "" : "s"}
             </span>
+            {showPoolBadges && (
+              <>
+                <span className="px-2.5 py-1 rounded-lg bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 font-semibold">
+                  {companyCount} Our
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-purple-500/20 border border-purple-400/30 text-purple-200 font-semibold">
+                  {pcdCount} PCD
+                </span>
+              </>
+            )}
             {searchQuery.trim() && (
               <span className="px-2.5 py-1 rounded-lg bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 font-semibold">
                 Filtered View: {filteredProducts.length} shown (exports match filter)
@@ -932,6 +982,43 @@ export default function InventoryPage() {
               />
             </div>
             <div className="flex flex-wrap items-center gap-2.5">
+              {showPoolBadges && (
+                <div className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5 text-[11px] font-semibold" role="group" aria-label="Product pool filter">
+                  <button
+                    type="button"
+                    onClick={() => setPoolFilter("ALL")}
+                    className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                      poolFilter === "ALL"
+                        ? "bg-slate-900 text-white shadow-sm"
+                        : "text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    All ({products.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPoolFilter("COMPANY")}
+                    className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                      poolFilter === "COMPANY"
+                        ? "bg-indigo-600 text-white shadow-sm"
+                        : "text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    Our Products ({companyCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPoolFilter("PCD")}
+                    className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                      poolFilter === "PCD"
+                        ? "bg-purple-600 text-white shadow-sm"
+                        : "text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    PCD ({pcdCount})
+                  </button>
+                </div>
+              )}
               <div className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5 text-[11px] font-semibold">
                 <button
                   type="button"
@@ -977,7 +1064,7 @@ export default function InventoryPage() {
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
                   {filteredProducts.map((p) => {
                     const cost = rowCost(p);
-                    const ptrValue = Number(p.ptr || p.price || 0);
+                    const ptrValue = readPtr(p);
                     const mrpValue = Number(p.mrp || 0);
                     const unitProfit = p.unitProfit ?? (ptrValue > 0 && cost.value > 0 ? Math.round((ptrValue - cost.value) * 100) / 100 : 0);
                     const grossMarginOnPtrPct = ptrValue > 0 && cost.value > 0 ? Math.round(((ptrValue - cost.value) / ptrValue) * 1000) / 10 : null;
@@ -1004,6 +1091,17 @@ export default function InventoryPage() {
                             <div>
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <h3 className="text-sm font-black text-slate-900">{p.name}</h3>
+                                {showPoolBadges && (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase ${
+                                      p.inventoryScope === "PCD"
+                                        ? "bg-purple-100 text-purple-800 border border-purple-200"
+                                        : "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                                    }`}
+                                  >
+                                    {p.inventoryScope === "PCD" ? "PCD" : "OUR"}
+                                  </span>
+                                )}
                                 <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-indigo-50 text-indigo-700">
                                   {p.therapySegment || "General"}
                                 </span>
@@ -1221,7 +1319,7 @@ export default function InventoryPage() {
                 ) : (
                   filteredProducts.map((p) => {
                     const cost = rowCost(p);
-                    const ptrValue = Number(p.ptr || 0);
+                    const ptrValue = readPtr(p);
                     const unitProfit = p.unitProfit ?? (ptrValue > 0 && cost.value > 0 ? Math.round((ptrValue - cost.value) * 100) / 100 : 0);
                     const grossMarginOnPtrPct =
                       ptrValue > 0 && cost.value > 0
@@ -1249,7 +1347,20 @@ export default function InventoryPage() {
                             </p>
                           </button>
                         ) : (
-                          <p className="font-bold text-slate-800 leading-tight">{p.name}</p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="font-bold text-slate-800 leading-tight">{p.name}</p>
+                            {showPoolBadges && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase ${
+                                  p.inventoryScope === "PCD"
+                                    ? "bg-purple-100 text-purple-800 border border-purple-200"
+                                    : "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                                }`}
+                              >
+                                {p.inventoryScope === "PCD" ? "PCD" : "OUR"}
+                              </span>
+                            )}
+                          </div>
                         )}
                         <p className="text-[10px] text-slate-400 mt-0.5">
                           SKU: {p.sku} · Pack: {p.packSize || "N/A"}
@@ -1270,7 +1381,7 @@ export default function InventoryPage() {
                         </div>
                       </td>
                       <td className="px-4 py-3 text-right font-medium text-slate-700 tabular-nums">₹{Number(p.mrp || 0).toFixed(2)}</td>
-                      <td className="px-4 py-3 text-right font-bold text-slate-900 tabular-nums">₹{Number(p.ptr || 0).toFixed(2)}</td>
+                      <td className="px-4 py-3 text-right font-bold text-slate-900 tabular-nums">₹{ptrValue.toFixed(2)}</td>
                       {isAdmin && (
                         <>
                         <td className="px-4 py-3 text-right tabular-nums">
@@ -1961,7 +2072,7 @@ function MedicineDetailModal({
   }, [product.id]);
 
   const cost = rowCost(product);
-  const ptrVal = Number(product.ptr || product.price || 0);
+  const ptrVal = readPtr(product);
   const mrpVal = Number(product.mrp || 0);
   const unitProfit = product.unitProfit ?? Math.round((ptrVal - cost.value) * 100) / 100;
   const grossMarginPct = ptrVal > 0 && cost.value > 0 ? Math.round(((ptrVal - cost.value) / ptrVal) * 1000) / 10 : 0;
@@ -1997,6 +2108,17 @@ function MedicineDetailModal({
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-lg font-bold text-white">{product.name}</h2>
+                {!isAdmin && product.inventoryScope && (
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${
+                      product.inventoryScope === "PCD"
+                        ? "bg-purple-500/30 text-purple-100 border-purple-400/40"
+                        : "bg-emerald-500/20 text-emerald-200 border-emerald-400/30"
+                    }`}
+                  >
+                    {product.inventoryScope === "PCD" ? "PCD" : "OUR"}
+                  </span>
+                )}
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/30 text-indigo-200 border border-indigo-400/30">
                   {product.therapySegment || "General"}
                 </span>

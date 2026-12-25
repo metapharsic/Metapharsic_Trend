@@ -225,9 +225,9 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
       prev.map((item, i) => {
         if (i !== index) return item;
         const rate = selectedProd
-          ? selectedProd.inventoryScope === "PCD" && selectedProd.pcdRate != null
-            ? Number(selectedProd.pcdRate)
-            : Number(selectedProd.ptr ?? selectedProd.price ?? 0)
+          ? selectedProd.ptr != null && Number(selectedProd.ptr) > 0
+            ? Number(selectedProd.ptr)
+            : Number(selectedProd.price ?? 0)
           : item.price;
         const gst = selectedProd?.gstPct != null ? Number(selectedProd.gstPct) : item.gstPct;
         const mrp = selectedProd?.mrp != null ? Number(selectedProd.mrp) : item.mrp;
@@ -654,7 +654,7 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
                                         </option>
                                       ))}
                                   </optgroup>
-                                  <optgroup label="PCD Exclusive Products">
+                                  <optgroup label="PCD Exclusive Products (PTR)">
                                     {products
                                       .filter((p) => p.inventoryScope === "PCD")
                                       .map((p) => (

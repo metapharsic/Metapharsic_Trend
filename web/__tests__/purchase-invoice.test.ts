@@ -618,7 +618,7 @@ describe("Inward Supplier Purchase Invoice & Multi-Batch Lot Provisioning", () =
       stripOldMrp: 450,
       stripPtr: 352,
       stripPts: 316.8,
-      stripPcdRate: 299.2,
+      stripPcdRate: 352,
     });
 
     const acro = convertBoxToStripPricing({
@@ -634,7 +634,7 @@ describe("Inward Supplier Purchase Invoice & Multi-Batch Lot Provisioning", () =
       stripCost: 9.5,
       stripMrp: 108.27,
       stripPtr: 86.62,
-      stripPcdRate: 73.62,
+      stripPcdRate: 86.62,
     });
 
     // POST full 15-line M26-27/03862 straight to PCD: invoice total remains Rs. 20,840 while multi-strip PCD SKUs ingest strip-wise
@@ -672,7 +672,7 @@ describe("Inward Supplier Purchase Invoice & Multi-Batch Lot Provisioning", () =
       oldMrp: 450,
       ptr: 352,
       pts: 316.8,
-      price: 299.2,
+      price: 352,
     });
     const ubicoUpdate = mockProductUpdate.mock.calls.find((c: any[]) => c[0]?.data?.purchaseRate === 54);
     expect(ubicoUpdate).toBeDefined();
@@ -715,7 +715,7 @@ describe("Inward Supplier Purchase Invoice & Multi-Batch Lot Provisioning", () =
 
     expect(mockPcdTermCreate).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ pcdRate: 299.2 }),
+        data: expect.objectContaining({ pcdRate: 352 }),
       })
     );
   });

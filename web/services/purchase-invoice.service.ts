@@ -811,8 +811,8 @@ export class PurchaseInvoiceService {
             ? stripCalc.stripPcdRate
             : rawLine.pcdRateOverride && rawLine.pcdRateOverride > 0
             ? round2(rawLine.pcdRateOverride)
-            : round2(Math.max(unitCostVal * 1.15, mrpVal * 0.68));
-          const priceVal = targetScope === "PCD" ? pcdRateVal : ptrVal;
+            : ptrVal;
+          const priceVal = ptrVal;
 
           product = await tx.product.create({
             data: {

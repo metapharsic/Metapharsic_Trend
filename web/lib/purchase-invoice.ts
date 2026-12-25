@@ -211,7 +211,7 @@ export function convertBoxToStripPricing(params: {
   const stripPcdRate =
     params.pcdRateOverride && Number(params.pcdRateOverride) > 0
       ? round2(Number(params.pcdRateOverride))
-      : round2(Math.max(stripCost * 1.15, stripMrp * 0.68));
+      : stripPtr;
 
   return {
     stripsPerPack: strips,
