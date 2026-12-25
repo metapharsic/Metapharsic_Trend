@@ -203,7 +203,12 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
       })
       .catch((err) => {
         console.error("Failed to load invoice:", err);
-        setError(err.response?.data?.error || err.message || "Failed to load invoice details");
+        const apiErr = err?.response?.data?.error;
+        const message =
+          typeof apiErr === "string"
+            ? apiErr
+            : apiErr?.message || err?.message || "Failed to load invoice details";
+        setError(message);
       })
       .finally(() => setLoading(false));
   }, [invoiceId]);

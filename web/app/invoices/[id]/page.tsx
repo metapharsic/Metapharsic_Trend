@@ -47,7 +47,12 @@ export default function InvoicePage() {
         setCompany(companyRes.data.data.settings);
       })
       .catch((err) => {
-        setError(err.response?.data?.error || err.message || "Failed to load invoice");
+        const apiErr = err?.response?.data?.error;
+        const message =
+          typeof apiErr === "string"
+            ? apiErr
+            : apiErr?.message || err?.message || "Failed to load invoice";
+        setError(message);
       })
       .finally(() => setLoading(false));
   };

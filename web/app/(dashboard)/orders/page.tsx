@@ -1468,33 +1468,58 @@ export default function OrdersDashboard() {
                               </td>
 
                               <td className="px-4 py-4 align-top">
-                                {order.invoice ? (
-                                  <Link href={`/invoices/${order.id}`} className="group inline-block">
-                                    <p className="font-mono text-xs font-bold text-indigo-600 group-hover:text-indigo-800 flex items-center gap-1">
-                                      {order.invoice.invoiceNo}
-                                      <Printer size={11} />
-                                    </p>
-                                    <span
-                                      className={`inline-flex mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                                        order.invoice.paid ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-800"
-                                      }`}
-                                    >
-                                      {order.invoice.paid ? "Paid" : "Unpaid"}
-                                    </span>
-                                  </Link>
-                                ) : canManageInvoices ? (
-                                  <button
-                                    type="button"
-                                    disabled={batchGenerating}
-                                    onClick={() => triggerBatchInvoicing({ orderIds: [order.id] })}
-                                    className="inline-flex items-center gap-1 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2.5 py-1.5 rounded-lg transition disabled:opacity-50"
-                                  >
-                                    <FileCheck size={12} />
-                                    Generate Invoice
-                                  </button>
-                                ) : (
-                                  <span className="text-xs text-slate-400">Pending</span>
-                                )}
+                                {(() => {
+                                  const pcdRestricted =
+                                    !isStrictAdmin &&
+                                    (order.billingScope === "PCD" || order.billingScope === "MIXED");
+                                  if (order.invoice) {
+                                    if (pcdRestricted) {
+                                      return (
+                                        <div>
+                                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">
+                                            <ShieldAlert size={11} /> PCD Invoice (Admin Only)
+                                          </span>
+                                          <span
+                                            className={`block w-fit mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                              order.invoice.paid ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-800"
+                                            }`}
+                                          >
+                                            {order.invoice.paid ? "Paid" : "Unpaid"}
+                                          </span>
+                                        </div>
+                                      );
+                                    }
+                                    return (
+                                      <Link href={`/invoices/${order.id}`} className="group inline-block">
+                                        <p className="font-mono text-xs font-bold text-indigo-600 group-hover:text-indigo-800 flex items-center gap-1">
+                                          {order.invoice.invoiceNo}
+                                          <Printer size={11} />
+                                        </p>
+                                        <span
+                                          className={`inline-flex mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                            order.invoice.paid ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-800"
+                                          }`}
+                                        >
+                                          {order.invoice.paid ? "Paid" : "Unpaid"}
+                                        </span>
+                                      </Link>
+                                    );
+                                  }
+                                  if (canManageInvoices && !pcdRestricted) {
+                                    return (
+                                      <button
+                                        type="button"
+                                        disabled={batchGenerating}
+                                        onClick={() => triggerBatchInvoicing({ orderIds: [order.id] })}
+                                        className="inline-flex items-center gap-1 text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-2.5 py-1.5 rounded-lg transition disabled:opacity-50"
+                                      >
+                                        <FileCheck size={12} />
+                                        Generate Invoice
+                                      </button>
+                                    );
+                                  }
+                                  return <span className="text-xs text-slate-400">Pending</span>;
+                                })()}
                               </td>
 
                               <td className="px-4 py-4 align-top text-right font-bold text-slate-900 tabular-nums">
@@ -1526,47 +1551,61 @@ export default function OrdersDashboard() {
                               </td>
 
                               <td className="px-4 py-4 align-top text-right whitespace-nowrap">
-                                <div className="inline-flex items-center gap-1">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setInspectProfitItems(undefined);
-                                      setInspectOrderId(order.id);
-                                    }}
-                                    className="text-slate-600 hover:bg-slate-100 p-1.5 rounded-lg transition-colors"
-                                    title="Inspect Order & Dispatch Drawer"
-                                  >
-                                    <Eye size={14} />
-                                  </button>
-                                  {canAdvance && NEXT_STATUS[order.status] && (
-                                    <button
-                                      disabled={busyId === order.id}
-                                      onClick={() => advance(order)}
-                                      className="text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1.5 rounded-lg transition-colors font-bold text-xs border border-emerald-200 disabled:opacity-50"
-                                    >
-                                      {busyId === order.id ? "…" : `Mark ${NEXT_STATUS[order.status]}`}
-                                    </button>
-                                  )}
-                                  {canEditOrders && (isAdmin || EDITABLE_STATUSES.includes(order.status)) && (
-                                    <>
+                                {(() => {
+                                  const pcdRestricted =
+                                    !isStrictAdmin &&
+                                    (order.billingScope === "PCD" || order.billingScope === "MIXED");
+                                  if (pcdRestricted) {
+                                    return (
+                                      <span className="text-[11px] font-semibold text-slate-400">
+                                        Admin Only
+                                      </span>
+                                    );
+                                  }
+                                  return (
+                                    <div className="inline-flex items-center gap-1">
                                       <button
-                                        onClick={() => setEditOrderId(order.id)}
-                                        className="text-slate-600 hover:bg-slate-100 px-2 py-1.5 rounded-lg transition-colors font-semibold text-xs"
-                                      >
-                                        Edit
-                                      </button>
-                                      <button
+                                        type="button"
                                         onClick={() => {
-                                          setDeleteOrder(order);
-                                          setDeleteError(null);
+                                          setInspectProfitItems(undefined);
+                                          setInspectOrderId(order.id);
                                         }}
-                                        className="text-red-600 hover:bg-red-50 px-2 py-1.5 rounded-lg transition-colors font-semibold text-xs"
+                                        className="text-slate-600 hover:bg-slate-100 p-1.5 rounded-lg transition-colors"
+                                        title="Inspect Order & Dispatch Drawer"
                                       >
-                                        Delete
+                                        <Eye size={14} />
                                       </button>
-                                    </>
-                                  )}
-                                </div>
+                                      {canAdvance && NEXT_STATUS[order.status] && (
+                                        <button
+                                          disabled={busyId === order.id}
+                                          onClick={() => advance(order)}
+                                          className="text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1.5 rounded-lg transition-colors font-bold text-xs border border-emerald-200 disabled:opacity-50"
+                                        >
+                                          {busyId === order.id ? "…" : `Mark ${NEXT_STATUS[order.status]}`}
+                                        </button>
+                                      )}
+                                      {canEditOrders && (isAdmin || EDITABLE_STATUSES.includes(order.status)) && (
+                                        <>
+                                          <button
+                                            onClick={() => setEditOrderId(order.id)}
+                                            className="text-slate-600 hover:bg-slate-100 px-2 py-1.5 rounded-lg transition-colors font-semibold text-xs"
+                                          >
+                                            Edit
+                                          </button>
+                                          <button
+                                            onClick={() => {
+                                              setDeleteOrder(order);
+                                              setDeleteError(null);
+                                            }}
+                                            className="text-red-600 hover:bg-red-50 px-2 py-1.5 rounded-lg transition-colors font-semibold text-xs"
+                                          >
+                                            Delete
+                                          </button>
+                                        </>
+                                      )}
+                                    </div>
+                                  );
+                                })()}
                               </td>
                             </tr>
 
@@ -1668,46 +1707,62 @@ export default function OrdersDashboard() {
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-                        {order.invoice ? (
-                          <Link
-                            href={`/invoices/${order.id}`}
-                            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200"
-                          >
-                            <Printer size={13} /> {order.invoice.invoiceNo} ({order.invoice.paid ? "Paid" : "Unpaid"})
-                          </Link>
-                        ) : canManageInvoices ? (
-                          <button
-                            type="button"
-                            onClick={() => triggerBatchInvoicing({ orderIds: [order.id] })}
-                            className="inline-flex items-center gap-1.5 min-h-[40px] text-xs font-bold text-indigo-700 bg-indigo-50 px-3 py-2 rounded-xl border border-indigo-200"
-                          >
-                            <FileCheck size={13} /> Generate Invoice
-                          </button>
-                        ) : (
-                          <span className="text-xs text-slate-400">Invoice pending</span>
-                        )}
+                        {(() => {
+                          const pcdRestricted =
+                            !isStrictAdmin &&
+                            (order.billingScope === "PCD" || order.billingScope === "MIXED");
+                          if (pcdRestricted) {
+                            return (
+                              <span className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold text-indigo-800 bg-indigo-50 border border-indigo-200">
+                                <ShieldAlert size={13} /> PCD Invoice (Admin Only)
+                              </span>
+                            );
+                          }
+                          return (
+                            <>
+                              {order.invoice ? (
+                                <Link
+                                  href={`/invoices/${order.id}`}
+                                  className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200"
+                                >
+                                  <Printer size={13} /> {order.invoice.invoiceNo} ({order.invoice.paid ? "Paid" : "Unpaid"})
+                                </Link>
+                              ) : canManageInvoices ? (
+                                <button
+                                  type="button"
+                                  onClick={() => triggerBatchInvoicing({ orderIds: [order.id] })}
+                                  className="inline-flex items-center gap-1.5 min-h-[40px] text-xs font-bold text-indigo-700 bg-indigo-50 px-3 py-2 rounded-xl border border-indigo-200"
+                                >
+                                  <FileCheck size={13} /> Generate Invoice
+                                </button>
+                              ) : (
+                                <span className="text-xs text-slate-400">Invoice pending</span>
+                              )}
 
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setInspectProfitItems(undefined);
-                              setInspectOrderId(order.id);
-                            }}
-                            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold"
-                          >
-                            Inspect
-                          </button>
-                          {canAdvance && NEXT_STATUS[order.status] && (
-                            <button
-                              disabled={busyId === order.id}
-                              onClick={() => advance(order)}
-                              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-bold border border-emerald-200"
-                            >
-                              Mark {NEXT_STATUS[order.status]}
-                            </button>
-                          )}
-                        </div>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setInspectProfitItems(undefined);
+                                    setInspectOrderId(order.id);
+                                  }}
+                                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold"
+                                >
+                                  Inspect
+                                </button>
+                                {canAdvance && NEXT_STATUS[order.status] && (
+                                  <button
+                                    disabled={busyId === order.id}
+                                    onClick={() => advance(order)}
+                                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-bold border border-emerald-200"
+                                  >
+                                    Mark {NEXT_STATUS[order.status]}
+                                  </button>
+                                )}
+                              </div>
+                            </>
+                          );
+                        })()}
                       </div>
                     </div>
                   ))}
