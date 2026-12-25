@@ -20,17 +20,17 @@ async function getInvoicingSummary(req: AuthedRequest) {
     const paid = searchParams.get("paid") === "true" ? true : searchParams.get("paid") === "false" ? false : undefined;
     const search = searchParams.get("search") || undefined;
     const rawScope = searchParams.get("scope")?.toUpperCase();
-    if (rawScope === "PCD" && req.user.role !== Role.ADMIN) {
-      return forbidden("Only Admin can access exclusive PCD invoicing summary");
+    const canViewOwnPcd = req.user.role === Role.ADMIN || req.user.role === Role.MR;
+    if (rawScope === "PCD" && !canViewOwnPcd) {
+      return forbidden("Only Admin and booking MR can access exclusive PCD invoicing summary");
     }
-    const inventoryScope: "COMPANY" | "PCD" | "ALL" =
-      req.user.role !== Role.ADMIN
-        ? "COMPANY"
-        : rawScope === "PCD"
-        ? "PCD"
-        : rawScope === "COMPANY"
-        ? "COMPANY"
-        : "ALL";
+    const inventoryScope: "COMPANY" | "PCD" | "ALL" = !canViewOwnPcd
+      ? "COMPANY"
+      : rawScope === "PCD"
+      ? "PCD"
+      : rawScope === "COMPANY"
+      ? "COMPANY"
+      : "ALL";
 
     // Enforce MR personal scope per API contract invariants
     if (req.user.role === Role.MR) {

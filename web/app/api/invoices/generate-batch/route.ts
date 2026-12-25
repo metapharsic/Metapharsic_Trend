@@ -10,17 +10,17 @@ async function generateBatchInvoices(req: AuthedRequest) {
     const { cadence, date, month, quarter, territoryId, subArea, orderIds, scope } = body || {};
     let { employeeId } = body || {};
     const rawScope = typeof scope === "string" ? scope.toUpperCase() : undefined;
-    if (rawScope === "PCD" && req.user.role !== Role.ADMIN) {
-      return forbidden("Only Admin can batch-generate exclusive PCD invoices");
+    const canBillOwnPcd = req.user.role === Role.ADMIN || req.user.role === Role.MR;
+    if (rawScope === "PCD" && !canBillOwnPcd) {
+      return forbidden("Only Admin and booking MR can batch-generate exclusive PCD invoices");
     }
-    const inventoryScope: "COMPANY" | "PCD" | "ALL" =
-      req.user.role !== Role.ADMIN
-        ? "COMPANY"
-        : rawScope === "PCD"
-        ? "PCD"
-        : rawScope === "COMPANY"
-        ? "COMPANY"
-        : "ALL";
+    const inventoryScope: "COMPANY" | "PCD" | "ALL" = !canBillOwnPcd
+      ? "COMPANY"
+      : rawScope === "PCD"
+      ? "PCD"
+      : rawScope === "COMPANY"
+      ? "COMPANY"
+      : "ALL";
 
     if (req.user.role === Role.MR) {
       const emp = await db.employee.findUnique({ where: { userId: req.user.sub }, select: { id: true } });

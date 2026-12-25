@@ -7,6 +7,7 @@ import { GET as getOrderById, PUT as updateOrderById } from "../app/api/orders/[
 import { GET as getProducts } from "../app/api/products/route";
 import { GET as getHistory } from "../app/api/orders/history/route";
 import { GET as getInvoices } from "../app/api/invoices/route";
+import { GET as getInvoiceById, PUT as updateInvoiceById } from "../app/api/invoices/[id]/route";
 import { GET as getInvoicesSummary } from "../app/api/invoices/summary/route";
 import { InvoicingService } from "../services/invoicing.service";
 
@@ -328,5 +329,104 @@ describe("Orders & Invoicing Central API Enhancements", () => {
       { params: { id: combinedData.order.id } }
     );
     expect(editCombinedRes.status).toBe(200);
+
+    // MR can view, filter, and edit THEIR OWN mixed OUR+PCD invoice within 2 days (48h)
+    const mrOwnData = (await readJson(mrMixedRes)).data;
+    const mrViewOwnOrder = await getOrderById(
+      jsonRequest(`/api/orders/${mrOwnData.order.id}`, { token: tokenFor(fx.mrUserId, Role.MR) }),
+      { params: { id: mrOwnData.order.id } }
+    );
+    expect(mrViewOwnOrder.status).toBe(200);
+
+    const mrViewOwnInv = await getInvoiceById(
+      jsonRequest(`/api/invoices/${mrOwnData.invoice.id}`, { token: tokenFor(fx.mrUserId, Role.MR) }),
+      { params: { id: mrOwnData.invoice.id } }
+    );
+    expect(mrViewOwnInv.status).toBe(200);
+
+    const mrPcdInvList = await readJson(
+      await getInvoices(
+        jsonRequest("/api/invoices?scope=PCD", { token: tokenFor(fx.mrUserId, Role.MR) }),
+        noParams
+      )
+    );
+    expect(mrPcdInvList.data.invoices.some((i: any) => i.id === mrOwnData.invoice.id)).toBe(true);
+    expect(mrPcdInvList.data.invoices.some((i: any) => i.orderId === combinedData.order.id)).toBe(false);
+
+    const mrPcdSummary = await getInvoicesSummary(
+      jsonRequest("/api/invoices/summary?scope=PCD", { token: tokenFor(fx.mrUserId, Role.MR) }),
+      noParams
+    );
+    expect(mrPcdSummary.status).toBe(200);
+
+    const mrPcdHistory = await getHistory(
+      jsonRequest("/api/orders/history?scope=PCD", { token: tokenFor(fx.mrUserId, Role.MR) }),
+      noParams
+    );
+    expect(mrPcdHistory.status).toBe(200);
+
+    // Edit within 2 days succeeds (and invoice.createdAt cannot be altered by MR)
+    const originalInvDate = new Date(mrOwnData.invoice.createdAt);
+    const mrEditInvOk = await updateInvoiceById(
+      jsonRequest(`/api/invoices/${mrOwnData.invoice.id}`, {
+        method: "PUT",
+        token: tokenFor(fx.mrUserId, Role.MR),
+        body: {
+          transport: "Local Bike",
+          date: "2030-01-01T00:00:00.000Z",
+          items: [
+            { productId: fx.productId, quantity: 1, price: 200, discountPct: 0, gstPct: 5, freeQty: 0 },
+            { productId: pcdProd.id, quantity: 3, price: 162, discountPct: 0, gstPct: 5, freeQty: 0 },
+          ],
+        },
+      }),
+      { params: { id: mrOwnData.invoice.id } }
+    );
+    expect(mrEditInvOk.status).toBe(200);
+    const afterMrEdit = await testDb.invoice.findUniqueOrThrow({ where: { id: mrOwnData.invoice.id } });
+    expect(Math.abs(afterMrEdit.createdAt.getTime() - originalInvDate.getTime())).toBeLessThan(1000);
+
+    const mrEditOrderOk = await updateOrderById(
+      jsonRequest(`/api/orders/${mrOwnData.order.id}`, {
+        method: "PUT",
+        token: tokenFor(fx.mrUserId, Role.MR),
+        body: {
+          items: [
+            { productId: fx.productId, quantity: 2 },
+            { productId: pcdProd.id, quantity: 2 },
+          ],
+        },
+      }),
+      { params: { id: mrOwnData.order.id } }
+    );
+    expect(mrEditOrderOk.status).toBe(200);
+
+    // Backdate invoice > 48 hours -> MR edit strictly blocked (403) on BOTH endpoints
+    await testDb.invoice.update({
+      where: { id: mrOwnData.invoice.id },
+      data: { createdAt: new Date(Date.now() - 49 * 60 * 60 * 1000) },
+    });
+
+    const mrEditInvExpired = await updateInvoiceById(
+      jsonRequest(`/api/invoices/${mrOwnData.invoice.id}`, {
+        method: "PUT",
+        token: tokenFor(fx.mrUserId, Role.MR),
+        body: { transport: "Should Fail" },
+      }),
+      { params: { id: mrOwnData.invoice.id } }
+    );
+    expect(mrEditInvExpired.status).toBe(403);
+
+    const mrEditOrderExpired = await updateOrderById(
+      jsonRequest(`/api/orders/${mrOwnData.order.id}`, {
+        method: "PUT",
+        token: tokenFor(fx.mrUserId, Role.MR),
+        body: {
+          items: [{ productId: fx.productId, quantity: 1 }],
+        },
+      }),
+      { params: { id: mrOwnData.order.id } }
+    );
+    expect(mrEditOrderExpired.status).toBe(403);
   });
 });

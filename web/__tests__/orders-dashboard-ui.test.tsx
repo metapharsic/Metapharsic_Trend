@@ -601,9 +601,10 @@ describe("Orders & Invoicing Central UI", () => {
     try {
       render(<OrdersDashboard />);
       expect(await screen.findByText("Book Secondary Order")).toBeInTheDocument();
-      // Admin-only scope pills stay hidden from MRs
-      expect(screen.queryByRole("button", { name: /All Bills \(Our \+ PCD\)/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: /PCD Bills/i })).not.toBeInTheDocument();
+      // MRs can filter their own All / Our / PCD bills (Admin-only dispatch link & profits stay hidden)
+      expect(screen.getByRole("button", { name: /All Bills \(Our \+ PCD\)/i })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /PCD Bills/i })).toBeInTheDocument();
+      expect(screen.queryByText(/PCD Monopoly Dispatch & Legal Gate/i)).not.toBeInTheDocument();
       expect(await screen.findByText(/Headroom: ₹50,000/i)).toBeInTheDocument();
       expect(mockedGet).toHaveBeenCalledWith("/api/mr/entities", { params: { type: "CHEMIST", limit: 500 } });
       await waitFor(() => {
@@ -632,7 +633,7 @@ describe("Orders & Invoicing Central UI", () => {
         "/invoices/ord-comp-99"
       );
 
-      // Book a PCD order as MR -> shows Admin-only notice with NO broken View / Print link
+      // Book a PCD order as MR -> shows Invoice Generated screen WITH View / Print link
       mockedPost.mockResolvedValueOnce({
         data: {
           data: {
@@ -648,9 +649,12 @@ describe("Orders & Invoicing Central UI", () => {
       fireEvent.click(screen.getByRole("button", { name: /Select product \(Our or PCD\)/i }));
       fireEvent.click(await screen.findByRole("option", { name: /\[PCD\] UBICO-Q10/i }));
       fireEvent.click(screen.getByRole("button", { name: /Book Order & Issue Tax Invoice/i }));
-      expect(await screen.findByText("Order Booked")).toBeInTheDocument();
-      expect(screen.getByText(/Admin-only policy/i)).toBeInTheDocument();
-      expect(screen.queryByRole("link", { name: /View \/ Print Invoice/i })).not.toBeInTheDocument();
+      expect(await screen.findByText("Invoice Generated")).toBeInTheDocument();
+      expect(screen.getByText("INV-PCD-77")).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: /View \/ Print Invoice/i })).toHaveAttribute(
+        "href",
+        "/invoices/ord-pcd-77"
+      );
     } finally {
       window.history.pushState({}, "", "/");
     }

@@ -50,6 +50,7 @@ import { OrderInvoiceDrawer } from "@/components/orders/order-invoice-drawer";
 import { CollectPaymentModal } from "@/components/orders/collect-payment-modal";
 import { InvoicingCharts } from "@/components/orders/invoicing-charts";
 import { downloadOrdersInvoicingExcel } from "@/lib/orders-excel-export";
+import { getMrInvoiceEditWindow } from "@/lib/invoice-edit-window";
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 interface OrderItem {
@@ -434,13 +435,14 @@ export default function OrdersDashboard() {
   const load = useCallback(
     (page = ordersPage, status = orderStatusFilter, search = orderSearch, scopeOverride?: "ALL" | "COMPANY" | "PCD") => {
       setLoading(true);
-      const effectiveScope = scopeOverride ?? (role === "ADMIN" ? billingScope : "COMPANY");
+      const canScopePcd = role === "ADMIN" || role === "MR";
+      const effectiveScope = scopeOverride ?? (canScopePcd ? billingScope : "COMPANY");
       const params: Record<string, any> = { page, limit: 20 };
       if (status && status !== "ALL") params.status = status;
       if (search.trim()) params.search = search.trim();
       if (selectedTerritoryId) params.territoryId = selectedTerritoryId;
       if (selectedEmployeeId) params.employeeId = selectedEmployeeId;
-      if (role === "ADMIN" && effectiveScope !== "ALL") params.scope = effectiveScope;
+      if (canScopePcd && effectiveScope !== "ALL") params.scope = effectiveScope;
 
       apiClient
         .get("/api/orders/secondary", { params })
@@ -471,7 +473,8 @@ export default function OrdersDashboard() {
   const loadInvoices = useCallback(
     (pageOverride?: number, scopeOverride?: "ALL" | "COMPANY" | "PCD") => {
       setInvoicesLoading(true);
-      const effectiveScope = scopeOverride ?? (role === "ADMIN" ? billingScope : "COMPANY");
+      const canScopePcd = role === "ADMIN" || role === "MR";
+      const effectiveScope = scopeOverride ?? (canScopePcd ? billingScope : "COMPANY");
       const targetPage = pageOverride ?? invoicePage;
       const params: Record<string, string | number> = { page: targetPage, limit: 20 };
       if (invoiceQ.trim()) params.q = invoiceQ.trim();
@@ -488,7 +491,7 @@ export default function OrdersDashboard() {
       }
       if (selectedTerritoryId) params.territoryId = selectedTerritoryId;
       if (selectedEmployeeId) params.employeeId = selectedEmployeeId;
-      if (role === "ADMIN" && effectiveScope !== "ALL") params.scope = effectiveScope;
+      if (canScopePcd && effectiveScope !== "ALL") params.scope = effectiveScope;
 
       apiClient
         .get("/api/invoices", { params })
@@ -522,7 +525,8 @@ export default function OrdersDashboard() {
 
   const loadInvoicingSummary = useCallback((scopeOverride?: "ALL" | "COMPANY" | "PCD") => {
     setSummaryLoading(true);
-    const effectiveScope = scopeOverride ?? (role === "ADMIN" ? billingScope : "COMPANY");
+    const canScopePcd = role === "ADMIN" || role === "MR";
+    const effectiveScope = scopeOverride ?? (canScopePcd ? billingScope : "COMPANY");
     const params: Record<string, string> = {};
     if (invoiceFrom) params.from = invoiceFrom;
     if (invoiceTo) params.to = invoiceTo;
@@ -535,7 +539,7 @@ export default function OrdersDashboard() {
     if (selectedTerritoryId) params.territoryId = selectedTerritoryId;
     if (selectedEmployeeId) params.employeeId = selectedEmployeeId;
     if (invoicePaid) params.paid = invoicePaid;
-    if (role === "ADMIN" && effectiveScope !== "ALL") params.scope = effectiveScope;
+    if (canScopePcd && effectiveScope !== "ALL") params.scope = effectiveScope;
 
     apiClient
       .get("/api/invoices/summary", { params })
@@ -561,14 +565,15 @@ export default function OrdersDashboard() {
   const loadHistory = useCallback(
     (pageOverride?: number, scopeOverride?: "ALL" | "COMPANY" | "PCD") => {
       setHistoryLoading(true);
-      const effectiveScope = scopeOverride ?? (role === "ADMIN" ? billingScope : "COMPANY");
+      const canScopePcd = role === "ADMIN" || role === "MR";
+      const effectiveScope = scopeOverride ?? (canScopePcd ? billingScope : "COMPANY");
       const params: Record<string, string | number> = {
         page: pageOverride ?? historyPage,
         limit: 30,
       };
       if (historyTypeFilter !== "ALL") params.type = historyTypeFilter;
       if (historySearch.trim()) params.q = historySearch.trim();
-      if (role === "ADMIN" && effectiveScope !== "ALL") params.scope = effectiveScope;
+      if (canScopePcd && effectiveScope !== "ALL") params.scope = effectiveScope;
 
       apiClient
         .get("/api/orders/history", { params })
@@ -609,7 +614,7 @@ export default function OrdersDashboard() {
         subArea: customParams.subArea || undefined,
         employeeId: customParams.employeeId || selectedEmployeeId || undefined,
         orderIds: customParams.orderIds || undefined,
-        ...(role === "ADMIN" && billingScope !== "ALL" ? { scope: billingScope } : {}),
+        ...( (role === "ADMIN" || role === "MR") && billingScope !== "ALL" ? { scope: billingScope } : {}),
       };
 
       const res = await apiClient.post("/api/invoices/generate-batch", payload);
@@ -640,7 +645,7 @@ export default function OrdersDashboard() {
         setActiveTab(tabParam);
       }
       const reqScope = sp.get("scope")?.toUpperCase();
-      if (decoded === "ADMIN" && (reqScope === "PCD" || reqScope === "COMPANY")) {
+      if ((decoded === "ADMIN" || decoded === "MR") && (reqScope === "PCD" || reqScope === "COMPANY")) {
         initialScope = reqScope;
         setBillingScope(reqScope);
       }
@@ -907,7 +912,7 @@ export default function OrdersDashboard() {
                   : "Bulk fulfilment workflow, multi-cadence GST invoicing, overdue aging intelligence, and workbook exports."}
               </p>
 
-              {isStrictAdmin && (
+              {(isStrictAdmin || isMrOnly) && (
                 <div className="mt-3.5 flex flex-wrap items-center gap-2">
                   <div className="inline-flex rounded-xl bg-white/10 border border-white/15 p-1 gap-1">
                     <button
@@ -944,12 +949,14 @@ export default function OrdersDashboard() {
                       <Scale size={13} /> PCD Bills
                     </button>
                   </div>
-                  <Link
-                    href="/pcd?sub=DISPATCH"
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-300 hover:text-indigo-200 underline underline-offset-2"
-                  >
-                    PCD Monopoly Dispatch &amp; Legal Gate →
-                  </Link>
+                  {isStrictAdmin && (
+                    <Link
+                      href="/pcd?sub=DISPATCH"
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-300 hover:text-indigo-200 underline underline-offset-2"
+                    >
+                      PCD Monopoly Dispatch &amp; Legal Gate →
+                    </Link>
+                  )}
                 </div>
               )}
             </div>
@@ -1471,6 +1478,7 @@ export default function OrdersDashboard() {
                                 {(() => {
                                   const pcdRestricted =
                                     !isStrictAdmin &&
+                                    !isMrOnly &&
                                     (order.billingScope === "PCD" || order.billingScope === "MIXED");
                                   if (order.invoice) {
                                     if (pcdRestricted) {
@@ -1554,6 +1562,7 @@ export default function OrdersDashboard() {
                                 {(() => {
                                   const pcdRestricted =
                                     !isStrictAdmin &&
+                                    !isMrOnly &&
                                     (order.billingScope === "PCD" || order.billingScope === "MIXED");
                                   if (pcdRestricted) {
                                     return (
@@ -1562,6 +1571,10 @@ export default function OrdersDashboard() {
                                       </span>
                                     );
                                   }
+                                  const mrEditWindow = isMrOnly ? getMrInvoiceEditWindow(order.createdAt) : null;
+                                  const canEditThisOrder =
+                                    canEditOrders &&
+                                    (isAdmin || (EDITABLE_STATUSES.includes(order.status) && (!isMrOnly || Boolean(mrEditWindow?.canEdit))));
                                   return (
                                     <div className="inline-flex items-center gap-1">
                                       <button
@@ -1584,13 +1597,14 @@ export default function OrdersDashboard() {
                                           {busyId === order.id ? "…" : `Mark ${NEXT_STATUS[order.status]}`}
                                         </button>
                                       )}
-                                      {canEditOrders && (isAdmin || EDITABLE_STATUSES.includes(order.status)) && (
+                                      {canEditThisOrder ? (
                                         <>
                                           <button
                                             onClick={() => setEditOrderId(order.id)}
                                             className="text-slate-600 hover:bg-slate-100 px-2 py-1.5 rounded-lg transition-colors font-semibold text-xs"
+                                            title={mrEditWindow ? `Editable for ${mrEditWindow.hoursRemaining}h remaining` : "Edit order"}
                                           >
-                                            Edit
+                                            {mrEditWindow ? `Edit (${mrEditWindow.hoursRemaining}h)` : "Edit"}
                                           </button>
                                           <button
                                             onClick={() => {
@@ -1602,7 +1616,11 @@ export default function OrdersDashboard() {
                                             Delete
                                           </button>
                                         </>
-                                      )}
+                                      ) : isMrOnly && mrEditWindow && !mrEditWindow.canEdit ? (
+                                        <span className="text-[10px] font-semibold text-slate-400 px-1.5" title="MR edit window expired (2 days max)">
+                                          Edit Locked (&gt;2d)
+                                        </span>
+                                      ) : null}
                                     </div>
                                   );
                                 })()}
@@ -1710,6 +1728,7 @@ export default function OrdersDashboard() {
                         {(() => {
                           const pcdRestricted =
                             !isStrictAdmin &&
+                            !isMrOnly &&
                             (order.billingScope === "PCD" || order.billingScope === "MIXED");
                           if (pcdRestricted) {
                             return (
@@ -1718,6 +1737,7 @@ export default function OrdersDashboard() {
                               </span>
                             );
                           }
+                          const mrEditWindow = isMrOnly ? getMrInvoiceEditWindow(order.createdAt) : null;
                           return (
                             <>
                               {order.invoice ? (
@@ -1750,6 +1770,21 @@ export default function OrdersDashboard() {
                                 >
                                   Inspect
                                 </button>
+                                {isMrOnly && order.invoice && (
+                                  mrEditWindow?.canEdit ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditInvoiceId(order.invoice!.id || order.id)}
+                                      className="min-h-[40px] px-3 py-2 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold"
+                                    >
+                                      Edit ({mrEditWindow.hoursRemaining}h)
+                                    </button>
+                                  ) : (
+                                    <span className="text-[10px] font-semibold text-slate-400">
+                                      Locked (&gt;2d)
+                                    </span>
+                                  )
+                                )}
                                 {canAdvance && NEXT_STATUS[order.status] && (
                                   <button
                                     disabled={busyId === order.id}
@@ -2962,16 +2997,58 @@ export default function OrdersDashboard() {
                                           <Wallet size={12} /> Collect
                                         </button>
                                       )}
-                                      {isAdmin && (
-                                        <button
-                                          onClick={() => setEditInvoiceId(inv.id)}
-                                          className="text-indigo-600 hover:bg-indigo-50 px-2 py-1.5 rounded-lg transition-colors font-semibold text-xs"
-                                          title="Edit Invoice Details & Line Items (Admin Only)"
-                                        >
-                                          Edit
-                                        </button>
-                                      )}
-                                      {canManageInvoices && (
+                                      {(() => {
+                                        const invWin = isMrOnly ? getMrInvoiceEditWindow(inv.createdAt) : null;
+                                        if (isAdmin) {
+                                          return (
+                                            <button
+                                              onClick={() => setEditInvoiceId(inv.id)}
+                                              className="text-indigo-600 hover:bg-indigo-50 px-2 py-1.5 rounded-lg transition-colors font-semibold text-xs"
+                                              title="Edit Invoice Details & Line Items"
+                                            >
+                                              Edit
+                                            </button>
+                                          );
+                                        }
+                                        if (isMrOnly && invWin?.canEdit) {
+                                          return (
+                                            <button
+                                              onClick={() => setEditInvoiceId(inv.id)}
+                                              className="text-indigo-600 hover:bg-indigo-50 px-2 py-1.5 rounded-lg transition-colors font-semibold text-xs"
+                                              title={`Editable within 2 days of generation (${invWin.hoursRemaining}h left)`}
+                                            >
+                                              Edit ({invWin.hoursRemaining}h)
+                                            </button>
+                                          );
+                                        }
+                                        if (isMrOnly && invWin && !invWin.canEdit) {
+                                          return (
+                                            <span
+                                              className="text-[10px] font-semibold text-slate-400 px-1.5"
+                                              title="Edit window expired (2 days max after generation)"
+                                            >
+                                              Locked (&gt;2d)
+                                            </span>
+                                          );
+                                        }
+                                        return null;
+                                      })()}
+                                      {(() => {
+                                const invWin = isMrOnly ? getMrInvoiceEditWindow(inv.createdAt) : null;
+                                if (isAdmin || (isMrOnly && invWin?.canEdit)) {
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditInvoiceId(inv.id)}
+                                      className="min-h-[40px] px-3 py-2 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold"
+                                    >
+                                      {invWin ? `Edit (${invWin.hoursRemaining}h)` : "Edit"}
+                                    </button>
+                                  );
+                                }
+                                return null;
+                              })()}
+                              {canManageInvoices && (
                                         <button
                                           disabled={invoiceBusyId === inv.id}
                                           onClick={() => togglePaid(inv)}
@@ -3151,6 +3228,21 @@ export default function OrdersDashboard() {
                                   Collect
                                 </button>
                               )}
+                              {(() => {
+                                const invWin = isMrOnly ? getMrInvoiceEditWindow(inv.createdAt) : null;
+                                if (isAdmin || (isMrOnly && invWin?.canEdit)) {
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditInvoiceId(inv.id)}
+                                      className="min-h-[40px] px-3 py-2 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold"
+                                    >
+                                      {invWin ? `Edit (${invWin.hoursRemaining}h)` : "Edit"}
+                                    </button>
+                                  );
+                                }
+                                return null;
+                              })()}
                               {canManageInvoices && (
                                 <button
                                   disabled={invoiceBusyId === inv.id}
@@ -3384,6 +3476,7 @@ export default function OrdersDashboard() {
       {showForm && (
         <NewOrderModal
           isStrictAdmin={isStrictAdmin}
+          isMrRole={isMrOnly}
           initialChemistId={initialChemistId}
           defaultPool={billingScope === "PCD" ? "PCD" : billingScope === "COMPANY" ? "COMPANY" : "ALL"}
           onClose={() => {
@@ -3395,9 +3488,7 @@ export default function OrdersDashboard() {
             loadInvoices(1, billingScope);
             loadInvoicingSummary(billingScope);
             showToast(
-              summary?.isPcdOrder && !isStrictAdmin
-                ? `Order ${summary.orderId.slice(0, 8).toUpperCase()} booked (PCD invoice routed to Admin).`
-                : `Order booked & GST tax invoice ${summary?.invoiceNo || ""} generated.`
+              `Order booked & GST tax invoice ${summary?.invoiceNo || ""} generated.`
             );
           }}
         />
@@ -3880,12 +3971,14 @@ interface CreatedOrderSummary {
 // ─── New Order Modal (With Credit Pre-Check & Active Scheme Auto-Preview) ────
 function NewOrderModal({
   isStrictAdmin = false,
+  isMrRole = false,
   initialChemistId = "",
   defaultPool = "ALL",
   onClose,
   onCreated,
 }: {
   isStrictAdmin?: boolean;
+  isMrRole?: boolean;
   initialChemistId?: string;
   defaultPool?: "ALL" | "COMPANY" | "PCD";
   onClose: () => void;
@@ -4178,7 +4271,7 @@ function NewOrderModal({
   };
 
   if (createdSummary) {
-    const canViewInvoice = isStrictAdmin || !createdSummary.isPcdOrder;
+    const canViewInvoice = isStrictAdmin || isMrRole || !createdSummary.isPcdOrder;
     const summaryModal = (
       <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center z-[70] p-0 sm:p-4 overflow-hidden">
         <div className="bg-white rounded-t-2xl sm:rounded-2xl w-full max-w-md shadow-2xl overflow-hidden pb-[calc(0.25rem+env(safe-area-inset-bottom))]">

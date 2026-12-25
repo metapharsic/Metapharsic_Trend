@@ -22,17 +22,17 @@ async function getLedgerHistory(req: AuthedRequest) {
     const from = searchParams.get("from")?.trim() || undefined;
     const to = searchParams.get("to")?.trim() || undefined;
     const rawScope = searchParams.get("scope")?.toUpperCase();
-    if (rawScope === "PCD" && req.user.role !== Role.ADMIN) {
-      return forbidden("Only Admin can access exclusive PCD ledger history");
+    const canViewOwnPcd = req.user.role === Role.ADMIN || req.user.role === Role.MR;
+    if (rawScope === "PCD" && !canViewOwnPcd) {
+      return forbidden("Only Admin and booking MR can access exclusive PCD ledger history");
     }
-    const scopeFilter: "COMPANY" | "PCD" | "ALL" =
-      req.user.role !== Role.ADMIN
-        ? "COMPANY"
-        : rawScope === "PCD"
-        ? "PCD"
-        : rawScope === "COMPANY"
-        ? "COMPANY"
-        : "ALL";
+    const scopeFilter: "COMPANY" | "PCD" | "ALL" = !canViewOwnPcd
+      ? "COMPANY"
+      : rawScope === "PCD"
+      ? "PCD"
+      : rawScope === "COMPANY"
+      ? "COMPANY"
+      : "ALL";
 
     const isManager =
       req.user.role === Role.ADMIN ||

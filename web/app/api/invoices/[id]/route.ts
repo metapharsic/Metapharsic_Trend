@@ -7,6 +7,7 @@ import { postAutoLedger, reverseAutoLedger, SYSTEM_ACCOUNT_CODES } from "@/lib/l
 import { computeInvoiceTotals, round2 } from "@/lib/gst";
 import { CreditAgentsService } from "@/services/credit-agents.service";
 import { CacheService } from "@/services/cache.service";
+import { getMrInvoiceEditWindow } from "@/lib/invoice-edit-window";
 
 const EditInvoiceItemSchema = z.object({
   id: z.string().optional(),
@@ -123,7 +124,8 @@ async function getInvoice(
     if (!invoice) return notFound("Invoice not found");
     if (
       invoice.order?.items?.some((it) => it.product?.inventoryScope === "PCD") &&
-      req.user.role !== Role.ADMIN
+      req.user.role !== Role.ADMIN &&
+      req.user.role !== Role.MR
     ) {
       return forbidden("Only Admin can access exclusive PCD invoices");
     }
@@ -183,17 +185,33 @@ async function updateInvoice(
       parsed.data.date !== undefined;
 
     const isAdmin = req.user.role === Role.ADMIN || req.user.role === Role.MD;
+    const isMrRole = req.user.role === Role.MR;
 
-    // Strict RBAC security guard: ONLY Admin (and MD) have privilege to edit invoice contents/items
-    if (isEditAction && !isAdmin) {
-      return forbidden("Only administrators are privileged to edit invoices.");
+    if (isMrRole) {
+      const employee = await db.employee.findUnique({ where: { userId: req.user.sub } });
+      if (!employee || existing.order?.employeeId !== employee.id) {
+        return forbidden("You may only modify invoices that you booked yourself.");
+      }
     }
-    if (existingIsPcd && req.user.role !== Role.ADMIN) {
+
+    if (isEditAction) {
+      if (!isAdmin && !isMrRole) {
+        return forbidden("Only administrators or the booking MR (within 2 days) can edit invoices.");
+      }
+      if (isMrRole) {
+        const editWindow = getMrInvoiceEditWindow(existing.createdAt);
+        if (!editWindow.canEdit) {
+          return forbidden("Invoice edit window expired. MRs can only edit within 2 days of invoice generation.");
+        }
+      }
+    }
+
+    if (existingIsPcd && req.user.role !== Role.ADMIN && !isMrRole) {
       return forbidden("Only Admin can modify exclusive PCD invoices.");
     }
 
     // ─────────────────────────────────────────────────────────────
-    // CASE 1: Full Admin Edit of Invoice Line Items and Metadata
+    // CASE 1: Full Edit of Invoice Line Items and Metadata (Admin anytime; MR own invoice within 2 days)
     // ─────────────────────────────────────────────────────────────
     if (isEditAction) {
       if (parsed.data.items && parsed.data.items.length > 0) {
@@ -203,7 +221,7 @@ async function updateInvoice(
           select: { id: true, inventoryScope: true },
         });
         const hasPcd = invProducts.some((p) => p.inventoryScope === "PCD");
-        if (hasPcd && req.user.role !== Role.ADMIN) {
+        if (hasPcd && req.user.role !== Role.ADMIN && !isMrRole) {
           return forbidden("Only Admin can add PCD-exclusive products to an invoice.");
         }
       }
@@ -282,7 +300,7 @@ async function updateInvoice(
           updateData.roundOff = totals.roundOff;
         }
 
-        if (parsed.data.invoiceNo) updateData.invoiceNo = parsed.data.invoiceNo;
+        if (parsed.data.invoiceNo && !isMrRole) updateData.invoiceNo = parsed.data.invoiceNo;
         if (parsed.data.partyName !== undefined) updateData.partyName = parsed.data.partyName;
         if (parsed.data.partyGstNo !== undefined) updateData.partyGstNo = parsed.data.partyGstNo;
         if (parsed.data.partyAddress !== undefined) updateData.partyAddress = parsed.data.partyAddress;
@@ -294,7 +312,8 @@ async function updateInvoice(
         if (parsed.data.dueDate !== undefined) updateData.dueDate = parsed.data.dueDate ? new Date(parsed.data.dueDate) : null;
         if (parsed.data.transport !== undefined) updateData.transport = parsed.data.transport;
         if (parsed.data.vehicleNo !== undefined) updateData.vehicleNo = parsed.data.vehicleNo;
-        if (parsed.data.date !== undefined && parsed.data.date) updateData.createdAt = new Date(parsed.data.date);
+        // MRs cannot alter invoice creation date (would bypass the 2-day edit window)
+        if (!isMrRole && parsed.data.date !== undefined && parsed.data.date) updateData.createdAt = new Date(parsed.data.date);
         if (parsed.data.paid !== undefined) updateData.paid = parsed.data.paid;
 
         const inv = await tx.invoice.update({
@@ -462,5 +481,5 @@ async function deleteInvoice(
 }
 
 export const GET = withAuth(getInvoice, [Role.ADMIN, Role.MD, Role.ASM, Role.MR, Role.FINANCE]);
-export const PUT = withAuth(updateInvoice, [Role.ADMIN, Role.MD, Role.ASM]);
+export const PUT = withAuth(updateInvoice, [Role.ADMIN, Role.MD, Role.ASM, Role.MR]);
 export const DELETE = withAuth(deleteInvoice, [Role.ADMIN, Role.MD, Role.ASM]);

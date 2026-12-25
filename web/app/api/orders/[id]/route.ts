@@ -9,6 +9,7 @@ import { postAutoLedger, reverseAutoLedger, SYSTEM_ACCOUNT_CODES } from "@/lib/l
 import { canTransitionOrder } from "@/lib/order-workflow";
 import { CacheService } from "@/services/cache.service";
 import { mergeEmployeeTerritories } from "@/lib/team-scope";
+import { getMrInvoiceEditWindow } from "@/lib/invoice-edit-window";
 
 // Orders are only editable/deletable before dispatch — once SHIPPED or
 // DELIVERED the invoice is a real, physically-fulfilled transaction and
@@ -58,9 +59,6 @@ async function getOrder(
     });
     if (!order) return notFound("Order not found");
     const isPcdOrder = order.items.some((it) => it.product?.inventoryScope === "PCD");
-    if (isPcdOrder && req.user.role !== Role.ADMIN) {
-      return forbidden("Only Admin can access exclusive PCD orders");
-    }
 
     if (req.user.role === Role.MR) {
       const employee = await db.employee.findUnique({
@@ -72,17 +70,23 @@ async function getOrder(
       });
       if (!employee) return unauthorized("Employee record not found");
 
-      // MRs can always see orders they personally booked — territory
-      // reassignment shouldn't retroactively lock someone out of their own
-      // historical sales. Otherwise, fall back to a territory-membership check.
+      // MRs can view & print their OWN orders/invoices (including Our + PCD).
+      // Territory fallback applies only to non-PCD orders so MRs cannot see
+      // another MR's PCD bills.
       const bookedByThisMr = order.employeeId === employee.id;
       const territoryIds = mergeEmployeeTerritories(employee).map((t) => t.id);
       const entityTerritoryId = order.chemist?.territoryId ?? order.doctor?.territoryId ?? null;
-      const inTerritory = entityTerritoryId !== null && territoryIds.includes(entityTerritoryId);
+      const inTerritory = !isPcdOrder && entityTerritoryId !== null && territoryIds.includes(entityTerritoryId);
 
       if (!bookedByThisMr && !inTerritory) {
-        return forbidden("This order is outside your territory");
+        return forbidden(
+          isPcdOrder
+            ? "You may only access PCD orders that you booked yourself"
+            : "This order is outside your territory"
+        );
       }
+    } else if (isPcdOrder && req.user.role !== Role.ADMIN) {
+      return forbidden("Only Admin can access exclusive PCD orders");
     } else if (req.user.role === Role.DISTRIBUTOR) {
       const distributor = await db.distributor.findUnique({ where: { userId: req.user.sub } });
       if (!distributor || order.distributorId !== distributor.id) {
@@ -167,7 +171,8 @@ async function updateOrderItemsInner(req: AuthedRequest, id: string, body: unkno
   });
   if (!existing) return notFound("Order not found");
   const existingIsPcd = existing.items.some((it) => it.product?.inventoryScope === "PCD");
-  if (existingIsPcd && req.user.role !== Role.ADMIN) {
+  const isMrRole = req.user.role === Role.MR;
+  if (existingIsPcd && req.user.role !== Role.ADMIN && !isMrRole) {
     return forbidden("Only Admin can edit exclusive PCD orders");
   }
   const isAdminOrMd = req.user.role === Role.ADMIN || req.user.role === Role.MD;
@@ -175,10 +180,14 @@ async function updateOrderItemsInner(req: AuthedRequest, id: string, body: unkno
     return badRequest(`Order is ${existing.status.toLowerCase()} and can no longer be edited.`);
   }
 
-  if (req.user.role === Role.MR) {
+  if (isMrRole) {
     const employee = await db.employee.findUnique({ where: { userId: req.user.sub } });
     if (!employee || existing.employeeId !== employee.id) {
       return forbidden("You may only edit orders you booked yourself");
+    }
+    const editWindow = getMrInvoiceEditWindow(existing.invoice?.createdAt ?? existing.createdAt);
+    if (!editWindow.canEdit) {
+      return forbidden("Order/invoice edit window expired. MRs can only edit within 2 days of invoice generation.");
     }
   }
 
@@ -192,7 +201,7 @@ async function updateOrderItemsInner(req: AuthedRequest, id: string, body: unkno
     return badRequest("One or more products could not be found");
   }
   const hasPcd = products.some((p) => p.inventoryScope === "PCD");
-  if ((hasPcd || existingIsPcd) && req.user.role !== Role.ADMIN) {
+  if ((hasPcd || existingIsPcd) && req.user.role !== Role.ADMIN && !isMrRole) {
     return forbidden("Only Admin can bill PCD-exclusive medicines.");
   }
   const priceMap = new Map(

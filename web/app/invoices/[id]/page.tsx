@@ -17,6 +17,7 @@ import {
   type InvoiceOrderDetail,
 } from "@/components/invoices/a4-tax-invoice-sheet";
 import { determineTaxSplit, taxClassSummaryWithSplit, numberToWords } from "@/lib/gst";
+import { getMrInvoiceEditWindow } from "@/lib/invoice-edit-window";
 
 type ViewMode = "ORIGINAL" | "DUPLICATE" | "TRIPLICATE" | "ALL_THREE";
 
@@ -76,6 +77,9 @@ export default function InvoicePage() {
   }, [orderId]);
 
   const isAdmin = role === "ADMIN" || role === "MD";
+  const isMr = role === "MR";
+  const mrEditWindow = isMr && order?.invoice ? getMrInvoiceEditWindow(order.invoice.createdAt) : null;
+  const canEditThisInvoice = isAdmin || Boolean(mrEditWindow?.canEdit);
 
   useEffect(() => {
     if (!order) return;
@@ -271,13 +275,19 @@ export default function InvoicePage() {
               </button>
             )}
             {waStatus && <span className="text-[11px] font-mono text-emerald-300">{waStatus}</span>}
-            {isAdmin && order?.invoice && (
+            {canEditThisInvoice && order?.invoice && (
               <button
                 onClick={() => setEditingInvoice(true)}
                 className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1 text-xs font-mono font-bold transition rounded shadow-xs cursor-pointer"
               >
-                <Pencil size={13} /> Edit Invoice
+                <Pencil size={13} />{" "}
+                {mrEditWindow ? `Edit Invoice (${mrEditWindow.hoursRemaining}h left)` : "Edit Invoice"}
               </button>
+            )}
+            {isMr && mrEditWindow && !mrEditWindow.canEdit && (
+              <span className="inline-flex items-center px-2.5 py-1 text-[11px] font-mono font-bold bg-slate-800 border border-slate-600 text-slate-300 rounded">
+                Edit Locked (&gt;2d)
+              </span>
             )}
           </div>
         </div>

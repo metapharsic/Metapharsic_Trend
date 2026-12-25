@@ -62,6 +62,7 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isMrMode, setIsMrMode] = useState(false);
 
   const [products, setProducts] = useState<Product[]>([]);
   const [doctors, setDoctors] = useState<DoctorOption[]>([]);
@@ -94,19 +95,23 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
     if (!invoiceId) return;
 
     setLoading(true);
-    let isStrictAdmin = false;
+    let canLoadPcd = false;
     try {
       const token = typeof window !== "undefined" ? localStorage.getItem("accessToken") : null;
-      if (token) isStrictAdmin = JSON.parse(atob(token.split(".")[1])).role === "ADMIN";
+      if (token) {
+        const decodedRole = JSON.parse(atob(token.split(".")[1])).role;
+        canLoadPcd = decodedRole === "ADMIN" || decodedRole === "MR";
+        setIsMrMode(decodedRole === "MR");
+      }
     } catch {
-      isStrictAdmin = false;
+      canLoadPcd = false;
     }
 
     Promise.all([
       apiClient.get(`/api/invoices/${invoiceId}`),
       apiClient.get("/api/products", { params: { limit: 200 } }),
       apiClient.get("/api/manager/entities", { params: { type: "DOCTOR", limit: 500 } }).catch(() => null),
-      isStrictAdmin
+      canLoadPcd
         ? apiClient.get("/api/products", { params: { scope: "PCD", limit: 500 } }).catch(() => null)
         : Promise.resolve(null),
     ])
@@ -356,7 +361,7 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
   };
 
   return (
-    <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center z-50 p-2 sm:p-4 overflow-y-auto">
+    <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center z-[70] p-2 sm:p-4 overflow-y-auto">
       <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl my-auto max-h-[95vh] flex flex-col">
         {/* Modal Header */}
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-900 text-white rounded-t-2xl">
@@ -365,7 +370,9 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
               <FileText size={18} />
             </div>
             <div>
-              <h2 className="text-base font-bold tracking-tight">Admin Invoice Editor</h2>
+              <h2 className="text-base font-bold tracking-tight">
+                {isMrMode ? "Edit Invoice (2-Day Window)" : "Admin Invoice Editor"}
+              </h2>
               <p className="text-xs text-slate-400 font-mono">Invoice #{invoiceNo || invoiceId.slice(0, 8)}</p>
             </div>
           </div>
@@ -401,9 +408,10 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
                 <input
                   type="text"
                   required
+                  disabled={isMrMode}
                   value={invoiceNo}
                   onChange={(e) => setInvoiceNo(e.target.value)}
-                  className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                 />
               </div>
 
@@ -414,9 +422,10 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
                 <input
                   type="date"
                   required
+                  disabled={isMrMode}
                   value={invoiceDate}
                   onChange={(e) => setInvoiceDate(e.target.value)}
-                  className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                 />
               </div>
 
