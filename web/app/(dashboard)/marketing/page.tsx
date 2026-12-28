@@ -151,14 +151,14 @@ export default function MarketingDashboard() {
       </div>
 
       {/* ── Multi-Agent Marketing & Field Review ── */}
-      <div className="bg-gradient-to-r from-slate-900 to-indigo-950 rounded-2xl p-5 text-white shadow-md border border-indigo-900/50 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+      <div className="bg-gradient-to-r from-white via-indigo-50/70 to-emerald-50/50 rounded-2xl p-5 text-slate-900 shadow-sm border border-indigo-200 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="p-3 bg-indigo-500/20 rounded-xl border border-indigo-500/30 text-indigo-300">
-            <Sparkles size={20} className="text-amber-400" />
+          <div className="p-3 bg-indigo-100 rounded-xl border border-indigo-200 text-indigo-700">
+            <Sparkles size={20} className="text-amber-500" />
           </div>
           <div>
-            <span className="text-xs font-bold text-indigo-300 uppercase tracking-wider">Multi-Agent Marketing Synthesis</span>
-            <p className="text-sm font-semibold text-white mt-0.5">
+            <span className="text-xs font-bold text-indigo-700 uppercase tracking-wider">Multi-Agent Marketing Synthesis</span>
+            <p className="text-sm font-semibold text-slate-900 mt-0.5">
               {data.kpis.activeCampaigns} live schemes driving secondary sales orders with {data.kpis.avgEngagement}% detailing feedback rate.
             </p>
           </div>
@@ -167,7 +167,7 @@ export default function MarketingDashboard() {
         <div className="flex items-center gap-2">
           <Link
             href="/mr/reports/council"
-            className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-indigo-200 transition border border-white/15 inline-flex items-center gap-1"
+            className="px-3.5 py-2 rounded-xl bg-white hover:bg-indigo-50 text-xs font-bold text-indigo-700 transition border border-indigo-200 inline-flex items-center gap-1 shadow-xs"
           >
             <span>Council Granular Audit</span>
             <ArrowRight size={12} />

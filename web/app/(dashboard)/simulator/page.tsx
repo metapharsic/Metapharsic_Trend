@@ -519,31 +519,31 @@ export default function SimulatorDashboard() {
         </div>
 
         {/* Projection Results Column */}
-        <div className={`rounded-2xl shadow-sm border p-6 text-white flex flex-col justify-between space-y-6 transition-colors ${
-          projection?.marginNegative ? "bg-red-950 border-red-800" : "bg-slate-900 border-slate-800"
+        <div className={`rounded-2xl shadow-sm border p-6 text-slate-900 flex flex-col justify-between space-y-6 transition-colors ${
+          projection?.marginNegative ? "bg-red-50 border-red-300" : "bg-white border-slate-200"
         }`}>
           <div>
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+            <div className={`flex items-center justify-between border-b pb-3 ${projection?.marginNegative ? "border-red-200" : "border-slate-200"}`}>
               <div className="flex items-center gap-2">
-                <Sparkles size={16} className="text-amber-400" />
-                <h3 className="text-slate-300 font-bold uppercase tracking-wider text-xs">
+                <Sparkles size={16} className="text-amber-500" />
+                <h3 className="text-slate-700 font-bold uppercase tracking-wider text-xs">
                   Financial &amp; Commercial Projection
                 </h3>
               </div>
-              {simulating && <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />}
+              {simulating && <div className="w-4 h-4 border-2 border-primary-600 border-t-transparent rounded-full animate-spin" />}
             </div>
 
             {simError && (
-              <div className="mt-4 flex items-center gap-2 bg-red-800/50 rounded-xl p-3 border border-red-700">
-                <AlertTriangle size={16} className="text-red-300 flex-shrink-0" />
-                <p className="text-red-200 text-xs font-semibold">{simError}</p>
+              <div className="mt-4 flex items-center gap-2 bg-red-50 rounded-xl p-3 border border-red-200">
+                <AlertTriangle size={16} className="text-red-600 flex-shrink-0" />
+                <p className="text-red-800 text-xs font-semibold">{simError}</p>
               </div>
             )}
 
             {projection?.marginNegative && (
-              <div className="mt-4 flex items-center gap-2 bg-red-800/60 rounded-xl p-3 border border-red-700">
-                <AlertTriangle size={16} className="text-red-300 flex-shrink-0" />
-                <p className="text-red-200 text-xs font-semibold">
+              <div className="mt-4 flex items-center gap-2 bg-red-100 rounded-xl p-3 border border-red-300">
+                <AlertTriangle size={16} className="text-red-700 flex-shrink-0" />
+                <p className="text-red-900 text-xs font-semibold">
                   Margin Negative! Discounted PTR (₹{projection.discountedPtr.toFixed(2)}) is below PTS (₹{product?.pts.toFixed(2)}).
                 </p>
               </div>
@@ -551,36 +551,36 @@ export default function SimulatorDashboard() {
 
             <div className="grid grid-cols-2 gap-5 mt-6">
               <div>
-                <p className="text-slate-400 text-xs mb-1 uppercase font-semibold">Effective Discounted PTR</p>
-                <p className="text-2xl font-black text-slate-200">
+                <p className="text-slate-500 text-xs mb-1 uppercase font-semibold">Effective Discounted PTR</p>
+                <p className="text-2xl font-black text-slate-900">
                   {projection ? `₹${projection.discountedPtr.toFixed(2)}` : "—"}
                 </p>
                 <p className="text-[11px] text-slate-500">Base PTR: ₹{product?.ptr.toFixed(2)}</p>
               </div>
 
               <div>
-                <p className="text-slate-400 text-xs mb-1 uppercase font-semibold">Retailer Chemist Margin</p>
-                <p className="text-2xl font-black text-emerald-400">
+                <p className="text-slate-500 text-xs mb-1 uppercase font-semibold">Retailer Chemist Margin</p>
+                <p className="text-2xl font-black text-emerald-700">
                   {projection ? `${projection.retailerMarginPercent.toFixed(1)}%` : "—"}
                 </p>
                 <p className="text-[11px] text-slate-500">Normal: ~18-20% on MRP</p>
               </div>
 
-              <div className="col-span-2 pt-4 border-t border-slate-800">
-                <p className="text-slate-400 text-xs mb-1 uppercase font-semibold">Total Projected Gross Margin</p>
+              <div className={`col-span-2 pt-4 border-t ${projection?.marginNegative ? "border-red-200" : "border-slate-200"}`}>
+                <p className="text-slate-500 text-xs mb-1 uppercase font-semibold">Total Projected Gross Margin</p>
                 <div className="flex items-end gap-3">
-                  <p className={`text-4xl font-black ${projection && projection.schemeTotalMargin > 0 ? "text-emerald-400" : "text-red-400"}`}>
+                  <p className={`text-4xl font-black ${projection && projection.schemeTotalMargin > 0 ? "text-emerald-700" : "text-red-700"}`}>
                     {projection ? formatCurrency(projection.schemeTotalMargin) : "—"}
                   </p>
                   {projection && (
-                    <p className="text-sm font-bold text-slate-400 mb-1">
+                    <p className="text-sm font-bold text-slate-500 mb-1">
                       (₹{projection.schemeUnitMargin.toFixed(2)} / unit)
                     </p>
                   )}
                 </div>
-                <div className="mt-2 flex items-center gap-4 text-xs text-slate-400">
-                  <span>Gross Margin %: <strong className="text-white">{projection ? `${projection.schemeMarginPercent.toFixed(1)}%` : "—"}</strong></span>
-                  <span>Baseline Delta: <strong className={projection && projection.totalMarginDelta < 0 ? "text-amber-400" : "text-emerald-400"}>
+                <div className="mt-2 flex items-center gap-4 text-xs text-slate-600">
+                  <span>Gross Margin %: <strong className="text-slate-900">{projection ? `${projection.schemeMarginPercent.toFixed(1)}%` : "—"}</strong></span>
+                  <span>Baseline Delta: <strong className={projection && projection.totalMarginDelta < 0 ? "text-amber-700" : "text-emerald-700"}>
                     {projection ? formatCurrency(projection.totalMarginDelta) : "—"}
                   </strong></span>
                 </div>
@@ -591,7 +591,7 @@ export default function SimulatorDashboard() {
           <button
             onClick={handleOpenPublishModal}
             disabled={!projection || projection.marginNegative}
-            className="w-full bg-gradient-to-r from-fuchsia-600 to-indigo-600 hover:from-fuchsia-500 hover:to-indigo-500 text-white font-bold py-3.5 rounded-xl transition-all flex items-center justify-center gap-2 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
+            className="w-full bg-gradient-to-r from-primary-600 to-emerald-600 hover:from-primary-700 hover:to-emerald-700 text-white font-bold py-3.5 rounded-xl transition-all flex items-center justify-center gap-2 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Plus size={16} />
             <span>Publish Scheme to Live Database</span>

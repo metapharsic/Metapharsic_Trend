@@ -851,13 +851,13 @@ export function PcdInventoryTab({
       )}
 
       {/* Always-Visible PCD Invoice Scanner Bar (Visible across Rate Card, Agreements & Dispatch) */}
-      <div className="bg-gradient-to-r from-slate-900 to-indigo-950 rounded-2xl p-4 text-white border border-indigo-800/70 space-y-3 shadow-sm">
+      <div className="bg-gradient-to-r from-white via-emerald-50/50 to-indigo-50/60 rounded-2xl p-4 text-slate-900 border border-emerald-200 space-y-3 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm font-bold flex items-center gap-2">
-              <Upload size={16} className="text-emerald-400" /> Scan Pharma Invoice for PCD (Image OCR / PDF / Excel / Text)
+            <h3 className="text-sm font-bold flex items-center gap-2 text-slate-900">
+              <Upload size={16} className="text-emerald-600" /> Scan Pharma Invoice for PCD (Image OCR / PDF / Excel / Text)
             </h3>
-            <p className="text-[11px] text-slate-300 mt-0.5">
+            <p className="text-[11px] text-slate-600 mt-0.5">
               Upload any GST supplier invoice photo/PDF or Excel to extract Supplier DL 20B/21B/GSTIN/Bank, LR/E-Way/IRN, all 16 line columns (Mfg, MM/YY Exp, Old→New MRP) and provision straight into Exclusive PCD Stock or PCD Dispatch.
             </p>
           </div>
@@ -865,13 +865,13 @@ export function PcdInventoryTab({
             <button
               type="button"
               onClick={() => setShowPcdPasteScan((v) => !v)}
-              className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold cursor-pointer"
+              className="px-3 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-semibold cursor-pointer"
             >
               Paste Text to Scan
             </button>
             <label
               data-testid="pcd-scan-upload-label"
-              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-lg"
+              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm"
             >
               <Upload size={14} /> {pcdScanBusy ? "Scanning OCR / PDF..." : "Scan PCD Invoice (Img / PDF / .xlsx)"}
               <input
@@ -890,19 +890,19 @@ export function PcdInventoryTab({
         </div>
 
         {showPcdPasteScan && (
-          <div className="rounded-xl bg-slate-800/90 border border-slate-700 p-3 space-y-2 text-xs">
+          <div className="rounded-xl bg-white border border-slate-300 p-3 space-y-2 text-xs">
             <textarea
               rows={4}
               value={pcdScanRawText}
               onChange={(e) => setPcdScanRawText(e.target.value)}
               placeholder="Paste pharma GST invoice text to extract Supplier, Header, Logistics & all 16 item columns..."
-              className="w-full rounded-lg bg-slate-900 border border-slate-700 p-2 text-slate-100 font-mono text-[11px]"
+              className="w-full rounded-lg bg-slate-50 border border-slate-300 p-2 text-slate-900 font-mono text-[11px]"
             />
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowPcdPasteScan(false)}
-                className="px-3 py-1 rounded-lg bg-slate-700 text-slate-200 font-semibold"
+                className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 font-semibold"
               >
                 Cancel
               </button>
@@ -1145,10 +1145,10 @@ export function PcdInventoryTab({
             <p className="text-xl font-black text-slate-900 mt-1 tabular-nums">{currency(kpis.totalSecurityDeposits)}</p>
             <span className="text-[11px] text-slate-500">Target: {currency(kpis.totalMonthlyCommitments)}/mo</span>
           </div>
-          <div className="bg-slate-900 text-white rounded-2xl border border-slate-800 p-3.5 shadow-2xs">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-300 block">PCD Dispatches</span>
-            <p className="text-xl font-black text-emerald-400 mt-1 tabular-nums">{currency(kpis.totalDispatchedValue)}</p>
-            <span className="text-[11px] text-slate-300">{kpis.dispatchesCount} indents billed</span>
+          <div className="bg-indigo-50 text-slate-900 rounded-2xl border border-indigo-200 p-3.5 shadow-2xs">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 block">PCD Dispatches</span>
+            <p className="text-xl font-black text-emerald-700 mt-1 tabular-nums">{currency(kpis.totalDispatchedValue)}</p>
+            <span className="text-[11px] text-slate-600">{kpis.dispatchesCount} indents billed</span>
           </div>
         </div>
       )}

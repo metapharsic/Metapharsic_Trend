@@ -769,37 +769,34 @@ export default function MultiAgentMrReportPage() {
   return (
     <div className="space-y-6 pb-12">
       {/* ── TOP HEADER HERO BANNER ─────────────────────────────────── */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 p-6 md:p-8 text-white shadow-2xl border border-indigo-800/40">
-        <div className="absolute -right-12 -top-12 h-64 w-64 rounded-full bg-indigo-500/10 blur-3xl" />
-        <div className="absolute right-1/3 -bottom-12 h-48 w-48 rounded-full bg-emerald-500/10 blur-2xl" />
-
+      <div className="relative overflow-hidden rounded-2xl bg-white p-6 md:p-7 text-slate-900 shadow-sm border border-slate-200">
         <div className="relative flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
           <div className="space-y-2">
             <div className="flex items-center gap-3 flex-wrap">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 px-3 py-1 text-xs font-semibold tracking-wider text-emerald-400 border border-emerald-500/30">
-                <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold tracking-wider text-emerald-700 border border-emerald-200">
+                <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
                 8 DOMAIN AGENTS ONLINE
               </span>
-              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/20 px-2.5 py-0.5 text-xs text-indigo-300 border border-indigo-500/30">
+              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-700 border border-indigo-200">
                 <Sparkles className="h-3 w-3" />
                 Selective Council Matrix
               </span>
               {isAdmin ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2.5 py-0.5 text-xs font-bold text-amber-300 border border-amber-500/30">
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800 border border-amber-200">
                   <ShieldCheck className="h-3.5 w-3.5" />
                   Admin Dispatch Authorized
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 rounded-full bg-slate-700/50 px-2.5 py-0.5 text-xs text-slate-300 border border-slate-600">
-                  <Lock className="h-3 w-3 text-slate-400" />
+                <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs text-slate-700 border border-slate-200">
+                  <Lock className="h-3 w-3 text-slate-500" />
                   MR View Only
                 </span>
               )}
             </div>
-            <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight bg-gradient-to-r from-white via-indigo-100 to-indigo-300 bg-clip-text text-transparent">
+            <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-slate-900">
               Multi-Agent MR Granular Audit & Intelligence
             </h1>
-            <p className="text-sm text-slate-300 max-w-2xl">
+            <p className="text-sm text-slate-600 max-w-2xl">
               Real-time multi-agent synthesis across Doctor Detailing, Chemist Calls, Secondary Sales, Collections,
               Attendance Timing, Expenses ROI, Geofence Telemetry & P&L Margins with Admin-exclusive individual dispatch.
             </p>
@@ -811,7 +808,7 @@ export default function MultiAgentMrReportPage() {
               <>
                 <button
                   onClick={() => handleOpenWhatsAppModal("ALL_MRS_INDIVIDUALLY")}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-emerald-600 hover:from-amber-400 hover:to-emerald-500 text-white px-4 py-2.5 text-sm font-bold shadow-lg shadow-emerald-900/40 transition-all hover:scale-[1.02] active:scale-[0.98]"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-primary-600 to-emerald-600 hover:from-primary-700 hover:to-emerald-700 text-white px-4 py-2.5 text-sm font-bold shadow-sm transition-all"
                   title="Dispatch personalized daily reports to all active MRs"
                 >
                   <Send className="h-4 w-4" />
@@ -820,7 +817,7 @@ export default function MultiAgentMrReportPage() {
 
                 <button
                   onClick={() => handleOpenWhatsAppModal("INDIVIDUAL_MR")}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-2.5 text-sm font-semibold shadow-md transition-all hover:scale-[1.02]"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2.5 text-sm font-semibold shadow-sm transition-all"
                   title={`Send customized daily report to ${currentReport?.fullName || "selected MR"}`}
                 >
                   <MessageCircle className="h-4 w-4" />
@@ -831,7 +828,7 @@ export default function MultiAgentMrReportPage() {
                   href={whatsAppUrl || `https://wa.me/?text=${encodeURIComponent(whatsAppPreviewText)}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-950/60 hover:bg-emerald-900/80 text-emerald-300 px-3.5 py-2.5 text-sm font-semibold border border-emerald-500/40 transition-all hover:scale-[1.02]"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 px-3.5 py-2.5 text-sm font-semibold border border-emerald-200 transition-all"
                   title="Open formatted report directly in WhatsApp Web"
                 >
                   <ExternalLink className="h-4 w-4" />
@@ -842,7 +839,7 @@ export default function MultiAgentMrReportPage() {
               <>
                 <button
                   onClick={() => handleOpenWhatsAppModal("INDIVIDUAL_MR")}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2.5 text-sm font-semibold shadow-md transition-all hover:scale-[1.02]"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 text-sm font-semibold shadow-sm transition-all"
                 >
                   <Send className="h-4 w-4" />
                   <span>Send My Daily Report</span>
@@ -852,7 +849,7 @@ export default function MultiAgentMrReportPage() {
                   href={whatsAppUrl || `https://wa.me/?text=${encodeURIComponent(whatsAppPreviewText)}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-950/60 hover:bg-emerald-900/80 text-emerald-300 px-3.5 py-2.5 text-sm font-semibold border border-emerald-500/40 transition-all hover:scale-[1.02]"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 px-3.5 py-2.5 text-sm font-semibold border border-emerald-200 transition-all"
                 >
                   <ExternalLink className="h-4 w-4" />
                   <span>WhatsApp Web</span>
@@ -863,7 +860,7 @@ export default function MultiAgentMrReportPage() {
             <button
               onClick={() => fetchReports(selectedPeriod, customStartDate, customEndDate)}
               disabled={loading || agentProgress.running}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600/80 hover:bg-indigo-600 text-white px-4 py-2.5 text-sm font-semibold transition-all border border-indigo-400/30 hover:scale-[1.02]"
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2.5 text-sm font-semibold transition-all shadow-sm"
             >
               <RefreshCw className={`h-4 w-4 ${loading || agentProgress.running ? "animate-spin" : ""}`} />
               <span>Re-Audit Council</span>
@@ -872,7 +869,7 @@ export default function MultiAgentMrReportPage() {
             <button
               onClick={downloadJson}
               disabled={!currentReport}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 px-3.5 py-2.5 text-sm font-medium transition-colors border border-slate-700"
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 px-3.5 py-2.5 text-sm font-medium transition-colors border border-slate-300"
               title="Download Granular JSON Dossier"
             >
               <Download className="h-4 w-4" />
@@ -881,18 +878,18 @@ export default function MultiAgentMrReportPage() {
         </div>
 
         {/* ── LIVE MULTI-AGENT PROGRESS STREAM SHELL ───────────────── */}
-        <div className="mt-6 pt-5 border-t border-indigo-800/40">
+        <div className="mt-6 pt-5 border-t border-slate-200">
           <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-2 mb-2.5 text-xs">
-            <div className="flex items-center gap-2 text-indigo-200 font-medium">
-              <Cpu className="h-4 w-4 text-indigo-400" />
+            <div className="flex items-center gap-2 text-indigo-700 font-medium">
+              <Cpu className="h-4 w-4 text-indigo-600" />
               <span>Agent Execution Pipeline Status:</span>
-              <span className="font-semibold text-white">
+              <span className="font-semibold text-slate-900">
                 {agentProgress.running
                   ? `Running Agent ${agentProgress.currentAgentIndex + 1}/8 (${AGENT_ORDER[agentProgress.currentAgentIndex]})`
                   : "All 8 Domain Agents Synchronized & Verified"}
               </span>
             </div>
-            <div className="text-slate-400 flex items-center gap-3">
+            <div className="text-slate-500 flex items-center gap-3">
               <span>Latency: ~45ms</span>
               <span>•</span>
               <span>Updated: {lastRefreshed || "Just now"}</span>
@@ -900,9 +897,9 @@ export default function MultiAgentMrReportPage() {
           </div>
 
           {/* Progress Bar */}
-          <div className="h-2 w-full bg-slate-800/80 rounded-full overflow-hidden border border-slate-700/50">
+          <div className="h-2 w-full bg-slate-200 rounded-full overflow-hidden">
             <div
-              className="h-full bg-gradient-to-r from-indigo-500 via-emerald-400 to-teal-300 transition-all duration-300 rounded-full"
+              className="h-full bg-gradient-to-r from-indigo-500 via-emerald-500 to-teal-500 transition-all duration-300 rounded-full"
               style={{ width: `${agentProgress.percent}%` }}
             />
           </div>
@@ -920,13 +917,13 @@ export default function MultiAgentMrReportPage() {
                   key={code}
                   className={`flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] transition-all ${
                     isCurrent
-                      ? "bg-indigo-500/30 text-indigo-200 border border-indigo-400 animate-pulse font-bold"
+                      ? "bg-indigo-50 text-indigo-800 border border-indigo-300 animate-pulse font-bold"
                       : isCompleted
-                      ? "bg-emerald-950/40 text-emerald-300 border border-emerald-800/50"
-                      : "bg-slate-800/40 text-slate-400 border border-slate-700/30"
+                      ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                      : "bg-slate-100 text-slate-600 border border-slate-200"
                   }`}
                 >
-                  <Icon className={`h-3 w-3 ${isCompleted ? "text-emerald-400" : isCurrent ? "text-indigo-300" : "text-slate-500"}`} />
+                  <Icon className={`h-3 w-3 ${isCompleted ? "text-emerald-600" : isCurrent ? "text-indigo-600" : "text-slate-400"}`} />
                   <span className="truncate">{shortName}</span>
                 </div>
               );
@@ -1192,10 +1189,10 @@ export default function MultiAgentMrReportPage() {
               </button>
             </div>
 
-            <div className="rounded-xl bg-slate-950 p-3.5 border border-slate-800 font-mono text-xs text-slate-200 whitespace-pre-wrap max-h-48 overflow-y-auto leading-relaxed shadow-inner">
+            <div className="rounded-xl bg-slate-50 p-3.5 border border-slate-200 font-mono text-xs text-slate-800 whitespace-pre-wrap max-h-48 overflow-y-auto leading-relaxed">
               {loadingWhatsAppPreview ? (
-                <div className="flex items-center justify-center p-4 text-slate-400 gap-2">
-                  <RefreshCw className="h-4 w-4 animate-spin text-emerald-400" />
+                <div className="flex items-center justify-center p-4 text-slate-500 gap-2">
+                  <RefreshCw className="h-4 w-4 animate-spin text-emerald-600" />
                   <span>Synthesizing Multi-Agent WhatsApp message...</span>
                 </div>
               ) : (
@@ -1242,7 +1239,7 @@ export default function MultiAgentMrReportPage() {
                 })()}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition hover:scale-[1.02]"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold border border-slate-300 transition"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
                 <span>Open in WhatsApp Web</span>
@@ -1436,7 +1433,7 @@ export default function MultiAgentMrReportPage() {
                 }
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition hover:scale-[1.02]"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold border border-slate-300 transition"
                 title="Open directly in WhatsApp Web"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
@@ -1785,13 +1782,13 @@ export default function MultiAgentMrReportPage() {
           <div className="space-y-6">
             {/* OUR vs PCD Split Cards */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="rounded-2xl bg-slate-900 text-white p-5 border border-slate-800">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300">Combined Booked / Invoiced</span>
-                <p className="text-2xl font-black font-mono mt-1">
+              <div className="rounded-2xl bg-white text-slate-900 p-5 border border-slate-200 shadow-sm">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Combined Booked / Invoiced</span>
+                <p className="text-2xl font-black font-mono mt-1 text-slate-900">
                   ₹{currentReport.commercialSummary.totalRevenuePtr.toLocaleString("en-IN")}
                 </p>
-                <p className="text-xs text-slate-300 mt-1">
-                  Invoiced: <b className="text-emerald-400">₹{(currentReport.commercialSummary.invoicedRevenuePtr ?? 0).toLocaleString("en-IN")}</b> ({currentReport.commercialSummary.invoicedOrdersCount ?? 0} inv) · {currentReport.commercialSummary.totalOrdersCount} orders
+                <p className="text-xs text-slate-600 mt-1">
+                  Invoiced: <b className="text-emerald-700">₹{(currentReport.commercialSummary.invoicedRevenuePtr ?? 0).toLocaleString("en-IN")}</b> ({currentReport.commercialSummary.invoicedOrdersCount ?? 0} inv) · {currentReport.commercialSummary.totalOrdersCount} orders
                 </p>
               </div>
               <div className="rounded-2xl bg-emerald-50 p-5 border border-emerald-200">
@@ -2211,7 +2208,7 @@ export default function MultiAgentMrReportPage() {
                     Multi-Agent WhatsApp Intelligence Dispatch
                   </h3>
                   {isAdmin ? (
-                    <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-400 border border-emerald-500/30">
+                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 border border-emerald-200">
                       ADMIN DISPATCH
                     </span>
                   ) : (
@@ -2302,12 +2299,12 @@ export default function MultiAgentMrReportPage() {
 
             {/* Target Explanation Banner */}
             {whatsAppTarget === "ALL_MRS_INDIVIDUALLY" && (
-              <div className="rounded-2xl bg-gradient-to-r from-emerald-950/40 to-indigo-950/40 p-4 border border-emerald-800/40 text-xs text-emerald-200 space-y-1">
-                <div className="flex items-center gap-2 font-bold text-emerald-300">
-                  <CheckCircle2 className="h-4 w-4" />
+              <div className="rounded-2xl bg-gradient-to-r from-emerald-50 to-indigo-50 p-4 border border-emerald-200 text-xs text-emerald-900 space-y-1">
+                <div className="flex items-center gap-2 font-bold text-emerald-800">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                   <span>Personalized Batch Dispatching Engine Active</span>
                 </div>
-                <p className="text-slate-300 text-[11px] leading-relaxed">
+                <p className="text-slate-700 text-[11px] leading-relaxed">
                   Every active Medical Representative ({reports.length} MRs) will receive their own personalized Daily
                   Audit Report directly on their registered WhatsApp number with today&apos;s Doctor calls, Chemist visits,
                   POB bookings, Secondary sales, Collections, Attendance timing, and Expenses claims.
@@ -2665,10 +2662,10 @@ export default function MultiAgentMrReportPage() {
                 </button>
               </div>
 
-              <div className="rounded-2xl bg-slate-950 p-4 border border-slate-800 font-mono text-xs text-slate-200 whitespace-pre-wrap max-h-64 overflow-y-auto leading-relaxed shadow-inner">
+              <div className="rounded-2xl bg-slate-50 p-4 border border-slate-200 font-mono text-xs text-slate-800 whitespace-pre-wrap max-h-64 overflow-y-auto leading-relaxed">
                 {loadingWhatsAppPreview ? (
-                  <div className="flex items-center justify-center p-8 text-slate-400 gap-2">
-                    <RefreshCw className="h-4 w-4 animate-spin" />
+                  <div className="flex items-center justify-center p-8 text-slate-500 gap-2">
+                    <RefreshCw className="h-4 w-4 animate-spin text-emerald-600" />
                     <span>Synthesizing custom WhatsApp report...</span>
                   </div>
                 ) : (
@@ -2710,10 +2707,10 @@ export default function MultiAgentMrReportPage() {
                           <span
                             className={`rounded px-1.5 py-0.2 text-[9px] font-black ${
                               ag.status === "ONLINE_PASS"
-                                ? "bg-emerald-500/20 text-emerald-400"
+                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                                 : ag.status === "ONLINE_ALERT" || ag.status === "ONLINE_FAIL"
-                                ? "bg-rose-500/20 text-rose-400"
-                                : "bg-amber-500/20 text-amber-400"
+                                ? "bg-rose-50 text-rose-700 border border-rose-200"
+                                : "bg-amber-50 text-amber-800 border border-amber-200"
                             }`}
                           >
                             {ag.score}%
@@ -2770,17 +2767,17 @@ export default function MultiAgentMrReportPage() {
                                 ₹{d.salesTodayPtr.toLocaleString("en-IN")}
                               </td>
                               <td className="p-3 text-center">
-                                <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 font-bold text-indigo-300 text-[10px]">
+                                <span className="rounded bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 font-bold text-indigo-700 text-[10px]">
                                   {d.overallGrade} ({d.councilScore})
                                 </span>
                               </td>
                               <td className="p-3 text-center">
                                 {d.sent ? (
-                                  <span className="inline-flex items-center gap-1 text-emerald-400 font-bold text-[11px]">
+                                  <span className="inline-flex items-center gap-1 text-emerald-700 font-bold text-[11px]">
                                     <CheckCircle2 className="h-3.5 w-3.5" /> SENT
                                   </span>
                                 ) : (
-                                  <span className="inline-flex items-center gap-1 text-amber-400 font-semibold text-[11px]">
+                                  <span className="inline-flex items-center gap-1 text-amber-700 font-semibold text-[11px]">
                                     <AlertTriangle className="h-3.5 w-3.5" /> FAILED
                                   </span>
                                 )}
@@ -2814,7 +2811,7 @@ export default function MultiAgentMrReportPage() {
                 href={whatsAppUrl || `https://wa.me/?text=${encodeURIComponent(whatsAppPreviewText)}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 px-5 py-3 text-sm font-semibold transition-all border border-slate-700"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-white hover:bg-slate-100 text-slate-700 px-5 py-3 text-sm font-semibold transition-all border border-slate-300"
               >
                 <ExternalLink className="h-4 w-4" />
                 <span>Open in WhatsApp Web</span>
@@ -2834,7 +2831,7 @@ export default function MultiAgentMrReportPage() {
                   </span>
                 </button>
               ) : (
-                <div className="inline-flex items-center gap-2 rounded-xl bg-slate-800 px-4 py-3 text-xs text-amber-300 border border-slate-700">
+                <div className="inline-flex items-center gap-2 rounded-xl bg-amber-50 px-4 py-3 text-xs text-amber-800 border border-amber-200 font-semibold">
                   <Lock className="h-4 w-4" />
                   <span>Admin Permission Required to Broadcast</span>
                 </div>

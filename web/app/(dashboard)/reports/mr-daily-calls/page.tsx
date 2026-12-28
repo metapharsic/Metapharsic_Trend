@@ -368,10 +368,10 @@ const TYPE_CONFIG: Record<
   GranularCallRow["entityType"],
   { label: string; icon: React.ElementType; color: string }
 > = {
-  DOCTOR: { label: "Doctor", icon: Stethoscope, color: "bg-blue-500/20 text-blue-300 border-blue-500/30" },
-  CHEMIST: { label: "Chemist", icon: Store, color: "bg-emerald-500/20 text-emerald-300 border-emerald-500/30" },
-  HOSPITAL: { label: "Hospital", icon: Building2, color: "bg-violet-500/20 text-violet-300 border-violet-500/30" },
-  OTHER: { label: "Other", icon: PhoneCall, color: "bg-gray-500/20 text-gray-300 border-gray-500/30" },
+  DOCTOR: { label: "Doctor", icon: Stethoscope, color: "bg-blue-50 text-blue-700 border-blue-200" },
+  CHEMIST: { label: "Chemist", icon: Store, color: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+  HOSPITAL: { label: "Hospital", icon: Building2, color: "bg-violet-50 text-violet-700 border-violet-200" },
+  OTHER: { label: "Other", icon: PhoneCall, color: "bg-slate-100 text-slate-700 border-slate-200" },
 };
 
 // ─── Agent Telemetry Status Panel Component ─────────────────────────────────────
@@ -386,27 +386,27 @@ function MultiAgentTelemetryPanel({
   if (!visible || !telemetry || telemetry.length === 0) return null;
 
   const statusBadge = (s: AgentTelemetry["status"]) => {
-    if (s === "ONLINE_PASS") return "bg-emerald-500/20 text-emerald-300 border-emerald-500/30";
-    if (s === "ONLINE_WARNING") return "bg-amber-500/20 text-amber-300 border-amber-500/30";
-    return "bg-red-500/20 text-red-300 border-red-500/30";
+    if (s === "ONLINE_PASS") return "bg-emerald-50 text-emerald-700 border-emerald-200";
+    if (s === "ONLINE_WARNING") return "bg-amber-50 text-amber-800 border-amber-200";
+    return "bg-rose-50 text-rose-700 border-rose-200";
   };
 
   const statusIcon = (s: AgentTelemetry["status"]) => {
-    if (s === "ONLINE_PASS") return <CheckCircle2 size={13} className="text-emerald-400" />;
-    if (s === "ONLINE_WARNING") return <AlertCircle size={13} className="text-amber-400" />;
-    return <AlertCircle size={13} className="text-red-400" />;
+    if (s === "ONLINE_PASS") return <CheckCircle2 size={13} className="text-emerald-600" />;
+    if (s === "ONLINE_WARNING") return <AlertCircle size={13} className="text-amber-600" />;
+    return <AlertCircle size={13} className="text-rose-600" />;
   };
 
   return (
-    <div className="bg-slate-900/90 border border-indigo-500/30 rounded-2xl p-5 backdrop-blur-md shadow-2xl space-y-4">
+    <div className="bg-white border border-indigo-200 rounded-2xl p-5 shadow-sm space-y-4">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
-          <span className="text-xs font-bold text-white uppercase tracking-wider">
+          <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+          <span className="text-xs font-bold text-slate-900 uppercase tracking-wider">
             Multi-Agent Council Telemetry &amp; Real-Time Diagnostics
           </span>
         </div>
-        <span className="text-[11px] text-indigo-300 bg-indigo-500/20 px-2.5 py-0.5 rounded-full font-mono border border-indigo-500/30">
+        <span className="text-[11px] text-indigo-700 bg-indigo-50 px-2.5 py-0.5 rounded-full font-mono border border-indigo-200">
           6 Domain Agents Active
         </span>
       </div>
@@ -415,15 +415,15 @@ function MultiAgentTelemetryPanel({
         {telemetry.map((agent) => (
           <div
             key={agent.id}
-            className="rounded-xl border border-white/10 bg-white/5 p-3.5 hover:border-indigo-400/40 transition-all space-y-2"
+            className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 hover:border-indigo-300 transition-all space-y-2"
           >
             <div className="flex items-start justify-between gap-2">
               <div>
-                <p className="text-xs font-bold text-white flex items-center gap-1.5">
-                  <Zap size={12} className="text-amber-400" />
+                <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                  <Zap size={12} className="text-amber-500" />
                   {agent.name}
                 </p>
-                <p className="text-[10px] text-indigo-200/70">{agent.domain}</p>
+                <p className="text-[10px] text-slate-500">{agent.domain}</p>
               </div>
               <span
                 className={`flex items-center gap-1 text-[10px] font-semibold border px-2 py-0.5 rounded-full uppercase tracking-wider ${statusBadge(
@@ -435,14 +435,14 @@ function MultiAgentTelemetryPanel({
               </span>
             </div>
 
-            <div className="flex items-center gap-3 text-[10px] font-mono text-slate-400 border-t border-white/5 pt-2">
-              <span>Latency: <strong className="text-indigo-300">{agent.latencyMs}ms</strong></span>
-              <span>Confidence: <strong className="text-emerald-300">{Math.round(agent.confidence * 100)}%</strong></span>
-              <span>Score: <strong className="text-white">{agent.score}/100</strong></span>
+            <div className="flex items-center gap-3 text-[10px] font-mono text-slate-600 border-t border-slate-200 pt-2">
+              <span>Latency: <strong className="text-indigo-700">{agent.latencyMs}ms</strong></span>
+              <span>Confidence: <strong className="text-emerald-700">{Math.round(agent.confidence * 100)}%</strong></span>
+              <span>Score: <strong className="text-slate-900">{agent.score}/100</strong></span>
             </div>
 
             {agent.findings.length > 0 && (
-              <p className="text-[11px] text-slate-300 leading-snug line-clamp-2 bg-black/20 p-2 rounded-lg border border-white/5">
+              <p className="text-[11px] text-slate-700 leading-snug line-clamp-2 bg-white p-2 rounded-lg border border-slate-200">
                 {agent.findings[0]}
               </p>
             )}
@@ -461,29 +461,29 @@ function CouncilSynthesisBanner({ council }: { council: CouncilSynthesis }) {
   const gradeColors: Record<CouncilSynthesis["overallGrade"], string> = {
     "A+": "from-emerald-600 to-teal-700 text-white border-emerald-400/50 shadow-emerald-500/20",
     A: "from-blue-600 to-indigo-700 text-white border-blue-400/50 shadow-blue-500/20",
-    B: "from-amber-600 to-orange-700 text-white border-amber-400/50 shadow-amber-500/20",
-    C: "from-orange-600 to-red-700 text-white border-orange-400/50 shadow-orange-500/20",
-    NEEDS_IMPROVEMENT: "from-red-700 to-rose-900 text-white border-red-400/50 shadow-red-500/20",
+    B: "from-amber-500 to-orange-600 text-white border-amber-400/50 shadow-amber-500/20",
+    C: "from-orange-500 to-red-600 text-white border-orange-400/50 shadow-orange-500/20",
+    NEEDS_IMPROVEMENT: "from-rose-600 to-red-700 text-white border-rose-400/50 shadow-rose-500/20",
   };
 
   return (
-    <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border border-indigo-500/30 rounded-2xl p-6 text-white shadow-xl space-y-5">
+    <div className="bg-gradient-to-r from-white via-indigo-50/70 to-emerald-50/50 border border-indigo-200 rounded-2xl p-6 text-slate-900 shadow-sm space-y-5">
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div className="flex items-center gap-4">
           <div
-            className={`w-16 h-16 rounded-2xl bg-gradient-to-br ${gradeColors[council.overallGrade]} border-2 flex flex-col items-center justify-center font-bold shadow-lg shrink-0`}
+            className={`w-16 h-16 rounded-2xl bg-gradient-to-br ${gradeColors[council.overallGrade]} border-2 flex flex-col items-center justify-center font-bold shadow-md shrink-0`}
           >
             <span className="text-2xl leading-none">{council.overallGrade}</span>
             <span className="text-[9px] uppercase tracking-wider opacity-90 mt-0.5">Grade</span>
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-lg font-bold tracking-tight">Council Executive Synthesis</h2>
-              <span className="text-xs bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 font-semibold px-2.5 py-0.5 rounded-full">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-lg font-bold tracking-tight text-slate-900">Council Executive Synthesis</h2>
+              <span className="text-xs bg-emerald-50 border border-emerald-200 text-emerald-700 font-semibold px-2.5 py-0.5 rounded-full">
                 Score: {council.councilScore}/100
               </span>
             </div>
-            <p className="text-sm text-indigo-200/80 mt-1 max-w-3xl leading-relaxed">
+            <p className="text-sm text-slate-600 mt-1 max-w-3xl leading-relaxed">
               {council.executiveSummary}
             </p>
           </div>
@@ -491,24 +491,24 @@ function CouncilSynthesisBanner({ council }: { council: CouncilSynthesis }) {
 
         <div className="flex items-center gap-2">
           <div className="text-right">
-            <p className="text-xs text-indigo-300/70 font-medium">Council Evaluated</p>
-            <p className="text-lg font-bold text-white">
+            <p className="text-xs text-slate-500 font-medium">Council Evaluated</p>
+            <p className="text-lg font-bold text-slate-900">
               {council.totalAgentsOnline} / {council.totalAgentsEvaluated} Agents
             </p>
           </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t border-white/10 pt-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t border-slate-200 pt-4">
         {/* Risk Factors */}
-        <div className="bg-white/5 rounded-xl p-3.5 border border-white/10 space-y-2">
-          <p className="text-xs font-bold text-amber-300 flex items-center gap-1.5 uppercase tracking-wider">
-            <AlertCircle size={14} /> Key Risk Factors &amp; Audits
+        <div className="bg-white rounded-xl p-3.5 border border-amber-200 space-y-2 shadow-xs">
+          <p className="text-xs font-bold text-amber-800 flex items-center gap-1.5 uppercase tracking-wider">
+            <AlertCircle size={14} className="text-amber-600" /> Key Risk Factors &amp; Audits
           </p>
-          <ul className="space-y-1 text-xs text-slate-300">
+          <ul className="space-y-1 text-xs text-slate-700">
             {council.keyRiskFactors.slice(0, 3).map((rf, idx) => (
               <li key={idx} className="flex items-start gap-1.5">
-                <span className="text-amber-400 shrink-0">•</span>
+                <span className="text-amber-600 shrink-0">•</span>
                 <span>{rf}</span>
               </li>
             ))}
@@ -516,14 +516,14 @@ function CouncilSynthesisBanner({ council }: { council: CouncilSynthesis }) {
         </div>
 
         {/* Strategic Action Items */}
-        <div className="bg-white/5 rounded-xl p-3.5 border border-white/10 space-y-2">
-          <p className="text-xs font-bold text-emerald-300 flex items-center gap-1.5 uppercase tracking-wider">
-            <CheckSquare size={14} /> Strategic Recommendations
+        <div className="bg-white rounded-xl p-3.5 border border-emerald-200 space-y-2 shadow-xs">
+          <p className="text-xs font-bold text-emerald-800 flex items-center gap-1.5 uppercase tracking-wider">
+            <CheckSquare size={14} className="text-emerald-600" /> Strategic Recommendations
           </p>
-          <ul className="space-y-1 text-xs text-slate-300">
+          <ul className="space-y-1 text-xs text-slate-700">
             {council.actionItems.slice(0, 3).map((ai, idx) => (
               <li key={idx} className="flex items-start gap-1.5">
-                <span className="text-emerald-400 shrink-0">✓</span>
+                <span className="text-emerald-600 shrink-0">✓</span>
                 <span>{ai}</span>
               </li>
             ))}
@@ -606,20 +606,20 @@ export default function MrDailyCallsReportPage() {
   return (
     <div className="space-y-6">
       {/* ── Header Card ── */}
-      <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 rounded-2xl p-6 text-white shadow-xl border border-white/10">
+      <div className="bg-white rounded-2xl p-6 text-slate-900 shadow-sm border border-slate-200">
         <div className="flex items-start justify-between gap-4 flex-wrap">
           <div className="flex items-center gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-indigo-500/20 border border-indigo-500/30 flex items-center justify-center shrink-0 shadow-inner">
-              <BarChart3 size={28} className="text-indigo-300" />
+            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-primary-600 to-emerald-700 text-white flex items-center justify-center shrink-0 shadow-md">
+              <BarChart3 size={28} />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-2xl font-bold tracking-tight">MR Daily Calls Analytics</h1>
-                <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h1 className="text-2xl font-bold tracking-tight text-slate-900">MR Daily Calls Analytics</h1>
+                <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider">
                   v1.2.0 Multi-Agent Engine
                 </span>
               </div>
-              <p className="text-indigo-300/70 text-sm mt-0.5">
+              <p className="text-slate-500 text-sm mt-0.5">
                 Comprehensive per-MR call telemetry, ISO timestamps with seconds, duration &amp; CQS scoring
               </p>
             </div>
@@ -628,29 +628,29 @@ export default function MrDailyCallsReportPage() {
           <div className="flex items-center gap-2 flex-wrap">
             <Link
               href={`/mr/reports/council?period=daily&startDate=${startDate}&endDate=${endDate}`}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition-all shadow-md"
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all shadow-sm"
             >
-              <MessageCircle size={14} className="text-slate-950" />
+              <MessageCircle size={14} />
               Daily Council Dispatch &amp; WhatsApp
             </Link>
             <Link
               href="/reports"
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 border border-white/20 text-xs font-semibold hover:bg-white/20 transition-all shadow-sm"
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-100 transition-all shadow-xs"
             >
-              <BarChart3 size={13} className="text-indigo-300" />
+              <BarChart3 size={13} className="text-primary-600" />
               Executive BI
             </Link>
             <button
               onClick={() => setShowAgentPanel((p) => !p)}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 border border-white/20 text-xs font-semibold hover:bg-white/20 transition-all shadow-sm"
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-semibold hover:bg-indigo-100 transition-all shadow-xs"
             >
-              <Sparkles size={13} className="text-amber-400 animate-pulse" />
+              <Sparkles size={13} className="text-amber-500" />
               Agent Telemetry ({data?.council?.agentTelemetry?.length ?? 6})
             </button>
             {data && (
               <button
                 onClick={() => exportProfessionalExcel(filteredMrs, startDate, endDate)}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-all shadow-md hover:scale-[1.02]"
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-xs font-bold transition-all shadow-sm"
                 title="Download formatted Excel (.xlsx) report with Executive Dashboard and Potential Customer Highlights"
               >
                 <Download size={14} />
@@ -661,64 +661,64 @@ export default function MrDailyCallsReportPage() {
         </div>
 
         {/* Filter Controls */}
-        <div className="mt-5 pt-4 border-t border-white/10 flex flex-wrap gap-3 items-center justify-between">
+        <div className="mt-5 pt-4 border-t border-slate-200 flex flex-wrap gap-3 items-center justify-between">
           <div className="flex items-center gap-2 flex-wrap">
             {/* Quick Presets */}
-            <div className="flex items-center bg-white/10 border border-white/15 rounded-xl p-1 gap-1">
+            <div className="flex items-center bg-slate-100 border border-slate-200 rounded-xl p-1 gap-1">
               <button
                 onClick={() => setPreset("today")}
-                className="px-2.5 py-1 rounded-lg text-xs font-medium hover:bg-white/10 transition-colors"
+                className="px-2.5 py-1 rounded-lg text-xs font-medium text-slate-700 hover:bg-white hover:text-slate-900 transition-colors"
               >
                 Today
               </button>
               <button
                 onClick={() => setPreset("7d")}
-                className="px-2.5 py-1 rounded-lg text-xs font-medium hover:bg-white/10 transition-colors"
+                className="px-2.5 py-1 rounded-lg text-xs font-medium text-slate-700 hover:bg-white hover:text-slate-900 transition-colors"
               >
                 Last 7 Days
               </button>
               <button
                 onClick={() => setPreset("30d")}
-                className="px-2.5 py-1 rounded-lg text-xs font-medium hover:bg-white/10 transition-colors"
+                className="px-2.5 py-1 rounded-lg text-xs font-medium text-slate-700 hover:bg-white hover:text-slate-900 transition-colors"
               >
                 Last 30 Days
               </button>
               <button
                 onClick={() => setPreset("month")}
-                className="px-2.5 py-1 rounded-lg text-xs font-medium hover:bg-white/10 transition-colors"
+                className="px-2.5 py-1 rounded-lg text-xs font-medium text-slate-700 hover:bg-white hover:text-slate-900 transition-colors"
               >
                 This Month
               </button>
             </div>
 
             {/* Date Inputs */}
-            <div className="flex items-center gap-2 bg-white/10 border border-white/20 rounded-xl px-3 py-1.5">
-              <Calendar size={14} className="text-indigo-300 shrink-0" />
+            <div className="flex items-center gap-2 bg-slate-50 border border-slate-300 rounded-xl px-3 py-1.5">
+              <Calendar size={14} className="text-primary-600 shrink-0" />
               <input
                 type="date"
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
-                className="bg-transparent text-xs text-white outline-none w-28 font-mono"
+                className="bg-transparent text-xs text-slate-800 outline-none w-28 font-mono"
               />
-              <span className="text-white/40 text-xs">→</span>
+              <span className="text-slate-400 text-xs">→</span>
               <input
                 type="date"
                 value={endDate}
                 onChange={(e) => setEndDate(e.target.value)}
-                className="bg-transparent text-xs text-white outline-none w-28 font-mono"
+                className="bg-transparent text-xs text-slate-800 outline-none w-28 font-mono"
               />
             </div>
 
             {/* MR Selector dropdown */}
             {data && data.allMrs.length > 0 && (
-              <div className="flex items-center gap-2 bg-white/10 border border-white/20 rounded-xl px-2 py-1">
-                <User size={14} className="text-indigo-300 shrink-0 ml-1" />
+              <div className="flex items-center gap-2 bg-slate-50 border border-slate-300 rounded-xl px-2 py-1">
+                <User size={14} className="text-primary-600 shrink-0 ml-1" />
                 <SearchableSelect
                   value={selectedMr}
                   onChange={(e) => setSelectedMr(e.target.value)}
                   placeholder="All Representative MRs"
                   searchPlaceholder="Search MR..."
-                  buttonClassName="bg-transparent border-0 shadow-none text-white text-xs px-2 py-0.5"
+                  buttonClassName="bg-transparent border-0 shadow-none text-slate-800 text-xs px-2 py-0.5"
                   className="w-auto min-w-[200px]"
                   allowClear
                 >
@@ -733,18 +733,18 @@ export default function MrDailyCallsReportPage() {
             )}
 
             {/* Instant 2-letter search input */}
-            <div className="flex items-center gap-2 bg-white/10 border border-white/20 rounded-xl px-3 py-1.5 focus-within:border-indigo-400 transition-colors">
-              <Search size={14} className="text-indigo-300 shrink-0" />
+            <div className="flex items-center gap-2 bg-slate-50 border border-slate-300 rounded-xl px-3 py-1.5 focus-within:border-primary-500 transition-colors">
+              <Search size={14} className="text-slate-400 shrink-0" />
               <input
                 ref={searchRef}
                 type="text"
                 placeholder="Search MR name..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="bg-transparent text-xs text-white placeholder:text-white/30 outline-none w-36"
+                className="bg-transparent text-xs text-slate-900 placeholder:text-slate-400 outline-none w-36"
               />
               {search.length === 1 && (
-                <span className="text-[10px] text-amber-400 font-semibold">1 more...</span>
+                <span className="text-[10px] text-amber-600 font-semibold">1 more...</span>
               )}
             </div>
           </div>
@@ -752,7 +752,7 @@ export default function MrDailyCallsReportPage() {
           <button
             onClick={fetchReport}
             disabled={loading}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-xs font-bold transition-all shadow-md"
+            className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary-600 hover:bg-primary-700 disabled:opacity-50 text-white text-xs font-bold transition-all shadow-sm"
           >
             {loading ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
             Run Analysis

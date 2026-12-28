@@ -600,22 +600,22 @@ export default function MrReportsPage() {
   return (
     <div className="space-y-6">
       {/* ── TOP HERO HEADER & CONTROLS ───────────────────────────────── */}
-      <div className="rounded-3xl bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 p-6 md:p-8 text-white shadow-xl border border-indigo-900/50">
+      <div className="rounded-2xl bg-white p-6 md:p-7 text-slate-900 shadow-sm border border-slate-200">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1.5">
             {showAuditSuiteTelemetry && (
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/20 text-indigo-300 text-xs font-semibold border border-indigo-500/30">
-                <Cpu className="h-3.5 w-3.5 text-indigo-400" />
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 text-xs font-semibold border border-indigo-200">
+                <Cpu className="h-3.5 w-3.5 text-indigo-600" />
                 <span>Multi-Agent Field Force Intelligence &amp; DCR Audit Suite</span>
               </div>
             )}
-            <h1 className="text-2xl md:text-3xl font-black tracking-tight text-white flex items-center gap-2.5">
+            <h1 className="text-2xl md:text-3xl font-black tracking-tight text-slate-900 flex flex-wrap items-center gap-2.5">
               <span>{isMR ? "My Customer Call Reports & Deal Closures" : "All MRs — Call Reports & Deal Closures"}</span>
-              <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-bold uppercase tracking-wider">
+              <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold uppercase tracking-wider">
                 Live Field Sync
               </span>
             </h1>
-            <p className="text-xs md:text-sm text-slate-300 max-w-3xl leading-relaxed">
+            <p className="text-xs md:text-sm text-slate-600 max-w-3xl leading-relaxed">
               Exhaustive field detailing audit, MR visit comments, CQS scores, and deal closure intelligence guiding top priority follow-ups.
             </p>
           </div>
@@ -625,12 +625,12 @@ export default function MrReportsPage() {
               <button
                 type="button"
                 onClick={() => setShowAuditSuiteTelemetry((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-200 px-3.5 py-2.5 text-xs font-semibold border border-slate-700 transition"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 px-3.5 py-2.5 text-xs font-semibold border border-slate-300 transition"
                 title="Toggle Multi-Agent Field Force Intelligence & DCR Audit Suite Telemetry"
               >
-                <Cpu className="h-3.5 w-3.5 text-indigo-400" />
+                <Cpu className="h-3.5 w-3.5 text-indigo-600" />
                 <span>{showAuditSuiteTelemetry ? "Hide Audit Suite" : "Audit Suite"}</span>
-                <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-indigo-500/30 text-indigo-200 border border-indigo-500/40">
+                <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-indigo-100 text-indigo-700 border border-indigo-200">
                   {report.multiAgentEvaluation.overallGrade}
                 </span>
               </button>
@@ -639,16 +639,16 @@ export default function MrReportsPage() {
             <button
               onClick={fetchReport}
               disabled={loading}
-              className="inline-flex items-center gap-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-200 px-3.5 py-2.5 text-xs font-semibold border border-slate-700 transition"
+              className="inline-flex items-center gap-2 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 px-3.5 py-2.5 text-xs font-semibold border border-slate-300 transition"
               title="Refresh Live Data"
             >
-              <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin text-indigo-400" : ""}`} />
+              <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin text-primary-600" : ""}`} />
               <span>Refresh</span>
             </button>
 
             <Link
               href="/reports/mr-daily-calls"
-              className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white px-3.5 py-2.5 text-xs font-semibold transition border border-indigo-400/30 hover:scale-[1.02]"
+              className="inline-flex items-center gap-2 rounded-xl bg-primary-600 hover:bg-primary-700 text-white px-3.5 py-2.5 text-xs font-semibold transition shadow-sm"
               title="Open Executive MR Daily Calls Analytics"
             >
               <BarChart3 className="h-4 w-4" />
@@ -657,7 +657,7 @@ export default function MrReportsPage() {
 
             <button
               onClick={handleDownloadDetailedDashboard}
-              className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-2.5 text-xs font-bold border border-emerald-400/40 transition shadow-md hover:scale-[1.02]"
+              className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2.5 text-xs font-bold transition shadow-sm"
               title="Download Full Report with Executive Dashboard to Excel / CSV"
             >
               <Download className="h-4 w-4" />
@@ -668,27 +668,27 @@ export default function MrReportsPage() {
 
         {/* Multi-Agent Council Aggregate Score Ribbon (Hidden by default, toggleable on demand) */}
         {showAuditSuiteTelemetry && report?.multiAgentEvaluation && (
-          <div className="mt-6 pt-5 border-t border-indigo-800/40 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+          <div className="mt-6 pt-5 border-t border-slate-200 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <div
-                className={`px-3 py-1.5 rounded-xl font-black text-sm border shadow-sm ${
+                className={`px-3 py-1.5 rounded-xl font-black text-sm border shadow-xs ${
                   report.multiAgentEvaluation.overallGrade === "A+"
-                    ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                     : report.multiAgentEvaluation.overallGrade === "A"
-                    ? "bg-indigo-500/20 text-indigo-300 border-indigo-500/40"
-                    : "bg-amber-500/20 text-amber-300 border-amber-500/40"
+                    ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                    : "bg-amber-50 text-amber-800 border-amber-200"
                 }`}
               >
                 Grade {report.multiAgentEvaluation.overallGrade} ({report.multiAgentEvaluation.councilScore}/100)
               </div>
-              <div className="text-xs text-slate-300">
-                <span className="font-semibold text-white">Multi-Agent Verdict: </span>
+              <div className="text-xs text-slate-600">
+                <span className="font-semibold text-slate-900">Multi-Agent Verdict: </span>
                 <span>{report.multiAgentEvaluation.findings[0] || "All logged customer visits audited."}</span>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 text-xs text-indigo-200">
-              <ShieldCheck className="h-4 w-4 text-emerald-400" />
+            <div className="flex items-center gap-2 text-xs text-slate-600">
+              <ShieldCheck className="h-4 w-4 text-emerald-600" />
               <span>Verified with COMMENT_MINING_AGENT &amp; DEAL_CLOSURE_COUNCIL</span>
             </div>
           </div>
@@ -1406,10 +1406,10 @@ export default function MrReportsPage() {
 
               {/* ── MULTI-AGENT TELEMETRY STATUS BAR ────────────────────── */}
               {report.dealClosureSummary?.agentTelemetry && (
-                <div className="rounded-2xl bg-slate-900 p-4 text-white border border-slate-800 shadow-sm flex flex-col md:flex-row items-center justify-between gap-3">
+                <div className="rounded-2xl bg-slate-50 p-4 text-slate-900 border border-slate-200 shadow-xs flex flex-col md:flex-row items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5">
-                    <Cpu className="h-4 w-4 text-emerald-400 animate-pulse" />
-                    <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                    <Cpu className="h-4 w-4 text-primary-600" />
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
                       Multi-Agent Parallel Engine Telemetry:
                     </span>
                   </div>
@@ -1417,11 +1417,11 @@ export default function MrReportsPage() {
                     {report.dealClosureSummary.agentTelemetry.map((ag) => (
                       <div
                         key={ag.agentId}
-                        className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800/80 border border-slate-700/60 text-[10px]"
+                        className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-[10px]"
                       >
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                        <span className="font-bold text-slate-200">{ag.agentName}:</span>
-                        <span className="text-slate-400 font-mono">{ag.latencyMs}ms</span>
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                        <span className="font-bold text-slate-800">{ag.agentName}:</span>
+                        <span className="text-slate-500 font-mono">{ag.latencyMs}ms</span>
                       </div>
                     ))}
                   </div>

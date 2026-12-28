@@ -124,6 +124,220 @@ function haversineDistanceMeters(lat1: number, lon1: number, lat2: number, lon2:
  * BI Enterprise Reports library — Pharmaceutical standard multi-category intelligence.
  */
 const REPORTS = {
+  "individual-person-report": {
+    category: "Activity & Field Force",
+    title: "Individual Person Performance & Activity Report",
+    description: "Complete per-person dossier: sales, target achievement, collections, doctor/chemist calls, expenses, attendance, GPS audit, training & itemized activity ledger.",
+    run: async (territoryIds: string[] | null, dateRange: { startDate: Date; endDate?: Date }, employeeId?: string) => {
+      const dateCond = { gte: dateRange.startDate, ...(dateRange.endDate ? { lt: dateRange.endDate } : {}) };
+      const employees = await db.employee.findMany({
+        where: {
+          user: { isActive: true },
+          ...(employeeId ? { id: employeeId } : {}),
+          ...(territoryIds ? territoryMembershipFilter(territoryIds) : {}),
+        },
+        include: {
+          user: { select: { id: true, email: true, role: true } },
+          territories: { select: { id: true, name: true } },
+          assignedTerritories: { select: { id: true, name: true } },
+          targets: {
+            where: {
+              startDate: { lte: dateRange.endDate ?? new Date() },
+              endDate: { gte: dateRange.startDate },
+            },
+            select: { value: true },
+          },
+          orders: {
+            where: { createdAt: dateCond, status: { not: OrderStatus.CANCELLED } },
+            include: {
+              items: { include: { product: true } },
+              chemist: { select: { name: true } },
+              doctor: { select: { fullName: true } },
+            },
+          },
+          visits: {
+            where: { createdAt: dateCond },
+            include: {
+              doctor: { select: { fullName: true } },
+              chemist: { select: { name: true } },
+              hospital: { select: { name: true } },
+            },
+          },
+          collections: {
+            where: { createdAt: dateCond },
+            include: { chemist: { select: { name: true } } },
+          },
+          expenses: {
+            where: { createdAt: dateCond },
+          },
+          attendances: {
+            where: { date: dateCond },
+            select: { status: true },
+          },
+          locationLogs: {
+            where: { recordedAt: dateCond, isMocked: true },
+            select: { id: true },
+          },
+          enrollments: {
+            select: { completed: true, quizScore: true },
+          },
+        },
+      });
+
+      if (employeeId && employees.length === 1) {
+        const emp = employees[0];
+        const rows: any[] = [];
+        for (const o of emp.orders) {
+          const line = profitFor(o.items);
+          rows.push({
+            loggedAt: o.createdAt.toISOString().slice(0, 16).replace("T", " "),
+            activityType: "ORDER",
+            entity: o.chemist?.name || o.doctor?.fullName || "Direct Order",
+            details: `${o.items.length} item(s) • Profit ₹${line.profitAmount.toLocaleString("en-IN")}`,
+            amount: line.revenue,
+            status: o.status,
+          });
+        }
+        for (const v of emp.visits) {
+          rows.push({
+            loggedAt: v.createdAt.toISOString().slice(0, 16).replace("T", " "),
+            activityType: v.doctor ? "DOCTOR_CALL" : v.chemist ? "CHEMIST_CALL" : "HOSPITAL_CALL",
+            entity: v.doctor?.fullName || v.chemist?.name || v.hospital?.name || "Field Stop",
+            details: v.purpose || v.feedback || "Visit logged",
+            amount: 0,
+            status: "COMPLETED",
+          });
+        }
+        for (const c of emp.collections) {
+          rows.push({
+            loggedAt: c.createdAt.toISOString().slice(0, 16).replace("T", " "),
+            activityType: "COLLECTION",
+            entity: c.chemist?.name || "Chemist",
+            details: c.refNumber ? `Ref: ${c.refNumber}` : "Payment collected",
+            amount: round2(Number(c.amount || 0)),
+            status: "COLLECTED",
+          });
+        }
+        for (const e of emp.expenses) {
+          rows.push({
+            loggedAt: e.createdAt.toISOString().slice(0, 16).replace("T", " "),
+            activityType: "EXPENSE",
+            entity: e.category,
+            details: e.description || "Expense claim",
+            amount: round2(Number(e.amount || 0)),
+            status: e.status,
+          });
+        }
+        return rows.sort((a, b) => String(b.loggedAt).localeCompare(String(a.loggedAt)));
+      }
+
+      return employees
+        .map((emp) => {
+          const allLines = emp.orders.flatMap((o) => o.items);
+          const totals = profitFor(allLines);
+          const targetVal = round2(emp.targets.reduce((s, t) => s + Number(t.value || 0), 0));
+          const collectionsVal = round2(emp.collections.reduce((s, c) => s + Number(c.amount || 0), 0));
+          const approvedExp = round2(
+            emp.expenses.filter((e) => e.status === ExpenseStatus.APPROVED).reduce((s, e) => s + Number(e.amount || 0), 0)
+          );
+          const netProfit = round2(totals.profitAmount - approvedExp);
+          const doctorCalls = emp.visits.filter((v) => v.doctor !== null).length;
+          const chemistCalls = emp.visits.filter((v) => v.chemist !== null).length;
+          const daysPresent = emp.attendances.filter((a) => a.status === "PRESENT").length;
+          const coursesCompleted = emp.enrollments.filter((e) => e.completed).length;
+
+          return {
+            employeeId: emp.id,
+            mrName: `${emp.firstName} ${emp.lastName}`,
+            role: emp.user.role,
+            territory: mergeEmployeeTerritories(emp)[0]?.name || "Unassigned",
+            target: targetVal,
+            salesValue: totals.revenue,
+            achievementPercent: targetVal > 0 ? round2((totals.revenue / targetVal) * 100) : 0,
+            totalOrders: emp.orders.length,
+            collectionsRealized: collectionsVal,
+            approvedExpenses: approvedExp,
+            netProfit,
+            doctorCalls,
+            chemistCalls,
+            totalCalls: emp.visits.length,
+            daysPresent,
+            mockedGpsLogs: emp.locationLogs.length,
+            coursesCompleted,
+          };
+        })
+        .sort((a, b) => b.salesValue - a.salesValue || b.totalCalls - a.totalCalls);
+    },
+    summary: async (territoryIds: string[] | null, dateRange: { startDate: Date; endDate?: Date }, employeeId?: string) => {
+      if (!employeeId) return undefined;
+      const dateCond = { gte: dateRange.startDate, ...(dateRange.endDate ? { lt: dateRange.endDate } : {}) };
+      const emp = await db.employee.findUnique({
+        where: { id: employeeId },
+        include: {
+          user: { select: { email: true, role: true } },
+          territories: { select: { id: true, name: true } },
+          assignedTerritories: { select: { id: true, name: true } },
+          targets: {
+            where: {
+              startDate: { lte: dateRange.endDate ?? new Date() },
+              endDate: { gte: dateRange.startDate },
+            },
+            select: { value: true },
+          },
+          orders: {
+            where: { createdAt: dateCond, status: { not: OrderStatus.CANCELLED } },
+            include: { items: { include: { product: true } } },
+          },
+          visits: { where: { createdAt: dateCond }, select: { doctorId: true, chemistId: true, hospitalId: true } },
+          collections: { where: { createdAt: dateCond }, select: { amount: true } },
+          expenses: { where: { createdAt: dateCond }, select: { amount: true, status: true } },
+          attendances: { where: { date: dateCond }, select: { status: true } },
+          locationLogs: { where: { recordedAt: dateCond, isMocked: true }, select: { id: true } },
+          enrollments: { select: { completed: true, quizScore: true } },
+        },
+      });
+      if (!emp) return undefined;
+      const allowed = !territoryIds || mergeEmployeeTerritories(emp).some((t) => territoryIds.includes(t.id));
+      if (!allowed) return undefined;
+      const totals = profitFor(emp.orders.flatMap((o) => o.items));
+      const target = round2(emp.targets.reduce((s, t) => s + Number(t.value || 0), 0));
+      const collections = round2(emp.collections.reduce((s, c) => s + Number(c.amount || 0), 0));
+      const approvedExpenses = round2(
+        emp.expenses.filter((e) => e.status === ExpenseStatus.APPROVED).reduce((s, e) => s + Number(e.amount || 0), 0)
+      );
+      const quizScores = emp.enrollments.filter((e) => e.quizScore !== null).map((e) => Number(e.quizScore));
+      return {
+        person: {
+          id: emp.id,
+          name: `${emp.firstName} ${emp.lastName}`,
+          email: emp.user.email,
+          phone: emp.phone,
+          role: emp.user.role,
+          territories: mergeEmployeeTerritories(emp).map((t) => t.name),
+        },
+        kpis: {
+          target,
+          salesValue: totals.revenue,
+          achievementPercent: target > 0 ? round2((totals.revenue / target) * 100) : 0,
+          grossProfit: totals.profitAmount,
+          approvedExpenses,
+          netProfit: round2(totals.profitAmount - approvedExpenses),
+          collectionsRealized: collections,
+          ordersCount: emp.orders.length,
+          doctorCalls: emp.visits.filter((v) => v.doctorId !== null).length,
+          chemistCalls: emp.visits.filter((v) => v.chemistId !== null).length,
+          hospitalCalls: emp.visits.filter((v) => v.hospitalId !== null).length,
+          totalCalls: emp.visits.length,
+          daysPresent: emp.attendances.filter((a) => a.status === "PRESENT").length,
+          mockedGpsLogs: emp.locationLogs.length,
+          coursesEnrolled: emp.enrollments.length,
+          coursesCompleted: emp.enrollments.filter((e) => e.completed).length,
+          avgQuizScore: quizScores.length > 0 ? Math.round(quizScores.reduce((a, b) => a + b, 0) / quizScores.length) : null,
+        },
+      };
+    },
+  },
+
   "molecule-sales-summary": {
     category: "Sales & Commercial",
     title: "Molecule-wise Sales & Clinical Velocity",
@@ -1541,9 +1755,27 @@ async function handleReports(req: AuthedRequest) {
     const timeframe = searchParams.get("timeframe");
     const startDateParam = searchParams.get("startDate");
     const endDateParam = searchParams.get("endDate");
+    const employeeIdParam = searchParams.get("employeeId") || undefined;
 
     if (!key) {
       const isAdminReq = req.user.role === Role.ADMIN;
+      const scopeIds = await getScopeTerritoryIds(req);
+      const peopleList = await db.employee.findMany({
+        where: {
+          user: { isActive: true },
+          ...(scopeIds ? territoryMembershipFilter(scopeIds) : {}),
+        },
+        select: {
+          id: true,
+          firstName: true,
+          lastName: true,
+          phone: true,
+          user: { select: { role: true, email: true } },
+          territories: { select: { id: true, name: true } },
+          assignedTerritories: { select: { id: true, name: true } },
+        },
+        orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
+      });
       return ok({
         reports: Object.entries(REPORTS)
           .filter(([, r]) => isAdminReq || r.category !== "PCD Franchise")
@@ -1553,6 +1785,14 @@ async function handleReports(req: AuthedRequest) {
             title: r.title,
             description: r.description,
           })),
+        people: peopleList.map((e) => ({
+          id: e.id,
+          name: `${e.firstName} ${e.lastName}`,
+          role: e.user.role,
+          email: e.user.email,
+          phone: e.phone,
+          territory: mergeEmployeeTerritories(e)[0]?.name || "Unassigned",
+        })),
       });
     }
 
@@ -1565,9 +1805,9 @@ async function handleReports(req: AuthedRequest) {
     const territoryIds = await getScopeTerritoryIds(req);
     const dateRange = getReportDateRange(timeframe, startDateParam, endDateParam);
 
-    const run = report.run as (territoryIds: string[] | null, dateRange: { startDate: Date; endDate?: Date }) => Promise<any[]>;
-    const rows = await run(territoryIds, dateRange);
-    const summary = "summary" in report ? await (report as any).summary(territoryIds, dateRange) : undefined;
+    const run = report.run as (territoryIds: string[] | null, dateRange: { startDate: Date; endDate?: Date }, employeeId?: string) => Promise<any[]>;
+    const rows = await run(territoryIds, dateRange, employeeIdParam);
+    const summary = "summary" in report ? await (report as any).summary(territoryIds, dateRange, employeeIdParam) : undefined;
 
     return ok({
       id: key,
