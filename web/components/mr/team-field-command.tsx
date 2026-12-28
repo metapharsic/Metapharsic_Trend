@@ -40,6 +40,7 @@ import {
   downloadTeamCommandReport,
   TeamCommandReportModal,
 } from "@/components/mr/team-command-report-modal";
+import { MrFieldExportModal } from "@/components/mr/mr-field-export-modal";
 import { TeamRepInspectDrawer } from "@/components/mr/team-rep-inspect-drawer";
 
 export interface TeamFallbackRep {
@@ -149,6 +150,7 @@ export function TeamFieldCommand({
   const [quickDownloading, setQuickDownloading] = useState(false);
   const [quickError, setQuickError] = useState<string | null>(null);
   const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [salesExportOpen, setSalesExportOpen] = useState(false);
   const [singleRepExportId, setSingleRepExportId] = useState<string | null>(null);
   const [inspectRep, setInspectRep] = useState<TeamCommandRow | null>(null);
   const downloadMenuRef = useRef<HTMLDivElement>(null);
@@ -447,6 +449,18 @@ export function TeamFieldCommand({
 
                 {!summaryOnly && (
                   <>
+                    <button
+                      type="button"
+                      onClick={() => setSalesExportOpen(true)}
+                      className="bg-teal-500 hover:bg-teal-400 text-slate-950 rounded-xl px-3.5 py-2 text-xs font-bold shadow-lg shadow-teal-500/20 transition flex items-center gap-1.5 cursor-pointer"
+                      title="Download Our Medicines / PCD / Both / Complete Report (No Profit or Purchase)"
+                    >
+                      <FileSpreadsheet size={13} />
+                      {selectedIds.length > 0
+                        ? `Sales / PCD Export (${selectedIds.length})`
+                        : "Sales / PCD Export"}
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => {
@@ -1389,6 +1403,17 @@ export function TeamFieldCommand({
         search={search}
         sortBy={sortBy}
         sortDir={sortDir}
+      />
+
+      <MrFieldExportModal
+        open={salesExportOpen}
+        onClose={() => setSalesExportOpen(false)}
+        employeeIds={selectedIds.length > 0 ? selectedIds : undefined}
+        subjectLabel={
+          selectedIds.length > 0
+            ? `${selectedIds.length} Selected MR(s) — Our / PCD / Complete (No Profit/Purchase)`
+            : `All Active MRs (${effectiveRows.length}) — Our / PCD / Complete (No Profit/Purchase)`
+        }
       />
     </div>
   );

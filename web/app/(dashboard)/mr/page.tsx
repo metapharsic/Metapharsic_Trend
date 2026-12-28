@@ -44,6 +44,7 @@ import {
 import { apiClient } from "@/lib/api-client";
 import { VisitDetailModal } from "@/components/mr/visit-detail-modal";
 import { RaiseClaimModal } from "@/components/mr/claim-modal";
+import { MrFieldExportModal } from "@/components/mr/mr-field-export-modal";
 import { TeamFieldCommand } from "@/components/mr/team-field-command";
 import type {
   PeriodBounds,
@@ -91,13 +92,33 @@ interface MrDashboard {
     unplanned: number;
     list: CompletedVisitItem[];
   };
-  salesToday: { amount: number };
+  salesToday: {
+    amount: number;
+    company?: number;
+    pcd?: number;
+    ordersCount?: number;
+  };
+  salesSummary?: {
+    month: number;
+    monthCompany: number;
+    monthPcd: number;
+    monthOrders: number;
+    allTime: number;
+    allTimeCompany: number;
+    allTimePcd: number;
+    allTimeOrders: number;
+    invoicedAllTime: number;
+  };
   collection: {
     amount: number;
     today: number;
     week: number;
     month: number;
+    allTime?: number;
+    receiptsCount?: number;
     outstanding: number;
+    overCollected?: number;
+    territoryOutstanding?: number;
   };
   samplesDistributed: { units: number };
   doctorCoverage: { visited: number; total: number; percent: number };
@@ -240,6 +261,7 @@ export default function MrDashboardPage() {
   const [lastRefresh, setLastRefresh] = useState<Date | null>(null);
   const [openVisitId, setOpenVisitId] = useState<string | null>(null);
   const [showClaimModal, setShowClaimModal] = useState(false);
+  const [showExportModal, setShowExportModal] = useState(false);
   const [team, setTeam] = useState<TeamCommandRow[]>([]);
   const [teamSummary, setTeamSummary] = useState<TeamCommandSummary | null>(null);
   const [teamPeriod, setTeamPeriod] = useState<PeriodBounds | null>(null);
@@ -692,6 +714,15 @@ export default function MrDashboardPage() {
                 )}
 
                 <button
+                  onClick={() => setShowExportModal(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 text-xs font-bold rounded-xl transition-colors"
+                  title="Download Sales / PCD / Complete Report (No Profit or Purchase)"
+                >
+                  <FileText size={13} />
+                  Download Report
+                </button>
+
+                <button
                   onClick={fetchData}
                   disabled={loading}
                   className="p-2 bg-white/10 hover:bg-white/20 border border-white/15 rounded-xl transition-colors disabled:opacity-50"
@@ -1007,8 +1038,20 @@ export default function MrDashboardPage() {
           value={currency(data.salesToday.amount)}
           full={currencyFull(data.salesToday.amount)}
           accent="emerald"
-          sub={data.salesToday.amount > 0 ? "Secondary POB orders" : "No orders booked yet"}
-          badge={data.salesToday.amount > 0 ? "Active" : undefined}
+          sub={
+            data.salesSummary
+              ? `Month ${currency(data.salesSummary.month)} · Total ${currency(data.salesSummary.allTime)}`
+              : data.salesToday.amount > 0
+              ? "Secondary POB orders (Incl. GST)"
+              : "No orders booked yet"
+          }
+          badge={
+            data.salesSummary && data.salesSummary.allTimePcd > 0
+              ? `Our ${currency(data.salesSummary.allTimeCompany)} · PCD ${currency(data.salesSummary.allTimePcd)}`
+              : data.salesToday.amount > 0
+              ? "Active"
+              : undefined
+          }
         />
         <MetricCard
           icon={Wallet}
@@ -1016,7 +1059,7 @@ export default function MrDashboardPage() {
           value={currency(data.collection.today)}
           full={currencyFull(data.collection.today)}
           accent="teal"
-          sub={`Week ${currency(data.collection.week)} · Month ${currency(data.collection.month)}`}
+          sub={`Week ${currency(data.collection.week)} · Month ${currency(data.collection.month)}${data.collection.allTime !== undefined ? ` · All ${currency(data.collection.allTime)}` : ""}`}
         />
         <MetricCard
           icon={CheckCircle2}
@@ -1035,11 +1078,27 @@ export default function MrDashboardPage() {
         />
         <MetricCard
           icon={data.collection.outstanding > 0 ? AlertTriangle : CheckCircle2}
-          label="Territory Receivable"
-          value={currency(data.collection.outstanding)}
-          full={currencyFull(data.collection.outstanding)}
+          label={data.collection.overCollected && data.collection.overCollected > 0 ? "Advance / Credit" : "My Open Receivable"}
+          value={currency(
+            data.collection.overCollected && data.collection.overCollected > 0
+              ? data.collection.overCollected
+              : data.collection.outstanding
+          )}
+          full={currencyFull(
+            data.collection.overCollected && data.collection.overCollected > 0
+              ? data.collection.overCollected
+              : data.collection.outstanding
+          )}
           accent={data.collection.outstanding > 0 ? "amber" : "emerald"}
-          sub={data.collection.outstanding > 0 ? "Chemist dues open" : "All chemist accounts clear"}
+          sub={
+            data.collection.overCollected && data.collection.overCollected > 0
+              ? `Collected exceeds own sales (${currency(data.collection.allTime ?? 0)})`
+              : data.collection.territoryOutstanding !== undefined && data.collection.territoryOutstanding > 0
+              ? `Incl. GST · Territory dues ${currency(data.collection.territoryOutstanding)}`
+              : data.collection.outstanding > 0
+              ? "Own sales (incl. GST) minus collections"
+              : "All accounts clear"
+          }
           href="/collections"
         />
       </section>
@@ -1578,6 +1637,12 @@ export default function MrDashboardPage() {
       {/* ─── Modals ────────────────────────────────────────────────────────────── */}
       {openVisitId && <VisitDetailModal visitId={openVisitId} onClose={() => setOpenVisitId(null)} />}
       {showClaimModal && <RaiseClaimModal onClose={() => setShowClaimModal(false)} onClaimCreated={fetchData} />}
+      <MrFieldExportModal
+        open={showExportModal}
+        onClose={() => setShowExportModal(false)}
+        employeeId={data.employee.id}
+        subjectLabel={`${data.employee.name} (Our / PCD / Complete — No Profit/Purchase)`}
+      />
     </div>
   );
 }

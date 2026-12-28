@@ -201,10 +201,10 @@ export async function getTeamCommandSnapshot(
     ...(params.territoryIds ?? []),
   ].filter(Boolean);
 
-  // Fetch scoped MR employee directory (READ-ONLY)
+  // Fetch scoped active MR employee directory (READ-ONLY)
   const employeesRaw = await db.employee.findMany({
     where: {
-      user: { role: Role.MR },
+      user: { role: Role.MR, isActive: true },
       ...(allowedMrIdSet ? { id: { in: [...allowedMrIdSet] } } : {}),
       ...(requestedEmployeeIds ? { id: { in: requestedEmployeeIds } } : {}),
       ...(effectiveTerritoryIds.length > 0

@@ -1,5 +1,5 @@
 import { db } from "@/lib/db";
-import { Role, TourPlanStatus, ExpenseStatus } from "@prisma/client";
+import { Role, TourPlanStatus, ExpenseStatus, OrderStatus } from "@prisma/client";
 import { withAuth, AuthedRequest } from "@/lib/with-auth";
 import { ok, unauthorized, forbidden, notFound, apiError } from "@/lib/api-response";
 import { startOfUtcDay, startOfUtcMonth, addUtcDays } from "@/lib/date";
@@ -7,6 +7,7 @@ import { evaluateGpsStatus, travelDistanceKm, coveragePercent } from "@/lib/fiel
 import { buildNotifications, monthElapsedFraction, RULE_THRESHOLDS } from "@/lib/notifications";
 import { outstandingBalance, creditStatus, round2 } from "@/lib/credit";
 import { mergeEmployeeTerritories } from "@/lib/team-scope";
+import { computeLineTotals } from "@/lib/gst";
 
 
 /**
@@ -67,10 +68,11 @@ async function getMrDashboard(req: AuthedRequest) {
     const [
       plannedDays,
       visitsToday,
-      orderItemsToday,
+      ownOrderItemsAllTime,
       collectionsToday,
       collectionsWeek,
       collectionsMonth,
+      collectionsAllTime,
       samplesToday,
       doctorsInTerritory,
       chemistsInTerritory,
@@ -88,6 +90,7 @@ async function getMrDashboard(req: AuthedRequest) {
       territoryOrderItems,
       territoryCollections,
       invoicesList,
+      ownInvoicesAllTime,
       agedInvoicesCount,
     ] = await Promise.all([
       db.tourPlanDay.findMany({
@@ -108,14 +111,26 @@ async function getMrDashboard(req: AuthedRequest) {
           createdAt: true,
           doctor: { select: { fullName: true, subArea: true, beatName: true } },
           chemist: { select: { name: true, subArea: true, beatName: true } },
+          hospital: { select: { name: true } },
         },
         orderBy: { createdAt: "desc" },
       }),
       db.orderItem.findMany({
         where: {
-          order: { employeeId: employee.id, createdAt: { gte: today, lt: tomorrow } },
+          order: {
+            employeeId: employee.id,
+            status: { not: OrderStatus.CANCELLED },
+          },
         },
-        select: { price: true, quantity: true },
+        select: {
+          orderId: true,
+          price: true,
+          quantity: true,
+          discountPct: true,
+          gstPct: true,
+          order: { select: { createdAt: true, status: true, invoice: { select: { grandTotal: true, amount: true } } } },
+          product: { select: { inventoryScope: true } },
+        },
       }),
       db.collection.aggregate({
         where: { employeeId: employee.id, createdAt: { gte: today, lt: tomorrow } },
@@ -128,6 +143,11 @@ async function getMrDashboard(req: AuthedRequest) {
       db.collection.aggregate({
         where: { employeeId: employee.id, createdAt: { gte: monthStart } },
         _sum: { amount: true },
+      }),
+      db.collection.aggregate({
+        where: { employeeId: employee.id },
+        _sum: { amount: true },
+        _count: { id: true },
       }),
       db.sample.findMany({
         where: { visit: { employeeId: employee.id, createdAt: { gte: today, lt: tomorrow } } },
@@ -196,26 +216,48 @@ async function getMrDashboard(req: AuthedRequest) {
         where: { territoryId: { in: territoryIds } },
         select: { id: true, creditLimit: true },
       }),
-      db.orderItem.findMany({
-        where: { order: { chemist: { territoryId: { in: territoryIds } }, status: { not: "CANCELLED" } } },
-        select: { price: true, quantity: true, order: { select: { chemistId: true } } },
-      }),
-      db.collection.findMany({
-        where: { chemist: { territoryId: { in: territoryIds } } },
-        select: { amount: true, chemistId: true },
-      }),
+      territoryIds.length > 0
+        ? db.orderItem.findMany({
+            where: {
+              order: {
+                chemist: { territoryId: { in: territoryIds } },
+                status: { not: OrderStatus.CANCELLED },
+              },
+            },
+            select: {
+              price: true,
+              quantity: true,
+              discountPct: true,
+              gstPct: true,
+              order: { select: { chemistId: true } },
+            },
+          })
+        : Promise.resolve([]),
+      territoryIds.length > 0
+        ? db.collection.findMany({
+            where: { chemist: { territoryId: { in: territoryIds } } },
+            select: { amount: true, chemistId: true },
+          })
+        : Promise.resolve([]),
       db.invoice.findMany({
-        where: { order: { employeeId: employee.id } },
+        where: {
+          order: {
+            employeeId: employee.id,
+            status: { not: OrderStatus.CANCELLED },
+          },
+        },
         select: {
           id: true,
           invoiceNo: true,
           amount: true,
+          grandTotal: true,
           paid: true,
           createdAt: true,
           order: {
             select: {
               id: true,
               chemist: { select: { name: true } },
+              doctor: { select: { fullName: true } },
               distributor: { select: { name: true } },
             },
           },
@@ -223,9 +265,21 @@ async function getMrDashboard(req: AuthedRequest) {
         orderBy: { createdAt: "desc" },
         take: 10,
       }),
+      db.invoice.findMany({
+        where: {
+          order: {
+            employeeId: employee.id,
+            status: { not: OrderStatus.CANCELLED },
+          },
+        },
+        select: { amount: true, grandTotal: true, paid: true },
+      }),
       db.invoice.count({
         where: {
-          order: { employeeId: employee.id },
+          order: {
+            employeeId: employee.id,
+            status: { not: OrderStatus.CANCELLED },
+          },
           paid: false,
           createdAt: { lt: addUtcDays(startOfUtcDay(now), -RULE_THRESHOLDS.agedBillingDays) },
         },
@@ -296,10 +350,65 @@ async function getMrDashboard(req: AuthedRequest) {
     const completedPlanned = plannedStopItems.filter((item) => item.completed);
     const pendingPlanned = plannedStopItems.filter((item) => !item.completed);
 
-    const salesToday = orderItemsToday.reduce(
-      (sum, item) => sum + Number(item.price) * item.quantity,
-      0
+    // Compute accurate GST-inclusive & discounted sales for Today, Month, and All Time, split by COMPANY vs PCD
+    let salesToday = 0;
+    let salesTodayCompany = 0;
+    let salesTodayPcd = 0;
+    let salesMonth = 0;
+    let salesMonthCompany = 0;
+    let salesMonthPcd = 0;
+    let salesAllTime = 0;
+    let salesAllTimeCompany = 0;
+    let salesAllTimePcd = 0;
+    const ordersTodayIds = new Set<string>();
+    const ordersMonthIds = new Set<string>();
+    const ordersAllIds = new Set<string>();
+
+    for (const item of ownOrderItemsAllTime) {
+      const line = computeLineTotals({
+        quantity: item.quantity,
+        price: Number(item.price),
+        discountPct: Number(item.discountPct ?? 0),
+        gstPct: Number(item.gstPct ?? 0),
+      });
+      const isPcd = item.product.inventoryScope === "PCD";
+      const createdAt = item.order.createdAt;
+      ordersAllIds.add(item.orderId);
+      salesAllTime += line.amount;
+      if (isPcd) salesAllTimePcd += line.amount;
+      else salesAllTimeCompany += line.amount;
+
+      if (createdAt >= monthStart) {
+        ordersMonthIds.add(item.orderId);
+        salesMonth += line.amount;
+        if (isPcd) salesMonthPcd += line.amount;
+        else salesMonthCompany += line.amount;
+      }
+      if (createdAt >= today && createdAt < tomorrow) {
+        ordersTodayIds.add(item.orderId);
+        salesToday += line.amount;
+        if (isPcd) salesTodayPcd += line.amount;
+        else salesTodayCompany += line.amount;
+      }
+    }
+
+    salesToday = round2(salesToday);
+    salesTodayCompany = round2(salesTodayCompany);
+    salesTodayPcd = round2(salesTodayPcd);
+    salesMonth = round2(salesMonth);
+    salesMonthCompany = round2(salesMonthCompany);
+    salesMonthPcd = round2(salesMonthPcd);
+    salesAllTime = round2(salesAllTime);
+    salesAllTimeCompany = round2(salesAllTimeCompany);
+    salesAllTimePcd = round2(salesAllTimePcd);
+
+    const ownInvoicedTotal = round2(
+      ownInvoicesAllTime.reduce((sum, inv) => sum + Number(inv.grandTotal ?? inv.amount ?? 0), 0)
     );
+    const ownCollectionsTotal = round2(Number(collectionsAllTime._sum.amount ?? 0));
+    const ownOutstanding = round2(Math.max(0, salesAllTime - ownCollectionsTotal));
+    const ownAdvanceCredit = round2(Math.max(0, ownCollectionsTotal - salesAllTime));
+
     const samplesDistributed = samplesToday.reduce((sum, s) => sum + s.quantity, 0);
 
     const gps = evaluateGpsStatus(locationLogsToday, now);
@@ -311,7 +420,13 @@ async function getMrDashboard(req: AuthedRequest) {
     for (const item of territoryOrderItems) {
       const key = item.order.chemistId;
       if (!key) continue;
-      orderedByChemist.set(key, (orderedByChemist.get(key) ?? 0) + Number(item.price) * item.quantity);
+      const line = computeLineTotals({
+        quantity: item.quantity,
+        price: Number(item.price),
+        discountPct: Number(item.discountPct ?? 0),
+        gstPct: Number(item.gstPct ?? 0),
+      });
+      orderedByChemist.set(key, (orderedByChemist.get(key) ?? 0) + line.amount);
     }
     const collectedByChemist = new Map<string, number>();
     for (const c of territoryCollections) {
@@ -319,10 +434,10 @@ async function getMrDashboard(req: AuthedRequest) {
     }
     let breachedCreditChemists = 0;
     let warningCreditChemists = 0;
-    let totalOutstanding = 0;
+    let territoryOutstanding = 0;
     for (const chemist of territoryChemists) {
       const outstanding = outstandingBalance(orderedByChemist.get(chemist.id) ?? 0, collectedByChemist.get(chemist.id) ?? 0);
-      totalOutstanding += outstanding;
+      territoryOutstanding += outstanding;
       const status = creditStatus({
         creditLimit: chemist.creditLimit !== null ? Number(chemist.creditLimit) : null,
         outstanding,
@@ -330,6 +445,7 @@ async function getMrDashboard(req: AuthedRequest) {
       if (status === "BREACHED") breachedCreditChemists++;
       if (status === "WARNING") warningCreditChemists++;
     }
+    territoryOutstanding = round2(territoryOutstanding);
 
     const notifications = buildNotifications({
       now,
@@ -382,23 +498,43 @@ async function getMrDashboard(req: AuthedRequest) {
       completedVisits: {
         total: visitsToday.length,
         planned: completedPlanned.length,
-        unplanned: visitsToday.length - completedPlanned.length,
+        unplanned: Math.max(0, visitsToday.length - completedPlanned.length),
         list: visitsToday.map((v) => ({
           id: v.id,
-          name: v.doctor?.fullName ?? v.chemist?.name ?? "Unknown",
+          name: v.doctor?.fullName ?? v.chemist?.name ?? v.hospital?.name ?? "Unknown",
           area: v.doctor?.subArea ?? v.chemist?.subArea ?? "General Area",
           subArea: v.doctor?.subArea ?? v.chemist?.subArea ?? null,
           beatName: v.doctor?.beatName ?? v.chemist?.beatName ?? null,
           createdAt: v.createdAt.toISOString(),
         })),
       },
-      salesToday: { amount: salesToday },
+      salesToday: {
+        amount: salesToday,
+        company: salesTodayCompany,
+        pcd: salesTodayPcd,
+        ordersCount: ordersTodayIds.size,
+      },
+      salesSummary: {
+        month: salesMonth,
+        monthCompany: salesMonthCompany,
+        monthPcd: salesMonthPcd,
+        monthOrders: ordersMonthIds.size,
+        allTime: salesAllTime,
+        allTimeCompany: salesAllTimeCompany,
+        allTimePcd: salesAllTimePcd,
+        allTimeOrders: ordersAllIds.size,
+        invoicedAllTime: ownInvoicedTotal,
+      },
       collection: {
         amount: Number(collectionsToday._sum.amount ?? 0),
         today: Number(collectionsToday._sum.amount ?? 0),
         week: Number(collectionsWeek._sum.amount ?? 0),
         month: Number(collectionsMonth._sum.amount ?? 0),
-        outstanding: round2(totalOutstanding),
+        allTime: ownCollectionsTotal,
+        receiptsCount: collectionsAllTime._count.id,
+        outstanding: ownOutstanding,
+        overCollected: ownAdvanceCredit,
+        territoryOutstanding,
       },
       samplesDistributed: { units: samplesDistributed },
       doctorCoverage: {
@@ -437,11 +573,11 @@ async function getMrDashboard(req: AuthedRequest) {
       invoices: invoicesList.map((inv) => ({
         id: inv.id,
         invoiceNo: inv.invoiceNo,
-        amount: Number(inv.amount),
+        amount: round2(Number(inv.grandTotal ?? inv.amount ?? 0)),
         paid: inv.paid,
         createdAt: inv.createdAt.toISOString(),
         orderId: inv.order.id,
-        chemistName: inv.order.chemist?.name || "Unknown Chemist",
+        chemistName: inv.order.chemist?.name || inv.order.doctor?.fullName || "Direct Order",
         distributorName: inv.order.distributor?.name || "Unknown Distributor",
       })),
     });
