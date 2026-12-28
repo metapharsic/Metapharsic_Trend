@@ -2,7 +2,7 @@
 
 import React from "react";
 import { DocumentWatermark } from "@/components/ui/document-watermark";
-import { computeLineTotalsWithSplit } from "@/lib/gst";
+import { computeLineTotalsWithSplit, mrpDiscountPct } from "@/lib/gst";
 
 export interface InvoiceOrderItem {
   id: string;
@@ -685,33 +685,35 @@ export function A4TaxInvoiceSheet({
               {taxSplit === "CGST_SGST" ? (
                 <>
                   <col style={{ width: "2.3%" }} />
-                  <col style={{ width: "13.2%" }} />
+                  <col style={{ width: "11.4%" }} />
                   <col style={{ width: "6.6%" }} />
-                  <col style={{ width: "7.6%" }} />
-                  <col style={{ width: "8%" }} />
-                  <col style={{ width: "7%" }} />
+                  <col style={{ width: "6.8%" }} />
+                  <col style={{ width: "7.4%" }} />
+                  <col style={{ width: "6.6%" }} />
                   <col style={{ width: "3.5%" }} />
                   <col style={{ width: "3.3%" }} />
                   <col style={{ width: "5.9%" }} />
+                  <col style={{ width: "4.0%" }} />
                   <col style={{ width: "5.9%" }} />
                   <col style={{ width: "3.8%" }} />
                   <col style={{ width: "7.5%" }} />
                   <col style={{ width: "4.2%" }} />
                   <col style={{ width: "6.5%" }} />
                   <col style={{ width: "6.5%" }} />
-                  <col style={{ width: "8.2%" }} />
+                  <col style={{ width: "7.8%" }} />
                 </>
               ) : (
                 <>
                   <col style={{ width: "2.4%" }} />
-                  <col style={{ width: "14.8%" }} />
+                  <col style={{ width: "12.8%" }} />
                   <col style={{ width: "7%" }} />
-                  <col style={{ width: "8.4%" }} />
-                  <col style={{ width: "8.6%" }} />
-                  <col style={{ width: "7.4%" }} />
+                  <col style={{ width: "7.5%" }} />
+                  <col style={{ width: "7.9%" }} />
+                  <col style={{ width: "6.8%" }} />
                   <col style={{ width: "3.8%" }} />
                   <col style={{ width: "3.5%" }} />
                   <col style={{ width: "6.4%" }} />
+                  <col style={{ width: "4.2%" }} />
                   <col style={{ width: "6.4%" }} />
                   <col style={{ width: "4.1%" }} />
                   <col style={{ width: "8%" }} />
@@ -732,6 +734,7 @@ export function A4TaxInvoiceSheet({
                 <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">Qty</th>
                 <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">Free</th>
                 <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">M.R.P.</th>
+                <th className="py-1.5 px-1 text-right border-r border-slate-700">MRP Dis%</th>
                 <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">Rate</th>
                 <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">Dis%</th>
                 <th className="py-1.5 px-1 text-right border-r border-slate-700">Taxable Val</th>
@@ -772,6 +775,9 @@ export function A4TaxInvoiceSheet({
                     <td className="py-1.5 px-1 text-right border-r border-slate-300 font-black text-slate-950 whitespace-nowrap tabular-nums align-top">{item.quantity}</td>
                     <td className="py-1.5 px-1 text-right border-r border-slate-300 text-slate-800 font-bold whitespace-nowrap tabular-nums align-top">{item.freeQty || "—"}</td>
                     <td className="py-1.5 px-1 text-right border-r border-slate-300 text-slate-800 whitespace-nowrap tabular-nums align-top">{formatInvoiceMoney(mrpDisplay)}</td>
+                    <td className="py-1.5 px-1 text-right border-r border-slate-300 text-emerald-800 font-semibold whitespace-nowrap tabular-nums align-top">
+                      {mrpDisplay > 0 ? `${mrpDiscountPct(mrpDisplay, Number(item.price)).toFixed(1)}%` : "—"}
+                    </td>
                     <td className="py-1.5 px-1 text-right border-r border-slate-300 font-bold text-slate-950 whitespace-nowrap tabular-nums align-top">{formatInvoiceMoney(item.price)}</td>
                     <td className="py-1.5 px-1 text-right border-r border-slate-300 text-slate-700 whitespace-nowrap tabular-nums align-top">{Number(item.discountPct).toFixed(1)}%</td>
                     <td className="py-1.5 px-1 text-right border-r border-slate-300 font-bold text-slate-950 whitespace-nowrap tabular-nums align-top">{formatInvoiceMoney(t.taxableValue)}</td>
@@ -796,7 +802,7 @@ export function A4TaxInvoiceSheet({
                 </td>
                 <td className="py-1.5 px-1 text-right border-r border-slate-400 whitespace-nowrap tabular-nums">{totalQuantity}</td>
                 <td className="py-1.5 px-1 text-right border-r border-slate-400 whitespace-nowrap tabular-nums">{totalFreeQty || "—"}</td>
-                <td colSpan={3} className="py-1.5 px-1 text-right border-r border-slate-400 font-sans uppercase text-[7.5px] whitespace-nowrap">
+                <td colSpan={4} className="py-1.5 px-1 text-right border-r border-slate-400 font-sans uppercase text-[7.5px] whitespace-nowrap">
                   Sub-Totals:
                 </td>
                 <td className="py-1.5 px-1 text-right border-r border-slate-400 whitespace-nowrap tabular-nums">{formatInvoiceMoney(totalTaxable)}</td>

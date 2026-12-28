@@ -4,7 +4,7 @@ import { withAuth, AuthedRequest } from "@/lib/with-auth";
 import { ok, badRequest, notFound, forbidden, unauthorized, apiError } from "@/lib/api-response";
 import { UpdateOrderStatusSchema, UpdateOrderItemsSchema } from "@/lib/validators";
 import { bestSchemeFor, round2 } from "@/lib/scheme";
-import { computeInvoiceTotals } from "@/lib/gst";
+import { computeInvoiceTotals, rateFromMrpDiscount } from "@/lib/gst";
 import { postAutoLedger, reverseAutoLedger, SYSTEM_ACCOUNT_CODES } from "@/lib/ledger";
 import { canTransitionOrder } from "@/lib/order-workflow";
 import { CacheService } from "@/services/cache.service";
@@ -231,8 +231,12 @@ async function updateOrderItemsInner(req: AuthedRequest, id: string, body: unkno
         validTo: s.validTo,
       }));
     const scheme = bestSchemeFor(candidates, item.quantity, now);
-    const discountPct = scheme ? scheme.discountPct : item.discountPct ?? 0;
-    const price = round2(listPrice * (1 - discountPct / 100));
+    const mrpNum = product.mrp != null ? Number(product.mrp) : 0;
+    const useMrpDiscount = item.mrpDiscountPct !== undefined && mrpNum > 0;
+    const discountPct = useMrpDiscount ? 0 : scheme ? scheme.discountPct : item.discountPct ?? 0;
+    const price = useMrpDiscount
+      ? rateFromMrpDiscount(mrpNum, item.mrpDiscountPct!)
+      : round2(listPrice * (1 - discountPct / 100));
     const gstPct = item.gstPct ?? (product.gstPct !== null ? Number(product.gstPct) : 0);
 
     return {

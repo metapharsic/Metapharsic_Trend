@@ -185,6 +185,7 @@ export const CreateOrderSchema = z.object({
       expDate: z.coerce.date().optional(),
       freeQty: z.number().int().min(0).optional(),
       discountPct: z.number().min(0).max(100).optional(),
+      mrpDiscountPct: z.number().min(0).max(100).optional(),
       gstPct: z.number().min(0).max(100).optional(),
     })
   ).min(1, "At least one item is required"),
@@ -213,6 +214,7 @@ export const UpdateOrderItemsSchema = z.object({
       expDate: z.coerce.date().optional(),
       freeQty: z.number().int().min(0).optional(),
       discountPct: z.number().min(0).max(100).optional(),
+      mrpDiscountPct: z.number().min(0).max(100).optional(),
       gstPct: z.number().min(0).max(100).optional(),
     })
   ).min(1, "At least one item is required"),

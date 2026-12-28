@@ -51,6 +51,7 @@ import { CollectPaymentModal } from "@/components/orders/collect-payment-modal";
 import { InvoicingCharts } from "@/components/orders/invoicing-charts";
 import { downloadOrdersInvoicingExcel } from "@/lib/orders-excel-export";
 import { getMrInvoiceEditWindow } from "@/lib/invoice-edit-window";
+import { mrpDiscountPct, rateFromMrpDiscount } from "@/lib/gst";
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 interface OrderItem {
@@ -265,6 +266,7 @@ interface LineItem {
   expDate: string;
   freeQty: number;
   discountPct: number;
+  mrpDiscountPct?: number | null;
 }
 
 // ─── Formatting Helpers ────────────────────────────────────────────────────────
@@ -3612,11 +3614,13 @@ function estimateOrderTotals(
       if (!p) return acc;
       const listRate = getProductRate(p);
       const qty = it.quantity || 0;
-      const gross = listRate * qty;
+      const mrpNum = p.mrp != null ? Number(p.mrp) : 0;
+      const useMrpDisc = it.mrpDiscountPct !== undefined && it.mrpDiscountPct !== null && mrpNum > 0;
       const isPcd = p.inventoryScope === "PCD";
-      const scheme = computeBestScheme(schemes, it.productId, qty);
-      const effectiveDiscPct = scheme ? scheme.discountPct : it.discountPct || 0;
-      const disc = gross * (effectiveDiscPct / 100);
+      const scheme = useMrpDisc ? null : computeBestScheme(schemes, it.productId, qty);
+      const effectiveDiscPct = useMrpDisc ? 0 : scheme ? scheme.discountPct : it.discountPct || 0;
+      const gross = useMrpDisc ? rateFromMrpDiscount(mrpNum, it.mrpDiscountPct!) * qty : listRate * qty;
+      const disc = useMrpDisc ? 0 : gross * (effectiveDiscPct / 100);
       const net = gross - disc;
       const gst = net * ((Number(p.gstPct) || 0) / 100);
       return {
@@ -3685,8 +3689,15 @@ function OrderLineItemsEditor({
             const matchedScheme = item.productId
               ? computeBestScheme(activeSchemes, item.productId, item.quantity)
               : null;
-            const effectiveDisc = matchedScheme ? matchedScheme.discountPct : item.discountPct || 0;
-            const netLine = unitPrice * item.quantity * (1 - effectiveDisc / 100);
+            const mrpNum = product?.mrp != null ? Number(product.mrp) : 0;
+            const useMrpDisc =
+              item.mrpDiscountPct !== undefined && item.mrpDiscountPct !== null && mrpNum > 0;
+            const effectiveRate = useMrpDisc
+              ? rateFromMrpDiscount(mrpNum, item.mrpDiscountPct!)
+              : unitPrice;
+            const effectiveDisc = useMrpDisc ? 0 : matchedScheme ? matchedScheme.discountPct : item.discountPct || 0;
+            const netLine = effectiveRate * item.quantity * (1 - effectiveDisc / 100);
+            const currentMrpDisc = mrpNum > 0 ? mrpDiscountPct(mrpNum, effectiveRate * (1 - effectiveDisc / 100)) : 0;
             const rowPool: "ALL" | "COMPANY" | "PCD" =
               item.itemPool ?? (product ? (isPcdLine ? "PCD" : "COMPANY") : defaultLinePool);
             const filteredForRow =
@@ -3849,7 +3860,7 @@ function OrderLineItemsEditor({
                       <span className="font-bold text-slate-900 tabular-nums">Net: {currency(netLine)}</span>
                     </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 min-w-0">
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 min-w-0">
                       <div className="min-w-0">
                         <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Batch No</label>
                         <input
@@ -3883,16 +3894,41 @@ function OrderLineItemsEditor({
                         />
                       </div>
                       <div className="min-w-0">
+                        <label className="block text-[10px] font-semibold text-emerald-700 mb-0.5 truncate" title="Calculate billed rate directly from MRP minus this %">
+                          MRP Dis% {useMrpDisc ? `(₹${effectiveRate})` : ""}
+                        </label>
+                        <input
+                          name="mrpDiscountPct"
+                          type="number"
+                          step="0.1"
+                          min={0}
+                          max={100}
+                          disabled={mrpNum <= 0}
+                          value={item.mrpDiscountPct ?? ""}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            if (raw === "") {
+                              onUpdate(index, { mrpDiscountPct: null });
+                              return;
+                            }
+                            const pct = Math.min(100, Math.max(0, Number(raw) || 0));
+                            onUpdate(index, { mrpDiscountPct: pct });
+                          }}
+                          placeholder={mrpNum > 0 ? `${currentMrpDisc}%` : "—"}
+                          className="w-full min-w-0 max-w-full border border-emerald-200 bg-emerald-50/40 rounded-lg px-2 py-1.5 text-base sm:text-xs text-emerald-900 font-semibold placeholder:text-emerald-700/60 disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-400"
+                        />
+                      </div>
+                      <div className="min-w-0">
                         <label className="block text-[10px] font-semibold text-slate-400 mb-0.5 truncate">
-                          Disc % {matchedScheme ? "(Scheme)" : ""}
+                          Disc % {matchedScheme && !useMrpDisc ? "(Scheme)" : ""}
                         </label>
                         <input
                           name="discountPct"
                           type="number"
                           min={0}
                           max={100}
-                          disabled={Boolean(matchedScheme)}
-                          value={matchedScheme ? matchedScheme.discountPct : item.discountPct || ""}
+                          disabled={useMrpDisc || Boolean(matchedScheme)}
+                          value={useMrpDisc ? 0 : matchedScheme ? matchedScheme.discountPct : item.discountPct || ""}
                           onChange={(e) =>
                             onUpdate(index, { discountPct: Math.min(100, Math.max(0, Number(e.target.value) || 0)) })
                           }
@@ -4218,6 +4254,10 @@ function NewOrderModal({
           expDate: it.expDate || undefined,
           freeQty: it.freeQty || undefined,
           discountPct: it.discountPct || undefined,
+          mrpDiscountPct:
+            it.mrpDiscountPct !== undefined && it.mrpDiscountPct !== null
+              ? it.mrpDiscountPct
+              : undefined,
         })),
       });
       const respOrder = res?.data?.data?.order;
@@ -4837,6 +4877,10 @@ function EditOrderModal({
           expDate: it.expDate || undefined,
           freeQty: it.freeQty || undefined,
           discountPct: it.discountPct || undefined,
+          mrpDiscountPct:
+            it.mrpDiscountPct !== undefined && it.mrpDiscountPct !== null
+              ? it.mrpDiscountPct
+              : undefined,
         })),
       });
       onSaved();

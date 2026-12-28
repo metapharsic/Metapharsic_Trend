@@ -224,3 +224,19 @@ export function numberToWords(num: number, prefix: "INR" | "RS" = "INR"): string
   }
   return `${finalOut} Only`;
 }
+
+/** Percentage discount relative to MRP for a given billed unit rate. */
+export function mrpDiscountPct(mrp: number, rate: number): number {
+  const m = Number(mrp) || 0;
+  const r = Number(rate) || 0;
+  if (m <= 0) return 0;
+  return round2(((m - r) / m) * 100);
+}
+
+/** Billed unit rate derived from MRP minus an MRP discount percentage. */
+export function rateFromMrpDiscount(mrp: number, discPct: number): number {
+  const m = Number(mrp) || 0;
+  if (m <= 0) return 0;
+  const pct = Math.min(100, Math.max(0, Number(discPct) || 0));
+  return round2(m * (1 - pct / 100));
+}

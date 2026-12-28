@@ -6,6 +6,8 @@ import {
   taxClassSummary,
   taxClassSummaryWithSplit,
   computeFreeStripsValue,
+  mrpDiscountPct,
+  rateFromMrpDiscount,
   round2,
 } from "../lib/gst";
 
@@ -192,5 +194,20 @@ describe("computeFreeStripsValue", () => {
 
   it("is zero when nothing was given free", () => {
     expect(computeFreeStripsValue([{ freeQty: 0, rate: 100 }])).toBe(0);
+  });
+});
+
+describe("MRP discount helpers", () => {
+  it("calculates discount % relative to MRP accurately", () => {
+    expect(mrpDiscountPct(130.19, 104.15)).toBe(20);
+    expect(mrpDiscountPct(100, 75)).toBe(25);
+    expect(mrpDiscountPct(0, 100)).toBe(0);
+  });
+
+  it("derives billed unit rate from MRP minus discount %", () => {
+    expect(rateFromMrpDiscount(130.19, 25)).toBe(97.64);
+    expect(rateFromMrpDiscount(100, 20)).toBe(80);
+    expect(rateFromMrpDiscount(100, 150)).toBe(0);
+    expect(rateFromMrpDiscount(0, 20)).toBe(0);
   });
 });

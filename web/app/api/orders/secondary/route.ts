@@ -5,7 +5,7 @@ import { ok, created, badRequest, notFound, unauthorized, apiError } from "@/lib
 import { CreateOrderSchema, PaginationSchema } from "@/lib/validators";
 import { bestSchemeFor, round2 } from "@/lib/scheme";
 import { outstandingBalance, canPlaceOrder } from "@/lib/credit";
-import { computeInvoiceTotals } from "@/lib/gst";
+import { computeInvoiceTotals, rateFromMrpDiscount } from "@/lib/gst";
 import { postAutoLedger, SYSTEM_ACCOUNT_CODES } from "@/lib/ledger";
 import { CacheService } from "@/services/cache.service";
 import { autoSendInvoiceWhatsApp } from "@/services/invoice-whatsapp.service";
@@ -253,13 +253,19 @@ async function createOrder(req: AuthedRequest) {
         }));
 
       const scheme = bestSchemeFor(candidates, item.quantity, now);
+      // Optional MRP-based discount: computes the billed rate directly from MRP
+      // without disturbing existing PTR / scheme / discountPct behavior when omitted.
+      const mrpNum = product.mrp != null ? Number(product.mrp) : 0;
+      const useMrpDiscount = item.mrpDiscountPct !== undefined && mrpNum > 0;
       // A manual line discount only applies when no automatic scheme fired —
       // schemes and manual discounts are alternatives, never stacked.
-      const discountPct = scheme ? scheme.discountPct : item.discountPct ?? 0;
-      const price = round2(listPrice * (1 - discountPct / 100));
+      const discountPct = useMrpDiscount ? 0 : scheme ? scheme.discountPct : item.discountPct ?? 0;
+      const price = useMrpDiscount
+        ? rateFromMrpDiscount(mrpNum, item.mrpDiscountPct!)
+        : round2(listPrice * (1 - discountPct / 100));
       const gstPct = item.gstPct ?? (product.gstPct !== null ? Number(product.gstPct) : 0);
 
-      if (scheme) {
+      if (scheme && !useMrpDiscount) {
         appliedSchemes.push({
           productId: item.productId,
           scheme: scheme.name,

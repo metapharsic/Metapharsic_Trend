@@ -322,7 +322,8 @@ describe("Invoice Print Layout — Full A4 Portrait Pattern Only", () => {
     const cols = Array.from(container.querySelectorAll("colgroup col")).map((c) =>
       parseFloat((c as HTMLElement).style.width || "0")
     );
-    expect(cols).toHaveLength(16);
+    expect(cols).toHaveLength(17);
+    expect(screen.getByText("MRP Dis%")).toBeInTheDocument();
     expect(cols.reduce((a, b) => a + b, 0)).toBeCloseTo(100, 1);
     expect(container.querySelector(".a4-sheet")).toHaveAttribute("data-single-page", "false");
   });
