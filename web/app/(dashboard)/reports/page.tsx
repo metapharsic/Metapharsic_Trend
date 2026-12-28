@@ -822,12 +822,19 @@ export default function ReportsDashboard() {
       </div>
 
       {/* ── Cross-Module Intelligence Quick Navigation ── */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 text-xs font-bold">
+      <div className="flex flex-wrap items-center gap-2 pb-1 text-xs font-bold">
         <span className="text-slate-500 font-semibold mr-1 shrink-0 uppercase tracking-wider text-[10px]">Domain:</span>
         <span className="px-3 py-1.5 rounded-xl bg-primary-600 text-white shrink-0 border border-primary-600 flex items-center gap-1.5 shadow-sm">
           <BarChart3 size={13} />
           <span>Executive BI Reports ({reports.length})</span>
         </span>
+        <Link
+          href="/reports/mr-sales-collections"
+          className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 shrink-0 border border-emerald-200 transition flex items-center gap-1.5 shadow-sm"
+        >
+          <DollarSign size={13} className="text-emerald-600" />
+          <span>MR Sales &amp; Collections</span>
+        </Link>
         <Link
           href="/reports/mr-daily-calls"
           className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 hover:text-slate-900 shrink-0 border border-slate-200 transition flex items-center gap-1.5 shadow-sm"
