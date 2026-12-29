@@ -76,7 +76,7 @@ export function ProfitTestingSheet() {
   const [downloadMenuOpen, setDownloadMenuOpen] = useState<boolean>(false);
   const [showFormulas, setShowFormulas] = useState<boolean>(false);
   const [copiedSummary, setCopiedSummary] = useState<boolean>(false);
-  const [activePreset, setActivePreset] = useState<"REFERENCE" | "CATALOG" | "BLANK">("REFERENCE");
+  const [activePreset, setActivePreset] = useState<"REFERENCE" | "CATALOG" | "PCD" | "BLANK">("REFERENCE");
   const [columnView, setColumnView] = useState<"ALL" | "COMPACT">("ALL");
 
   const downloadMenuRef = useRef<HTMLDivElement>(null);
@@ -99,22 +99,53 @@ export function ProfitTestingSheet() {
     setCatalogLoading(true);
     setCatalogError(null);
 
-    apiClient
-      .get("/api/products?limit=100")
-      .then((res) => {
+    const mapProduct = (p: any, fallbackScope: "COMPANY" | "PCD"): CatalogProductOption => ({
+      id: p.id,
+      name: p.name,
+      sku: p.sku,
+      packSize: p.packSize ?? null,
+      inventoryScope: p.inventoryScope === "PCD" ? "PCD" : p.inventoryScope === "COMPANY" ? "COMPANY" : fallbackScope,
+      mrp: Number(p.mrp || 0),
+      ptr: Number(p.ptr || 0),
+      pts: Number(p.pts || 0),
+      purchaseRate: p.purchaseRate != null ? Number(p.purchaseRate) : null,
+      marginStructure: p.marginStructure ?? null,
+      gstPct: p.gstPct != null ? Number(p.gstPct) : null,
+    });
+
+    Promise.allSettled([
+      apiClient.get("/api/products?limit=100"),
+      apiClient.get("/api/products?scope=PCD&limit=500"),
+    ])
+      .then(([companyResult, pcdResult]) => {
         if (!mounted) return;
-        const prods: CatalogProductOption[] = (res.data?.data?.products ?? []).map((p: any) => ({
-          id: p.id,
-          name: p.name,
-          sku: p.sku,
-          packSize: p.packSize ?? null,
-          mrp: Number(p.mrp || 0),
-          ptr: Number(p.ptr || 0),
-          pts: Number(p.pts || 0),
-          purchaseRate: p.purchaseRate != null ? Number(p.purchaseRate) : null,
-          marginStructure: p.marginStructure ?? null,
-          gstPct: p.gstPct != null ? Number(p.gstPct) : null,
-        }));
+        const companyOk = companyResult.status === "fulfilled";
+        const pcdOk = pcdResult.status === "fulfilled";
+        if (!companyOk && !pcdOk) {
+          console.error("Failed to fetch live catalog for Profit Testing Sheet:", companyResult.reason, pcdResult.reason);
+          setCatalogError("Could not reach live catalog; offline sheet reference preset loaded.");
+          return;
+        }
+        if (!pcdOk) {
+          console.error("Failed to fetch PCD catalog for Profit Testing Sheet:", pcdResult.reason);
+          setCatalogError("Could not load PCD catalog; showing Our Company products only.");
+        } else if (!companyOk) {
+          console.error("Failed to fetch company catalog for Profit Testing Sheet:", companyResult.reason);
+          setCatalogError("Could not load Our Company catalog; showing PCD products only.");
+        }
+
+        const seen = new Set<string>();
+        const prods: CatalogProductOption[] = [];
+        const addBatch = (raw: any[], fallbackScope: "COMPANY" | "PCD") => {
+          for (const item of raw) {
+            if (!item?.id || seen.has(item.id)) continue;
+            seen.add(item.id);
+            prods.push(mapProduct(item, fallbackScope));
+          }
+        };
+        if (companyOk) addBatch(companyResult.value.data?.data?.products ?? [], "COMPANY");
+        if (pcdOk) addBatch(pcdResult.value.data?.data?.products ?? [], "PCD");
+
         setCatalog(prods);
         setRows((prev) => {
           const byName = new Map(prods.map((p) => [p.name.trim().toLowerCase(), p]));
@@ -126,17 +157,13 @@ export function ProfitTestingSheet() {
             return {
               ...r,
               productId: matched.id,
+              inventoryScope: matched.inventoryScope ?? r.inventoryScope ?? "COMPANY",
               catalogPurchaseRate: round2(Number(matched.purchaseRate || r.catalogPurchaseRate || 0)),
               pts: round2(Number(matched.pts || r.pts || 0)),
               marginStructure: matched.marginStructure ?? r.marginStructure ?? null,
             };
           });
         });
-      })
-      .catch((err) => {
-        if (!mounted) return;
-        console.error("Failed to fetch live catalog for Profit Testing Sheet:", err);
-        setCatalogError("Could not reach live catalog; offline sheet reference preset loaded.");
       })
       .finally(() => {
         if (mounted) setCatalogLoading(false);
@@ -172,6 +199,15 @@ export function ProfitTestingSheet() {
     setRows((prev) => prev.map((r) => (r.id === rowId ? { ...r, ...patch } : r)));
   };
 
+  const companyCatalog = useMemo(
+    () => catalog.filter((p) => p.inventoryScope !== "PCD"),
+    [catalog]
+  );
+  const pcdCatalog = useMemo(
+    () => catalog.filter((p) => p.inventoryScope === "PCD"),
+    [catalog]
+  );
+
   const handleSelectCatalogProduct = (rowId: string, productId: string) => {
     const product = catalog.find((p) => p.id === productId);
     if (!product) return;
@@ -182,6 +218,7 @@ export function ProfitTestingSheet() {
         return {
           ...r,
           productId: product.id,
+          inventoryScope: product.inventoryScope ?? "COMPANY",
           item: product.name,
           packing: product.packSize || "10X10 Standard",
           mrp: round2(product.mrp),
@@ -208,6 +245,12 @@ export function ProfitTestingSheet() {
     if (catalog.length === 0) return;
     setRows(buildRowsFromCatalogProducts(catalog, 10, 5, 0));
     setActivePreset("CATALOG");
+  };
+
+  const handleLoadPcdCatalog = () => {
+    if (pcdCatalog.length === 0) return;
+    setRows(buildRowsFromCatalogProducts(pcdCatalog, 10, 5, 0));
+    setActivePreset("PCD");
   };
 
   const handleClearBlank = () => {
@@ -304,7 +347,7 @@ export function ProfitTestingSheet() {
         <div className="pointer-events-none absolute -top-24 -right-24 w-80 h-80 rounded-full bg-emerald-500/15 blur-3xl" />
         <div className="pointer-events-none absolute -bottom-24 -left-24 w-72 h-72 rounded-full bg-amber-500/10 blur-3xl" />
 
-        <div className="relative flex flex-col lg:flex-row lg:items-start justify-between gap-5">
+        <div className="relative flex flex-col gap-4">
           <div>
             <div className="flex flex-wrap items-center gap-2 mb-2">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/10 border border-white/15 text-[10px] font-bold uppercase tracking-widest text-emerald-300">
@@ -324,7 +367,7 @@ export function ProfitTestingSheet() {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleLoadReferencePreset}
@@ -350,6 +393,22 @@ export function ProfitTestingSheet() {
               {catalogLoading ? <RefreshCw size={13} className="animate-spin" /> : <Database size={13} />}
               Load Live Catalog ({catalog.length})
             </button>
+
+            {pcdCatalog.length > 0 && (
+              <button
+                type="button"
+                onClick={handleLoadPcdCatalog}
+                disabled={catalogLoading}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 disabled:opacity-50 ${
+                  activePreset === "PCD"
+                    ? "bg-purple-500 text-white border-purple-400"
+                    : "bg-white/10 hover:bg-white/20 text-purple-100 border-purple-300/30"
+                }`}
+              >
+                <Database size={13} />
+                Load PCD ({pcdCatalog.length})
+              </button>
+            )}
 
             <button
               type="button"
@@ -1035,20 +1094,48 @@ export function ProfitTestingSheet() {
                         <option value="">
                           {r.item ? `Selected: ${r.item}` : "Pick SKU from catalog…"}
                         </option>
-                        {catalog.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name} (PTR ₹{p.ptr})
-                          </option>
-                        ))}
+                        {companyCatalog.length > 0 && pcdCatalog.length > 0 ? (
+                          <>
+                            <optgroup label={`Our Products (${companyCatalog.length})`}>
+                              {companyCatalog.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name} (PTR ₹{p.ptr})
+                                </option>
+                              ))}
+                            </optgroup>
+                            <optgroup label={`PCD Products (${pcdCatalog.length})`}>
+                              {pcdCatalog.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  [PCD] {p.name} (PTR ₹{p.ptr})
+                                </option>
+                              ))}
+                            </optgroup>
+                          </>
+                        ) : (
+                          catalog.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.inventoryScope === "PCD" ? `[PCD] ${p.name}` : p.name} (PTR ₹{p.ptr})
+                            </option>
+                          ))
+                        )}
                       </select>
-                      <input
-                        type="text"
-                        aria-label={`Item name row ${r.no}`}
-                        placeholder="Or type custom item"
-                        value={r.item}
-                        onChange={(e) => updateRow(r.id, { item: e.target.value, productId: null })}
-                        className="w-full bg-transparent px-1 text-xs font-semibold text-slate-800 placeholder:text-slate-400 focus:outline-none"
-                      />
+                      <div className="flex items-center gap-1.5">
+                        {r.inventoryScope === "PCD" && (
+                          <span className="shrink-0 px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[9px] font-extrabold uppercase tracking-wide">
+                            PCD
+                          </span>
+                        )}
+                        <input
+                          type="text"
+                          aria-label={`Item name row ${r.no}`}
+                          placeholder="Or type custom item"
+                          value={r.item}
+                          onChange={(e) =>
+                            updateRow(r.id, { item: e.target.value, productId: null, inventoryScope: null })
+                          }
+                          className="w-full min-w-0 bg-transparent px-1 text-xs font-semibold text-slate-800 placeholder:text-slate-400 focus:outline-none"
+                        />
+                      </div>
                     </div>
                   </td>
 

@@ -172,6 +172,7 @@ describe("Profit Testing Sheet calculation engine & UI", () => {
 
     expect(await screen.findByText("Profit Testing Sheet")).toBeInTheDocument();
     expect(mockedGet).toHaveBeenCalledWith("/api/products?limit=100");
+    expect(mockedGet).toHaveBeenCalledWith("/api/products?scope=PCD&limit=500");
     // Only the 7 active reference rows render by default (no empty rows 8, 9, 10)
     expect(screen.queryByLabelText("Item name row 8")).not.toBeInTheDocument();
 
@@ -273,5 +274,48 @@ describe("Profit Testing Sheet calculation engine & UI", () => {
     expect(json.rows).toHaveLength(7);
     expect(json.summary.netProfitEarnings).toBe(-6859.32);
     expect(json.catalogPurchaseRateComparison.netProfitEarnings).toBe(622.23);
+  });
+
+  it("loads PCD products alongside company products and supports Load PCD only", async () => {
+    const pcdProduct = {
+      id: "pcd-ubico",
+      name: "UBICO-Q10",
+      sku: "UBICO-Q10",
+      inventoryScope: "PCD",
+      packSize: "3*10",
+      mrp: 440,
+      ptr: 352,
+      pts: 316.8,
+      purchaseRate: 54,
+      gstPct: 5,
+    };
+    mockedGet.mockImplementation((url: string) => {
+      if (url.includes("scope=PCD")) {
+        return Promise.resolve({
+          data: { success: true, data: { products: [pcdProduct], total: 1 } },
+        });
+      }
+      return Promise.resolve({
+        data: { success: true, data: { products: MOCK_CATALOG_PRODUCTS, total: 2 } },
+      });
+    });
+
+    render(<ProfitTestingSheet />);
+
+    expect(await screen.findByRole("button", { name: /Load Live Catalog \(3\)/i })).toBeInTheDocument();
+    const loadPcdBtn = await screen.findByRole("button", { name: /Load PCD \(1\)/i });
+    expect(loadPcdBtn).toBeInTheDocument();
+
+    // Dropdown groups both scopes clearly
+    const select = screen.getByLabelText("Select catalog product for row 1");
+    expect(select.innerHTML).toContain('label="Our Products (2)"');
+    expect(select.innerHTML).toContain('label="PCD Products (1)"');
+    expect(select.innerHTML).toContain("[PCD] UBICO-Q10");
+
+    // Clicking Load PCD (1) loads only PCD items with PCD badge
+    fireEvent.click(loadPcdBtn);
+    expect(screen.getByDisplayValue("UBICO-Q10")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("Metamox-CV")).not.toBeInTheDocument();
+    expect(screen.getByText("PCD")).toBeInTheDocument();
   });
 });

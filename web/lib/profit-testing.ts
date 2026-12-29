@@ -21,6 +21,7 @@ export interface CatalogProductOption {
   name: string;
   sku?: string;
   packSize?: string | null;
+  inventoryScope?: "COMPANY" | "PCD" | null;
   mrp: number;
   ptr: number;
   pts: number;
@@ -32,6 +33,7 @@ export interface CatalogProductOption {
 export interface ProfitTestingRowInput {
   id: string;
   productId: string | null;
+  inventoryScope?: "COMPANY" | "PCD" | null;
   item: string;
   packing: string;
   billedQty: number;
@@ -190,6 +192,7 @@ export function buildReferenceSheetRows(
     return {
       id: `pt-ref-${idx + 1}`,
       productId: matched?.id ?? null,
+      inventoryScope: matched?.inventoryScope ?? "COMPANY",
       item: ref.item,
       packing: ref.packing,
       billedQty: ref.billedQty,
@@ -228,6 +231,7 @@ export function buildRowsFromCatalogProducts(
     return {
       id: `pt-cat-${p.id}-${idx + 1}`,
       productId: p.id,
+      inventoryScope: p.inventoryScope ?? "COMPANY",
       item: p.name,
       packing: p.packSize || "10X10 Standard",
       billedQty: defaultBilledQty,
