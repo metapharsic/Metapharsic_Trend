@@ -225,6 +225,12 @@ export function numberToWords(num: number, prefix: "INR" | "RS" = "INR"): string
   return `${finalOut} Only`;
 }
 
+/** Invoice billing mode: PTR (20% off MRP) + free strips, or direct discount on MRP (no PTR). */
+export type InvoicePricingMode = "PTR_SCHEME" | "MRP_DISCOUNT";
+
+/** Standard pharma PTR margin off MRP for PTR_SCHEME invoices. */
+export const PTR_DISCOUNT_PCT = 20;
+
 /** Percentage discount relative to MRP for a given billed unit rate. */
 export function mrpDiscountPct(mrp: number, rate: number): number {
   const m = Number(mrp) || 0;

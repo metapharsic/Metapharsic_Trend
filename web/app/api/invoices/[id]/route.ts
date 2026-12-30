@@ -4,7 +4,7 @@ import { withAuth, AuthedRequest } from "@/lib/with-auth";
 import { ok, badRequest, notFound, forbidden, apiError } from "@/lib/api-response";
 import { z } from "zod";
 import { postAutoLedger, reverseAutoLedger, SYSTEM_ACCOUNT_CODES } from "@/lib/ledger";
-import { computeInvoiceTotals, round2 } from "@/lib/gst";
+import { computeInvoiceTotals, rateFromMrpDiscount, round2 } from "@/lib/gst";
 import { CreditAgentsService } from "@/services/credit-agents.service";
 import { CacheService } from "@/services/cache.service";
 import { getMrInvoiceEditWindow } from "@/lib/invoice-edit-window";
@@ -41,6 +41,7 @@ const UpdateInvoiceSchema = z.object({
   transport: z.string().optional().nullable(),
   vehicleNo: z.string().optional().nullable(),
   doctorId: z.string().uuid().nullable().optional(),
+  pricingMode: z.enum(["PTR_SCHEME", "MRP_DISCOUNT"]).optional(),
   items: z.array(EditInvoiceItemSchema).optional(),
 });
 
@@ -182,6 +183,7 @@ async function updateInvoice(
       parsed.data.transport !== undefined ||
       parsed.data.vehicleNo !== undefined ||
       parsed.data.doctorId !== undefined ||
+      parsed.data.pricingMode !== undefined ||
       parsed.data.date !== undefined;
 
     const isAdmin = req.user.role === Role.ADMIN || req.user.role === Role.MD;
@@ -253,13 +255,43 @@ async function updateInvoice(
         }
 
         let totals: ReturnType<typeof computeInvoiceTotals> | null = null;
+        const effectivePricingMode =
+          parsed.data.pricingMode ?? (existing.pricingMode === "MRP_DISCOUNT" ? "MRP_DISCOUNT" : "PTR_SCHEME");
 
         if (parsed.data.items && parsed.data.items.length > 0) {
-          const gstLines = parsed.data.items.map((i) => ({
-            price: Number(i.price),
-            quantity: i.quantity,
-            discountPct: Number(i.discountPct || 0),
-            gstPct: Number(i.gstPct || 0),
+          const isMrpMode = effectivePricingMode === "MRP_DISCOUNT";
+          const normalizedItems = parsed.data.items.map((item) => {
+            const discountPct = Math.min(100, Math.max(0, Number(item.discountPct || 0)));
+            const gstPct = Number(item.gstPct || 0);
+            if (isMrpMode) {
+              // In MRP_DISCOUNT mode, apply discount directly on MRP and store the
+              // net unit rate in OrderItem.price so ledgers/reports stay consistent
+              // without double-discounting.
+              const baseMrp = Number(item.mrp || 0) > 0 ? Number(item.mrp) : Number(item.price);
+              return {
+                item,
+                listPrice: baseMrp,
+                netPrice: rateFromMrpDiscount(baseMrp, discountPct),
+                discountPct,
+                gstPct,
+                mrpValue: baseMrp,
+              };
+            }
+            return {
+              item,
+              listPrice: Number(item.price),
+              netPrice: Number(item.price),
+              discountPct,
+              gstPct,
+              mrpValue: item.mrp ?? null,
+            };
+          });
+
+          const gstLines = normalizedItems.map((n) => ({
+            price: n.listPrice,
+            quantity: n.item.quantity,
+            discountPct: n.discountPct,
+            gstPct: n.gstPct,
           }));
           totals = computeInvoiceTotals(gstLines);
 
@@ -270,25 +302,28 @@ async function updateInvoice(
 
           // Insert new line items
           await tx.orderItem.createMany({
-            data: parsed.data.items.map((item) => ({
+            data: normalizedItems.map(({ item, netPrice, discountPct, gstPct, mrpValue }) => ({
               orderId: existing.orderId,
               productId: item.productId,
               quantity: item.quantity,
-              price: item.price,
+              price: netPrice,
               freeQty: item.freeQty ?? 0,
-              discountPct: item.discountPct ?? 0,
-              gstPct: item.gstPct ?? 0,
+              discountPct,
+              gstPct,
               batchNo: item.batchNo ?? null,
               mfgDate: item.mfgDate ? new Date(item.mfgDate) : null,
               expDate: item.expDate ? new Date(item.expDate) : null,
               hsnCode: item.hsnCode ?? null,
               packSize: item.packSize ?? null,
-              mrp: item.mrp ?? null,
+              mrp: mrpValue,
             })),
           });
         }
 
         const updateData: Prisma.InvoiceUpdateInput = {};
+        if (parsed.data.pricingMode !== undefined) {
+          updateData.pricingMode = effectivePricingMode;
+        }
 
         if (totals) {
           updateData.amount = totals.grandTotal;

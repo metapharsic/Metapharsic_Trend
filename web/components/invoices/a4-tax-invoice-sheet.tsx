@@ -2,7 +2,7 @@
 
 import React from "react";
 import { DocumentWatermark } from "@/components/ui/document-watermark";
-import { computeLineTotalsWithSplit, mrpDiscountPct } from "@/lib/gst";
+import { computeFreeStripsValue, computeLineTotalsWithSplit, mrpDiscountPct, round2 } from "@/lib/gst";
 
 export interface InvoiceOrderItem {
   id: string;
@@ -42,6 +42,7 @@ export interface InvoiceRecord {
   totalGst: string | null;
   roundOff: string;
   grandTotal: string | null;
+  pricingMode?: string | null;
 }
 
 export interface InvoiceCompanySettings {
@@ -496,7 +497,16 @@ export function A4TaxInvoiceSheet({
 
   const totalQuantity = order.items.reduce((sum, item) => sum + item.quantity, 0);
   const totalFreeQty = order.items.reduce((sum, item) => sum + (item.freeQty || 0), 0);
+  const totalStripsDelivered = totalQuantity + totalFreeQty;
+  const freeStripsValue = computeFreeStripsValue(
+    order.items.map((item) => ({ freeQty: item.freeQty || 0, rate: Number(item.price) }))
+  );
+  const isMrpDiscountMode = inv?.pricingMode === "MRP_DISCOUNT";
   const totalTaxable = classSummary.reduce((sum, c) => sum + c.taxableValue, 0);
+  const totalGrossMrp = round2(
+    order.items.reduce((sum, item) => sum + Number(item.mrp ?? item.price) * item.quantity, 0)
+  );
+  const totalMrpDiscount = round2(Math.max(0, totalGrossMrp - totalTaxable));
   const totalCgst = classSummary.reduce((sum, c) => sum + c.cgstAmount, 0);
   const totalSgst = classSummary.reduce((sum, c) => sum + c.sgstAmount, 0);
   const totalIgst = classSummary.reduce((sum, c) => sum + c.igstAmount, 0);
@@ -563,6 +573,11 @@ export function A4TaxInvoiceSheet({
               <h2 className="invoice-title text-base sm:text-lg font-serif font-black tracking-wide text-slate-950 uppercase leading-none">
                 TAX INVOICE
               </h2>
+              {isMrpDiscountMode && (
+                <span className="inline-block mt-0.5 px-1.5 py-0.5 border border-emerald-700 bg-emerald-50 text-emerald-900 font-mono font-bold text-[7px] uppercase tracking-wider">
+                  MRP − Discount Bill (No PTR)
+                </span>
+              )}
               <p className="text-[7.5px] font-mono font-bold text-slate-700 uppercase tracking-tight mt-0.5">
                 (UNDER SEC 31 CGST ACT 2017 &amp; RULE 46 CGST RULES)
               </p>
@@ -682,7 +697,46 @@ export function A4TaxInvoiceSheet({
         <div className="invoice-table-wrap border-2 border-slate-900 bg-transparent overflow-x-auto print:overflow-visible">
           <table className="invoice-table w-full min-w-[780px] print:min-w-0 table-fixed border-collapse text-[8.5px] bg-transparent">
             <colgroup>
-              {taxSplit === "CGST_SGST" ? (
+              {isMrpDiscountMode ? (
+                taxSplit === "CGST_SGST" ? (
+                  <>
+                    <col style={{ width: "2.3%" }} />
+                    <col style={{ width: "12.4%" }} />
+                    <col style={{ width: "6.8%" }} />
+                    <col style={{ width: "7.2%" }} />
+                    <col style={{ width: "7.8%" }} />
+                    <col style={{ width: "6.8%" }} />
+                    <col style={{ width: "3.6%" }} />
+                    <col style={{ width: "3.4%" }} />
+                    <col style={{ width: "6.5%" }} />
+                    <col style={{ width: "4.8%" }} />
+                    <col style={{ width: "6.4%" }} />
+                    <col style={{ width: "7.6%" }} />
+                    <col style={{ width: "4.4%" }} />
+                    <col style={{ width: "6.5%" }} />
+                    <col style={{ width: "6.5%" }} />
+                    <col style={{ width: "7.0%" }} />
+                  </>
+                ) : (
+                  <>
+                    <col style={{ width: "2.4%" }} />
+                    <col style={{ width: "13.8%" }} />
+                    <col style={{ width: "7.2%" }} />
+                    <col style={{ width: "7.8%" }} />
+                    <col style={{ width: "8.4%" }} />
+                    <col style={{ width: "7.2%" }} />
+                    <col style={{ width: "3.8%" }} />
+                    <col style={{ width: "3.5%" }} />
+                    <col style={{ width: "6.9%" }} />
+                    <col style={{ width: "5.0%" }} />
+                    <col style={{ width: "6.8%" }} />
+                    <col style={{ width: "8.2%" }} />
+                    <col style={{ width: "4.6%" }} />
+                    <col style={{ width: "6.2%" }} />
+                    <col style={{ width: "8.2%" }} />
+                  </>
+                )
+              ) : taxSplit === "CGST_SGST" ? (
                 <>
                   <col style={{ width: "2.3%" }} />
                   <col style={{ width: "11.4%" }} />
@@ -734,9 +788,18 @@ export function A4TaxInvoiceSheet({
                 <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">Qty</th>
                 <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">Free</th>
                 <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">M.R.P.</th>
-                <th className="py-1.5 px-1 text-right border-r border-slate-700">MRP Dis%</th>
-                <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">Rate</th>
-                <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">Dis%</th>
+                {isMrpDiscountMode ? (
+                  <>
+                    <th className="py-1.5 px-1 text-right border-r border-slate-700">Dis% (MRP)</th>
+                    <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">Net Rate</th>
+                  </>
+                ) : (
+                  <>
+                    <th className="py-1.5 px-1 text-right border-r border-slate-700">MRP Dis%</th>
+                    <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">Rate</th>
+                    <th className="py-1.5 px-1 text-right border-r border-slate-700 whitespace-nowrap">Dis%</th>
+                  </>
+                )}
                 <th className="py-1.5 px-1 text-right border-r border-slate-700">Taxable Val</th>
                 <th className="py-1.5 px-1 text-right border-r border-slate-700">
                   {taxSplit === "CGST_SGST" ? "GST%" : "IGST%"}
@@ -775,11 +838,24 @@ export function A4TaxInvoiceSheet({
                     <td className="py-1.5 px-1 text-right border-r border-slate-300 font-black text-slate-950 whitespace-nowrap tabular-nums align-top">{item.quantity}</td>
                     <td className="py-1.5 px-1 text-right border-r border-slate-300 text-slate-800 font-bold whitespace-nowrap tabular-nums align-top">{item.freeQty || "—"}</td>
                     <td className="py-1.5 px-1 text-right border-r border-slate-300 text-slate-800 whitespace-nowrap tabular-nums align-top">{formatInvoiceMoney(mrpDisplay)}</td>
-                    <td className="py-1.5 px-1 text-right border-r border-slate-300 text-emerald-800 font-semibold whitespace-nowrap tabular-nums align-top">
-                      {mrpDisplay > 0 ? `${mrpDiscountPct(mrpDisplay, Number(item.price)).toFixed(1)}%` : "—"}
-                    </td>
-                    <td className="py-1.5 px-1 text-right border-r border-slate-300 font-bold text-slate-950 whitespace-nowrap tabular-nums align-top">{formatInvoiceMoney(item.price)}</td>
-                    <td className="py-1.5 px-1 text-right border-r border-slate-300 text-slate-700 whitespace-nowrap tabular-nums align-top">{Number(item.discountPct).toFixed(1)}%</td>
+                    {isMrpDiscountMode ? (
+                      <>
+                        <td className="py-1.5 px-1 text-right border-r border-slate-300 text-emerald-800 font-semibold whitespace-nowrap tabular-nums align-top">
+                          {Number(item.discountPct).toFixed(1)}%
+                        </td>
+                        <td className="py-1.5 px-1 text-right border-r border-slate-300 font-bold text-slate-950 whitespace-nowrap tabular-nums align-top">
+                          {formatInvoiceMoney(item.price)}
+                        </td>
+                      </>
+                    ) : (
+                      <>
+                        <td className="py-1.5 px-1 text-right border-r border-slate-300 text-emerald-800 font-semibold whitespace-nowrap tabular-nums align-top">
+                          {mrpDisplay > 0 ? `${mrpDiscountPct(mrpDisplay, Number(item.price)).toFixed(1)}%` : "—"}
+                        </td>
+                        <td className="py-1.5 px-1 text-right border-r border-slate-300 font-bold text-slate-950 whitespace-nowrap tabular-nums align-top">{formatInvoiceMoney(item.price)}</td>
+                        <td className="py-1.5 px-1 text-right border-r border-slate-300 text-slate-700 whitespace-nowrap tabular-nums align-top">{Number(item.discountPct).toFixed(1)}%</td>
+                      </>
+                    )}
                     <td className="py-1.5 px-1 text-right border-r border-slate-300 font-bold text-slate-950 whitespace-nowrap tabular-nums align-top">{formatInvoiceMoney(t.taxableValue)}</td>
                     <td className="py-1.5 px-1 text-right border-r border-slate-300 text-slate-800 whitespace-nowrap tabular-nums align-top">{Number(item.gstPct).toFixed(1)}%</td>
                     <td className="py-1.5 px-1 text-right border-r border-slate-300 font-semibold text-slate-900 whitespace-nowrap tabular-nums align-top">
@@ -802,7 +878,7 @@ export function A4TaxInvoiceSheet({
                 </td>
                 <td className="py-1.5 px-1 text-right border-r border-slate-400 whitespace-nowrap tabular-nums">{totalQuantity}</td>
                 <td className="py-1.5 px-1 text-right border-r border-slate-400 whitespace-nowrap tabular-nums">{totalFreeQty || "—"}</td>
-                <td colSpan={4} className="py-1.5 px-1 text-right border-r border-slate-400 font-sans uppercase text-[7.5px] whitespace-nowrap">
+                <td colSpan={isMrpDiscountMode ? 3 : 4} className="py-1.5 px-1 text-right border-r border-slate-400 font-sans uppercase text-[7.5px] whitespace-nowrap">
                   Sub-Totals:
                 </td>
                 <td className="py-1.5 px-1 text-right border-r border-slate-400 whitespace-nowrap tabular-nums">{formatInvoiceMoney(totalTaxable)}</td>
@@ -928,6 +1004,18 @@ export function A4TaxInvoiceSheet({
           {/* Column 3: Financial Settlement Box & Double Signature Matrix */}
           <div className="space-y-1 flex flex-col justify-between min-w-0">
             <div className="border-2 border-slate-900 p-1.5 text-[8.5px] bg-slate-50/50 font-mono space-y-0.5">
+              {isMrpDiscountMode && (
+                <>
+                  <div className="flex justify-between">
+                    <span className="text-slate-700 font-sans text-[8px] font-bold">Gross @ MRP:</span>
+                    <span className="font-bold text-slate-950">₹{formatInvoiceMoney(totalGrossMrp)}</span>
+                  </div>
+                  <div className="flex justify-between text-slate-800">
+                    <span className="font-sans text-[8px] font-bold">Discount on MRP:</span>
+                    <span className="font-bold text-rose-700">−₹{formatInvoiceMoney(totalMrpDiscount)}</span>
+                  </div>
+                </>
+              )}
               <div className="flex justify-between">
                 <span className="text-slate-700 font-sans text-[8px] font-bold">Gross Taxable:</span>
                 <span className="font-bold text-slate-950">₹{formatInvoiceMoney(totalTaxable)}</span>
@@ -936,10 +1024,18 @@ export function A4TaxInvoiceSheet({
                 <span className="text-slate-700 font-sans text-[8px] font-bold">Total Tax (GST):</span>
                 <span className="font-bold text-slate-950">₹{formatInvoiceMoney(totalTax)}</span>
               </div>
-              {Number(inv?.totalDiscount ?? 0) > 0 && (
+              {!isMrpDiscountMode && Number(inv?.totalDiscount ?? 0) > 0 && (
                 <div className="flex justify-between text-slate-800">
                   <span className="font-sans text-[8px] font-bold">Trade Discount:</span>
                   <span className="font-bold text-rose-700">−₹{formatInvoiceMoney(inv?.totalDiscount ?? 0)}</span>
+                </div>
+              )}
+              {!isMrpDiscountMode && totalFreeQty > 0 && (
+                <div className="flex justify-between text-indigo-900 border-t border-dashed border-slate-300 pt-0.5">
+                  <span className="font-sans text-[7.5px] font-bold">
+                    Free Strips ({totalFreeQty} | Tot: {totalStripsDelivered}):
+                  </span>
+                  <span className="font-bold text-[7.5px]">₹{formatInvoiceMoney(freeStripsValue)} (info)</span>
                 </div>
               )}
               {Number(inv?.roundOff ?? 0) !== 0 && (

@@ -326,7 +326,7 @@ describe("Orders & Invoicing Central UI", () => {
                     pcdRate: 162,
                     price: "162",
                     ptr: "190",
-                    mrp: "1320",
+                    mrp: "237.50",
                     stockQty: 12,
                   },
                 ],

@@ -7,6 +7,7 @@ import {
   taxClassSummaryWithSplit,
   computeFreeStripsValue,
   mrpDiscountPct,
+  PTR_DISCOUNT_PCT,
   rateFromMrpDiscount,
   round2,
 } from "../lib/gst";
@@ -209,5 +210,23 @@ describe("MRP discount helpers", () => {
     expect(rateFromMrpDiscount(100, 20)).toBe(80);
     expect(rateFromMrpDiscount(100, 150)).toBe(0);
     expect(rateFromMrpDiscount(0, 20)).toBe(0);
+  });
+
+  it("supports PTR (20% off MRP + free strips) and MRP - Discount (50% off MRP) modes", () => {
+    // Mode 1: PTR_SCHEME (MRP 100 -> PTR 80, 10 billed + 5 free, 5% GST)
+    const ptrRate = rateFromMrpDiscount(100, PTR_DISCOUNT_PCT);
+    expect(ptrRate).toBe(80);
+    const ptrTotals = computeInvoiceTotals([{ quantity: 10, price: ptrRate, discountPct: 0, gstPct: 5 }]);
+    expect(ptrTotals.totalDiscount).toBe(0);
+    expect(ptrTotals.totalGst).toBe(40);
+    expect(ptrTotals.grandTotal).toBe(840);
+    expect(computeFreeStripsValue([{ freeQty: 5, rate: ptrRate }])).toBe(400);
+
+    // Mode 2: MRP_DISCOUNT (MRP 100, 50% direct discount, no PTR, 5% GST)
+    const mrpTotals = computeInvoiceTotals([{ quantity: 10, price: 100, discountPct: 50, gstPct: 5 }]);
+    expect(mrpTotals.totalDiscount).toBe(500);
+    expect(mrpTotals.totalGst).toBe(25);
+    expect(mrpTotals.grandTotal).toBe(525);
+    expect(rateFromMrpDiscount(100, 50)).toBe(50);
   });
 });

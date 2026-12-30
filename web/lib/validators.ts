@@ -174,6 +174,7 @@ export const CreateOrderSchema = z.object({
   distributorId: z.string().uuid(),
   doctorId: z.string().uuid().nullable().optional(),
   inventoryScope: z.enum(["COMPANY", "PCD"]).optional(),
+  pricingMode: z.enum(["PTR_SCHEME", "MRP_DISCOUNT"]).optional(),
   items: z.array(
     z.object({
       productId: z.string().uuid(),
@@ -205,6 +206,7 @@ export const UpdateOrderItemsSchema = z.object({
   status: z.enum(["PENDING", "CONFIRMED", "SHIPPED", "DELIVERED", "CANCELLED"]).optional(),
   chemistId: z.string().uuid().optional(),
   doctorId: z.string().uuid().nullable().optional(),
+  pricingMode: z.enum(["PTR_SCHEME", "MRP_DISCOUNT"]).optional(),
   items: z.array(
     z.object({
       productId: z.string().uuid(),

@@ -4,7 +4,7 @@ import { withAuth, AuthedRequest } from "@/lib/with-auth";
 import { ok, badRequest, notFound, forbidden, unauthorized, apiError } from "@/lib/api-response";
 import { UpdateOrderStatusSchema, UpdateOrderItemsSchema } from "@/lib/validators";
 import { bestSchemeFor, round2 } from "@/lib/scheme";
-import { computeInvoiceTotals, rateFromMrpDiscount } from "@/lib/gst";
+import { computeInvoiceTotals, PTR_DISCOUNT_PCT, rateFromMrpDiscount, type InvoicePricingMode } from "@/lib/gst";
 import { postAutoLedger, reverseAutoLedger, SYSTEM_ACCOUNT_CODES } from "@/lib/ledger";
 import { canTransitionOrder } from "@/lib/order-workflow";
 import { CacheService } from "@/services/cache.service";
@@ -216,8 +216,13 @@ async function updateOrderItemsInner(req: AuthedRequest, id: string, body: unkno
     where: { isActive: true, productId: { in: productIds }, validFrom: { lte: now }, validTo: { gte: now } },
   });
 
+  const requestedPricingMode = parsed.data.pricingMode;
+  const effectivePricingMode: InvoicePricingMode =
+    requestedPricingMode ??
+    (existing.invoice?.pricingMode === "MRP_DISCOUNT" ? "MRP_DISCOUNT" : "PTR_SCHEME");
+
   const lineItems = parsed.data.items.map((item) => {
-    const listPrice = priceMap.get(item.productId)!;
+    const fallbackListPrice = priceMap.get(item.productId)!;
     const product = productMap.get(item.productId)!;
     const candidates = schemes
       .filter((s) => s.productId === item.productId)
@@ -230,14 +235,29 @@ async function updateOrderItemsInner(req: AuthedRequest, id: string, body: unkno
         validFrom: s.validFrom,
         validTo: s.validTo,
       }));
-    const scheme = bestSchemeFor(candidates, item.quantity, now);
     const mrpNum = product.mrp != null ? Number(product.mrp) : 0;
-    const useMrpDiscount = item.mrpDiscountPct !== undefined && mrpNum > 0;
-    const discountPct = useMrpDiscount ? 0 : scheme ? scheme.discountPct : item.discountPct ?? 0;
-    const price = useMrpDiscount
-      ? rateFromMrpDiscount(mrpNum, item.mrpDiscountPct!)
-      : round2(listPrice * (1 - discountPct / 100));
     const gstPct = item.gstPct ?? (product.gstPct !== null ? Number(product.gstPct) : 0);
+
+    let listPrice: number;
+    let discountPct: number;
+    let price: number;
+
+    if (effectivePricingMode === "MRP_DISCOUNT" && (requestedPricingMode === "MRP_DISCOUNT" || existing.invoice?.pricingMode === "MRP_DISCOUNT")) {
+      listPrice = mrpNum > 0 ? mrpNum : fallbackListPrice;
+      discountPct = Math.min(100, Math.max(0, item.discountPct ?? item.mrpDiscountPct ?? 0));
+      price = rateFromMrpDiscount(listPrice, discountPct);
+    } else {
+      listPrice =
+        requestedPricingMode === "PTR_SCHEME" && mrpNum > 0
+          ? rateFromMrpDiscount(mrpNum, PTR_DISCOUNT_PCT)
+          : fallbackListPrice;
+      const scheme = bestSchemeFor(candidates, item.quantity, now);
+      const useMrpDiscount = item.mrpDiscountPct !== undefined && mrpNum > 0;
+      discountPct = useMrpDiscount ? 0 : scheme ? scheme.discountPct : item.discountPct ?? 0;
+      price = useMrpDiscount
+        ? rateFromMrpDiscount(mrpNum, item.mrpDiscountPct!)
+        : round2(listPrice * (1 - discountPct / 100));
+    }
 
     return {
       productId: item.productId,
@@ -325,6 +345,7 @@ async function updateOrderItemsInner(req: AuthedRequest, id: string, body: unkno
           totalGst: gstTotals.totalGst,
           roundOff: gstTotals.roundOff,
           grandTotal: gstTotals.grandTotal,
+          pricingMode: effectivePricingMode,
           ...(wasPaid ? { paid: false } : {}),
         },
       });
@@ -375,6 +396,7 @@ async function updateOrderItemsInner(req: AuthedRequest, id: string, body: unkno
           totalGst: gstTotals.totalGst,
           roundOff: gstTotals.roundOff,
           grandTotal: gstTotals.grandTotal,
+          pricingMode: effectivePricingMode,
         },
       });
 

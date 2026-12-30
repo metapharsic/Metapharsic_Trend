@@ -953,6 +953,7 @@ model Invoice {
   totalGst     Decimal? @db.Decimal(10, 2)
   roundOff     Decimal  @default(0) @db.Decimal(10, 2)
   grandTotal   Decimal? @db.Decimal(10, 2)
+  pricingMode  String   @default("PTR_SCHEME")
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

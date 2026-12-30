@@ -5,7 +5,7 @@ import { ok, created, badRequest, notFound, unauthorized, apiError } from "@/lib
 import { CreateOrderSchema, PaginationSchema } from "@/lib/validators";
 import { bestSchemeFor, round2 } from "@/lib/scheme";
 import { outstandingBalance, canPlaceOrder } from "@/lib/credit";
-import { computeInvoiceTotals, rateFromMrpDiscount } from "@/lib/gst";
+import { computeInvoiceTotals, PTR_DISCOUNT_PCT, rateFromMrpDiscount, type InvoicePricingMode } from "@/lib/gst";
 import { postAutoLedger, SYSTEM_ACCOUNT_CODES } from "@/lib/ledger";
 import { CacheService } from "@/services/cache.service";
 import { autoSendInvoiceWhatsApp } from "@/services/invoice-whatsapp.service";
@@ -204,7 +204,8 @@ async function createOrder(req: AuthedRequest) {
     const parsed = CreateOrderSchema.safeParse(body);
     if (!parsed.success) return badRequest("Validation error", parsed.error.flatten());
 
-    const { chemistId, distributorId, doctorId, inventoryScope, items, lrNo, lrDate, cases, dueDate, transport, vehicleNo } = parsed.data;
+    const { chemistId, distributorId, doctorId, inventoryScope, pricingMode, items, lrNo, lrDate, cases, dueDate, transport, vehicleNo } = parsed.data;
+    const effectivePricingMode: InvoicePricingMode = pricingMode ?? "PTR_SCHEME";
 
     const [chemist, distributor] = await Promise.all([
       db.chemist.findUnique({ where: { id: chemistId } }),
@@ -238,7 +239,7 @@ async function createOrder(req: AuthedRequest) {
     const appliedSchemes: { productId: string; scheme: string; discountPct: number }[] = [];
 
     const lineItems = items.map((item) => {
-      const listPrice = priceMap.get(item.productId)!;
+      const fallbackListPrice = priceMap.get(item.productId)!;
       const product = productMap.get(item.productId)!;
       const candidates = schemes
         .filter((s) => s.productId === item.productId)
@@ -252,25 +253,43 @@ async function createOrder(req: AuthedRequest) {
           validTo: s.validTo,
         }));
 
-      const scheme = bestSchemeFor(candidates, item.quantity, now);
-      // Optional MRP-based discount: computes the billed rate directly from MRP
-      // without disturbing existing PTR / scheme / discountPct behavior when omitted.
       const mrpNum = product.mrp != null ? Number(product.mrp) : 0;
-      const useMrpDiscount = item.mrpDiscountPct !== undefined && mrpNum > 0;
-      // A manual line discount only applies when no automatic scheme fired —
-      // schemes and manual discounts are alternatives, never stacked.
-      const discountPct = useMrpDiscount ? 0 : scheme ? scheme.discountPct : item.discountPct ?? 0;
-      const price = useMrpDiscount
-        ? rateFromMrpDiscount(mrpNum, item.mrpDiscountPct!)
-        : round2(listPrice * (1 - discountPct / 100));
       const gstPct = item.gstPct ?? (product.gstPct !== null ? Number(product.gstPct) : 0);
 
-      if (scheme && !useMrpDiscount) {
-        appliedSchemes.push({
-          productId: item.productId,
-          scheme: scheme.name,
-          discountPct: scheme.discountPct,
-        });
+      let listPrice: number;
+      let discountPct: number;
+      let price: number;
+      let scheme: ReturnType<typeof bestSchemeFor> = null;
+
+      if (pricingMode === "MRP_DISCOUNT") {
+        // Direct MRP − Discount mode: no PTR concept and no automatic PTR scheme stacking.
+        listPrice = mrpNum > 0 ? mrpNum : fallbackListPrice;
+        discountPct = Math.min(100, Math.max(0, item.discountPct ?? item.mrpDiscountPct ?? 0));
+        price = rateFromMrpDiscount(listPrice, discountPct);
+      } else {
+        // PTR_SCHEME enforces PTR = 20% off MRP when explicitly selected;
+        // omitted pricingMode preserves legacy product.ptr/price lookup verbatim.
+        listPrice =
+          pricingMode === "PTR_SCHEME" && mrpNum > 0
+            ? rateFromMrpDiscount(mrpNum, PTR_DISCOUNT_PCT)
+            : fallbackListPrice;
+        scheme = bestSchemeFor(candidates, item.quantity, now);
+        // Optional MRP-based discount override without disturbing PTR/scheme behavior when omitted.
+        const useMrpDiscount = item.mrpDiscountPct !== undefined && mrpNum > 0;
+        // A manual line discount only applies when no automatic scheme fired —
+        // schemes and manual discounts are alternatives, never stacked.
+        discountPct = useMrpDiscount ? 0 : scheme ? scheme.discountPct : item.discountPct ?? 0;
+        price = useMrpDiscount
+          ? rateFromMrpDiscount(mrpNum, item.mrpDiscountPct!)
+          : round2(listPrice * (1 - discountPct / 100));
+
+        if (scheme && !useMrpDiscount) {
+          appliedSchemes.push({
+            productId: item.productId,
+            scheme: scheme.name,
+            discountPct: scheme.discountPct,
+          });
+        }
       }
 
       return {
@@ -367,6 +386,7 @@ async function createOrder(req: AuthedRequest) {
           totalGst: gstTotals.totalGst,
           roundOff: gstTotals.roundOff,
           grandTotal: gstTotals.grandTotal,
+          pricingMode: effectivePricingMode,
         },
       });
 

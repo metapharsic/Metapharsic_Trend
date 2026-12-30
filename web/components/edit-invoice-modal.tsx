@@ -3,7 +3,14 @@
 import React, { useState, useEffect } from "react";
 import { X, Plus, Trash2, Save, FileText, User, Truck, AlertCircle, Stethoscope } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
-import { computeInvoiceTotals, mrpDiscountPct, rateFromMrpDiscount, round2 } from "@/lib/gst";
+import {
+  computeInvoiceTotals,
+  mrpDiscountPct,
+  PTR_DISCOUNT_PCT,
+  rateFromMrpDiscount,
+  round2,
+  type InvoicePricingMode,
+} from "@/lib/gst";
 import { SearchableSelect } from "@/components/searchable-select";
 
 interface DoctorOption {
@@ -73,6 +80,7 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
   const [invoiceDate, setInvoiceDate] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [paid, setPaid] = useState(false);
+  const [pricingMode, setPricingMode] = useState<InvoicePricingMode>("PTR_SCHEME");
 
   // Party / Billing Details
   const [partyName, setPartyName] = useState("");
@@ -151,6 +159,7 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
         setInvoiceDate(inv.createdAt ? new Date(inv.createdAt).toISOString().slice(0, 10) : "");
         setDueDate(inv.dueDate ? new Date(inv.dueDate).toISOString().slice(0, 10) : "");
         setPaid(Boolean(inv.paid));
+        setPricingMode(inv.pricingMode === "MRP_DISCOUNT" ? "MRP_DISCOUNT" : "PTR_SCHEME");
 
         const chemName = inv.order?.chemist?.name?.trim();
         const isPlaceholderName = !chemName || /^(address|name|shop|store|n\/?a|unknown|customer|chemist|-+|\.+)$/i.test(chemName);
@@ -281,12 +290,30 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
     setItems((prev) => prev.filter((_, i) => i !== index));
   };
 
+  const isMrpMode = pricingMode === "MRP_DISCOUNT";
+
+  const handlePricingModeChange = (nextMode: InvoicePricingMode) => {
+    if (nextMode === pricingMode) return;
+    setPricingMode(nextMode);
+    setItems((prev) =>
+      prev.map((item) => {
+        if (nextMode === "PTR_SCHEME" && item.mrp > 0) {
+          return { ...item, price: rateFromMrpDiscount(item.mrp, PTR_DISCOUNT_PCT) };
+        }
+        if (nextMode === "MRP_DISCOUNT" && item.mrp > 0 && item.discountPct === 0) {
+          return { ...item, discountPct: mrpDiscountPct(item.mrp, item.price) };
+        }
+        return item;
+      })
+    );
+  };
+
   // Live Totals calculation
   const calculatedTotals = React.useMemo(() => {
     const validLines = items
       .filter((i) => i.productId && i.quantity > 0)
       .map((i) => ({
-        price: Number(i.price || 0),
+        price: isMrpMode ? Number(i.mrp || i.price || 0) : Number(i.price || 0),
         quantity: Number(i.quantity || 0),
         discountPct: Number(i.discountPct || 0),
         gstPct: Number(i.gstPct || 0),
@@ -303,7 +330,7 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
       };
     }
     return computeInvoiceTotals(validLines);
-  }, [items]);
+  }, [items, isMrpMode]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -333,12 +360,13 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
         vehicleNo: vehicleNo.trim() || null,
         cases: Number(cases) || 1,
         doctorId: doctorId || null,
+        pricingMode,
         items: validItems.map((i) => ({
           id: i.id,
           productId: i.productId,
           quantity: Number(i.quantity),
-          freeQty: Number(i.freeQty || 0),
-          price: Number(i.price),
+          freeQty: isMrpMode ? 0 : Number(i.freeQty || 0),
+          price: isMrpMode ? Number(i.mrp > 0 ? i.mrp : i.price) : Number(i.price),
           discountPct: Number(i.discountPct || 0),
           gstPct: Number(i.gstPct || 0),
           batchNo: i.batchNo.trim() || null,
@@ -398,6 +426,38 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
                 <span>{error}</span>
               </div>
             )}
+
+            {/* SECTION 0: Invoice Pricing Mode Selector */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => handlePricingModeChange("PTR_SCHEME")}
+                className={`text-left rounded-xl border-2 px-3.5 py-2.5 transition ${
+                  !isMrpMode
+                    ? "border-indigo-600 bg-indigo-50/70"
+                    : "border-slate-200 bg-white hover:border-slate-300"
+                }`}
+              >
+                <p className={`text-xs font-bold ${!isMrpMode ? "text-indigo-900" : "text-slate-800"}`}>
+                  PTR (20% off MRP) + Free Strips
+                </p>
+                <p className="text-[11px] text-slate-500">Rate = 20% below MRP, free strips calculated on top</p>
+              </button>
+              <button
+                type="button"
+                onClick={() => handlePricingModeChange("MRP_DISCOUNT")}
+                className={`text-left rounded-xl border-2 px-3.5 py-2.5 transition ${
+                  isMrpMode
+                    ? "border-emerald-600 bg-emerald-50/70"
+                    : "border-slate-200 bg-white hover:border-slate-300"
+                }`}
+              >
+                <p className={`text-xs font-bold ${isMrpMode ? "text-emerald-900" : "text-slate-800"}`}>
+                  MRP − Discount % (No PTR)
+                </p>
+                <p className="text-[11px] text-slate-500">Direct % discount applied on MRP itself</p>
+              </button>
+            </div>
 
             {/* SECTION 1: Invoice Key Dates & Settlement Status */}
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 p-4 bg-slate-50 rounded-xl border border-slate-200">
@@ -620,9 +680,18 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
                       <th className="px-2 py-2.5 w-16 text-right">Qty</th>
                       <th className="px-2 py-2.5 w-14 text-right">Free</th>
                       <th className="px-2 py-2.5 w-20 text-right">MRP</th>
-                      <th className="px-2 py-2.5 w-20 text-right text-emerald-700">MRP Dis%</th>
-                      <th className="px-2 py-2.5 w-20 text-right">Rate (PTR)</th>
-                      <th className="px-2 py-2.5 w-16 text-right">Disc%</th>
+                      {isMrpMode ? (
+                        <>
+                          <th className="px-2 py-2.5 w-20 text-right text-emerald-700">Dis% (MRP)</th>
+                          <th className="px-2 py-2.5 w-20 text-right">Net Rate</th>
+                        </>
+                      ) : (
+                        <>
+                          <th className="px-2 py-2.5 w-20 text-right text-emerald-700">MRP Dis%</th>
+                          <th className="px-2 py-2.5 w-20 text-right">Rate (PTR)</th>
+                          <th className="px-2 py-2.5 w-16 text-right">Disc%</th>
+                        </>
+                      )}
                       <th className="px-2 py-2.5 w-16 text-right">GST%</th>
                       <th className="px-3 py-2.5 w-24 text-right">Amount</th>
                       <th className="px-2 py-2.5 w-10 text-center"></th>
@@ -630,7 +699,8 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-mono">
                     {items.map((item, idx) => {
-                      const gross = Number(item.quantity || 0) * Number(item.price || 0);
+                      const baseUnit = isMrpMode ? Number(item.mrp || item.price || 0) : Number(item.price || 0);
+                      const gross = Number(item.quantity || 0) * baseUnit;
                       const disc = gross * (Number(item.discountPct || 0) / 100);
                       const taxable = gross - disc;
                       const tax = taxable * (Number(item.gstPct || 0) / 100);
@@ -647,7 +717,7 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
                               <option value="">-- Select Product --</option>
                               {products.some((p) => p.inventoryScope === "PCD") ? (
                                 <>
-                                  <optgroup label="Our Products (Company PTR)">
+                                  <optgroup label={isMrpMode ? "Our Products" : "Our Products (Company PTR)"}>
                                     {products
                                       .filter((p) => p.inventoryScope !== "PCD")
                                       .map((p) => (
@@ -656,7 +726,7 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
                                         </option>
                                       ))}
                                   </optgroup>
-                                  <optgroup label="PCD Exclusive Products (PTR)">
+                                  <optgroup label={isMrpMode ? "PCD Exclusive Products" : "PCD Exclusive Products (PTR)"}>
                                     {products
                                       .filter((p) => p.inventoryScope === "PCD")
                                       .map((p) => (
@@ -705,9 +775,10 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
                             <input
                               type="number"
                               min="0"
-                              value={item.freeQty}
+                              disabled={isMrpMode}
+                              value={isMrpMode ? 0 : item.freeQty}
                               onChange={(e) => updateItem(idx, { freeQty: Math.max(0, parseInt(e.target.value) || 0) })}
-                              className="w-full px-2 py-1 border border-slate-200 rounded text-xs text-right"
+                              className="w-full px-2 py-1 border border-slate-200 rounded text-xs text-right disabled:bg-slate-100 disabled:text-slate-400"
                             />
                           </td>
                           <td className="px-2 py-2">
@@ -722,44 +793,73 @@ export function EditInvoiceModal({ invoiceId, onClose, onSaved }: EditInvoiceMod
                               title="MRP used to calculate MRP Dis%"
                             />
                           </td>
-                          <td className="px-2 py-2">
-                            <input
-                              type="number"
-                              step="0.1"
-                              min="0"
-                              max="100"
-                              disabled={!item.mrp || item.mrp <= 0}
-                              value={item.mrp > 0 ? mrpDiscountPct(item.mrp, item.price) : ""}
-                              placeholder="—"
-                              onChange={(e) => {
-                                const pct = Math.min(100, Math.max(0, parseFloat(e.target.value) || 0));
-                                updateItem(idx, { price: rateFromMrpDiscount(item.mrp, pct) });
-                              }}
-                              className="w-full px-2 py-1 border border-emerald-200 bg-emerald-50/50 rounded text-xs text-right font-semibold text-emerald-800 disabled:bg-slate-100 disabled:text-slate-400"
-                              title="Discount % off MRP — updates Rate (PTR) automatically"
-                            />
-                          </td>
-                          <td className="px-2 py-2">
-                            <input
-                              type="number"
-                              step="0.01"
-                              min="0"
-                              value={item.price}
-                              onChange={(e) => updateItem(idx, { price: Math.max(0, parseFloat(e.target.value) || 0) })}
-                              className="w-full px-2 py-1 border border-slate-200 rounded text-xs text-right"
-                            />
-                          </td>
-                          <td className="px-2 py-2">
-                            <input
-                              type="number"
-                              step="0.1"
-                              min="0"
-                              max="100"
-                              value={item.discountPct}
-                              onChange={(e) => updateItem(idx, { discountPct: Math.max(0, parseFloat(e.target.value) || 0) })}
-                              className="w-full px-2 py-1 border border-slate-200 rounded text-xs text-right"
-                            />
-                          </td>
+                          {isMrpMode ? (
+                            <>
+                              <td className="px-2 py-2">
+                                <input
+                                  type="number"
+                                  step="0.1"
+                                  min="0"
+                                  max="100"
+                                  value={item.discountPct}
+                                  onChange={(e) => {
+                                    const pct = Math.min(100, Math.max(0, parseFloat(e.target.value) || 0));
+                                    const baseMrp = item.mrp > 0 ? item.mrp : item.price;
+                                    updateItem(idx, {
+                                      discountPct: pct,
+                                      price: rateFromMrpDiscount(baseMrp, pct),
+                                    });
+                                  }}
+                                  className="w-full px-2 py-1 border border-emerald-200 bg-emerald-50/50 rounded text-xs text-right font-semibold text-emerald-800"
+                                  title="Discount % applied directly on MRP"
+                                />
+                              </td>
+                              <td className="px-2 py-2 text-right font-semibold text-slate-900">
+                                ₹{rateFromMrpDiscount(item.mrp > 0 ? item.mrp : item.price, item.discountPct).toFixed(2)}
+                              </td>
+                            </>
+                          ) : (
+                            <>
+                              <td className="px-2 py-2">
+                                <input
+                                  type="number"
+                                  step="0.1"
+                                  min="0"
+                                  max="100"
+                                  disabled={!item.mrp || item.mrp <= 0}
+                                  value={item.mrp > 0 ? mrpDiscountPct(item.mrp, item.price) : ""}
+                                  placeholder="—"
+                                  onChange={(e) => {
+                                    const pct = Math.min(100, Math.max(0, parseFloat(e.target.value) || 0));
+                                    updateItem(idx, { price: rateFromMrpDiscount(item.mrp, pct) });
+                                  }}
+                                  className="w-full px-2 py-1 border border-emerald-200 bg-emerald-50/50 rounded text-xs text-right font-semibold text-emerald-800 disabled:bg-slate-100 disabled:text-slate-400"
+                                  title="Discount % off MRP — updates Rate (PTR) automatically"
+                                />
+                              </td>
+                              <td className="px-2 py-2">
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  min="0"
+                                  value={item.price}
+                                  onChange={(e) => updateItem(idx, { price: Math.max(0, parseFloat(e.target.value) || 0) })}
+                                  className="w-full px-2 py-1 border border-slate-200 rounded text-xs text-right"
+                                />
+                              </td>
+                              <td className="px-2 py-2">
+                                <input
+                                  type="number"
+                                  step="0.1"
+                                  min="0"
+                                  max="100"
+                                  value={item.discountPct}
+                                  onChange={(e) => updateItem(idx, { discountPct: Math.max(0, parseFloat(e.target.value) || 0) })}
+                                  className="w-full px-2 py-1 border border-slate-200 rounded text-xs text-right"
+                                />
+                              </td>
+                            </>
+                          )}
                           <td className="px-2 py-2">
                             <select
                               value={item.gstPct}

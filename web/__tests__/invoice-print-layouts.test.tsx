@@ -327,4 +327,51 @@ describe("Invoice Print Layout — Full A4 Portrait Pattern Only", () => {
     expect(cols.reduce((a, b) => a + b, 0)).toBeCloseTo(100, 1);
     expect(container.querySelector(".a4-sheet")).toHaveAttribute("data-single-page", "false");
   });
+
+  it("renders MRP − Discount Bill cleanly without PTR/MRP Dis% columns and sums to 100%", async () => {
+    const order = buildSampleOrder("ord-11112222", "INV-2026-001", "City Pharmacy");
+    order.invoice = {
+      ...order.invoice!,
+      pricingMode: "MRP_DISCOUNT",
+      totalDiscount: "500.00",
+      totalGst: "25.00",
+      grandTotal: "525.00",
+      amount: "500.00",
+    } as any;
+    order.items = [
+      {
+        ...order.items[0],
+        quantity: 10,
+        freeQty: 0,
+        mrp: "100.00",
+        price: "50.00",
+        discountPct: "50.00",
+        gstPct: "5.00",
+      },
+    ];
+
+    mockedGet.mockImplementationOnce(async () => ({ data: { data: { order } } }));
+    const { container } = render(<InvoicePage />);
+
+    expect(await screen.findByText(/MRP − Discount Bill/i)).toBeInTheDocument();
+    expect(screen.getByText("Dis% (MRP)")).toBeInTheDocument();
+    expect(screen.getByText("Net Rate")).toBeInTheDocument();
+    expect(screen.queryByText("MRP Dis%")).not.toBeInTheDocument();
+    expect(screen.getByText("Gross @ MRP:")).toBeInTheDocument();
+    expect(screen.getByText("Discount on MRP:")).toBeInTheDocument();
+    const cols = Array.from(container.querySelectorAll("colgroup col")).map((c) =>
+      parseFloat((c as HTMLElement).style.width || "0")
+    );
+    expect(cols).toHaveLength(15);
+    expect(cols.reduce((a, b) => a + b, 0)).toBeCloseTo(100, 1);
+  });
+
+  it("shows informational free strips total & value on PTR_SCHEME invoices", async () => {
+    const order = buildSampleOrder("ord-11112222", "INV-2026-001", "City Pharmacy");
+    order.invoice = { ...order.invoice!, pricingMode: "PTR_SCHEME" } as any;
+    mockedGet.mockImplementationOnce(async () => ({ data: { data: { order } } }));
+    render(<InvoicePage />);
+
+    expect(await screen.findByText(/Free Strips \(10 \| Tot:/i)).toBeInTheDocument();
+  });
 });

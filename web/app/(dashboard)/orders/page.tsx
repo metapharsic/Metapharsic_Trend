@@ -51,7 +51,12 @@ import { CollectPaymentModal } from "@/components/orders/collect-payment-modal";
 import { InvoicingCharts } from "@/components/orders/invoicing-charts";
 import { downloadOrdersInvoicingExcel } from "@/lib/orders-excel-export";
 import { getMrInvoiceEditWindow } from "@/lib/invoice-edit-window";
-import { mrpDiscountPct, rateFromMrpDiscount } from "@/lib/gst";
+import {
+  mrpDiscountPct,
+  PTR_DISCOUNT_PCT,
+  rateFromMrpDiscount,
+  type InvoicePricingMode,
+} from "@/lib/gst";
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 interface OrderItem {
@@ -3606,21 +3611,38 @@ function computeBestScheme(schemes: ActiveScheme[], productId: string, quantity:
 function estimateOrderTotals(
   items: LineItem[],
   products: Product[],
-  schemes: ActiveScheme[]
+  schemes: ActiveScheme[],
+  pricingMode: InvoicePricingMode = "PTR_SCHEME"
 ) {
   return items.reduce(
     (acc, it) => {
       const p = products.find((prod) => prod.id === it.productId);
       if (!p) return acc;
-      const listRate = getProductRate(p);
       const qty = it.quantity || 0;
+      const freeQty = it.freeQty || 0;
       const mrpNum = p.mrp != null ? Number(p.mrp) : 0;
-      const useMrpDisc = it.mrpDiscountPct !== undefined && it.mrpDiscountPct !== null && mrpNum > 0;
       const isPcd = p.inventoryScope === "PCD";
-      const scheme = useMrpDisc ? null : computeBestScheme(schemes, it.productId, qty);
-      const effectiveDiscPct = useMrpDisc ? 0 : scheme ? scheme.discountPct : it.discountPct || 0;
-      const gross = useMrpDisc ? rateFromMrpDiscount(mrpNum, it.mrpDiscountPct!) * qty : listRate * qty;
-      const disc = useMrpDisc ? 0 : gross * (effectiveDiscPct / 100);
+
+      let gross = 0;
+      let disc = 0;
+      let freeValue = 0;
+
+      if (pricingMode === "MRP_DISCOUNT") {
+        const baseMrp = mrpNum > 0 ? mrpNum : getProductRate(p);
+        const discPct = Math.min(100, Math.max(0, it.discountPct || 0));
+        gross = baseMrp * qty;
+        disc = gross * (discPct / 100);
+      } else {
+        const listRate = mrpNum > 0 ? rateFromMrpDiscount(mrpNum, PTR_DISCOUNT_PCT) : getProductRate(p);
+        const useMrpDisc = it.mrpDiscountPct !== undefined && it.mrpDiscountPct !== null && mrpNum > 0;
+        const scheme = useMrpDisc ? null : computeBestScheme(schemes, it.productId, qty);
+        const effectiveDiscPct = useMrpDisc ? 0 : scheme ? scheme.discountPct : it.discountPct || 0;
+        const unitRate = useMrpDisc ? rateFromMrpDiscount(mrpNum, it.mrpDiscountPct!) : listRate;
+        gross = unitRate * qty;
+        disc = useMrpDisc ? 0 : gross * (effectiveDiscPct / 100);
+        freeValue = freeQty * unitRate;
+      }
+
       const net = gross - disc;
       const gst = net * ((Number(p.gstPct) || 0) / 100);
       return {
@@ -3631,9 +3653,75 @@ function estimateOrderTotals(
         netTaxable: acc.netTaxable + net,
         gst: acc.gst + gst,
         grandTotal: acc.grandTotal + net + gst,
+        totalFreeQty: acc.totalFreeQty + (pricingMode === "PTR_SCHEME" ? freeQty : 0),
+        totalStrips: acc.totalStrips + qty + (pricingMode === "PTR_SCHEME" ? freeQty : 0),
+        freeValue: acc.freeValue + freeValue,
       };
     },
-    { gross: 0, companyGross: 0, pcdGross: 0, discount: 0, netTaxable: 0, gst: 0, grandTotal: 0 }
+    {
+      gross: 0,
+      companyGross: 0,
+      pcdGross: 0,
+      discount: 0,
+      netTaxable: 0,
+      gst: 0,
+      grandTotal: 0,
+      totalFreeQty: 0,
+      totalStrips: 0,
+      freeValue: 0,
+    }
+  );
+}
+
+function InvoiceTypeToggle({
+  value,
+  onChange,
+}: {
+  value: InvoicePricingMode;
+  onChange: (mode: InvoicePricingMode) => void;
+}) {
+  return (
+    <div className="space-y-1.5 min-w-0">
+      <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider">
+        Invoice Billing Type *
+      </label>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <button
+          type="button"
+          data-testid="invoice-type-ptr"
+          onClick={() => onChange("PTR_SCHEME")}
+          className={`text-left rounded-xl border-2 px-3 py-2.5 transition ${
+            value === "PTR_SCHEME"
+              ? "border-indigo-600 bg-indigo-50/70 shadow-xs"
+              : "border-slate-200 bg-white hover:border-slate-300"
+          }`}
+        >
+          <p className={`text-xs font-bold ${value === "PTR_SCHEME" ? "text-indigo-900" : "text-slate-800"}`}>
+            PTR (20% off MRP) + Free Strips
+          </p>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            Rate = 20% below MRP, free strips calculated on top
+          </p>
+        </button>
+        <button
+          type="button"
+          data-testid="invoice-type-mrp"
+          onClick={() => onChange("MRP_DISCOUNT")}
+          className={`text-left rounded-xl border-2 px-3 py-2.5 transition ${
+            value === "MRP_DISCOUNT"
+              ? "border-emerald-600 bg-emerald-50/70 shadow-xs"
+              : "border-slate-200 bg-white hover:border-slate-300"
+          }`}
+        >
+          <p className={`text-xs font-bold ${value === "MRP_DISCOUNT" ? "text-emerald-900" : "text-slate-800"}`}>
+            MRP − Discount % (No PTR)
+          </p>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            Direct discount % applied on MRP itself (e.g. 50% off MRP)
+          </p>
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -3643,6 +3731,7 @@ function OrderLineItemsEditor({
   activeSchemes = [],
   isStrictAdmin = false,
   defaultLinePool = "ALL",
+  pricingMode = "PTR_SCHEME",
   onUpdate,
   onAdd,
   onRemove,
@@ -3652,19 +3741,28 @@ function OrderLineItemsEditor({
   activeSchemes?: ActiveScheme[];
   isStrictAdmin?: boolean;
   defaultLinePool?: "ALL" | "COMPANY" | "PCD";
+  pricingMode?: InvoicePricingMode;
   onUpdate: (index: number, patch: Partial<LineItem>) => void;
   onAdd: () => void;
   onRemove: (index: number) => void;
 }) {
-  const summary = estimateOrderTotals(items, products, activeSchemes);
+  const isMrpMode = pricingMode === "MRP_DISCOUNT";
+  const summary = estimateOrderTotals(items, products, activeSchemes, pricingMode);
   const companyProducts = useMemo(() => products.filter((p) => p.inventoryScope !== "PCD"), [products]);
   const pcdProducts = useMemo(() => products.filter((p) => p.inventoryScope === "PCD"), [products]);
 
   const formatProdOption = (p: Product) => {
-    const rate = getProductRate(p);
+    const mrpVal = p.mrp != null ? Number(p.mrp) : 0;
+    const rate = isMrpMode
+      ? mrpVal > 0
+        ? mrpVal
+        : getProductRate(p)
+      : mrpVal > 0
+      ? rateFromMrpDiscount(mrpVal, PTR_DISCOUNT_PCT)
+      : getProductRate(p);
     const poolTag = p.inventoryScope === "PCD" ? "[PCD]" : "[OUR]";
     const stockPart = typeof p.stockQty === "number" ? ` · Stock: ${p.stockQty}` : "";
-    const ratePart = rate > 0 ? ` · ₹${rate}` : "";
+    const ratePart = rate > 0 ? ` · ${isMrpMode ? "MRP " : ""}₹${rate}` : "";
     return `${poolTag} ${p.name} — SKU ${p.sku}${stockPart}${ratePart}`;
   };
 
@@ -3674,30 +3772,51 @@ function OrderLineItemsEditor({
         <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">
           Products{" "}
           <span className="font-normal normal-case text-slate-400">
-            {pcdProducts.length > 0
-              ? "— Select Our Products and/or PCD Medicines per item in one bill (PTR pricing)"
-              : "— PTR pricing governed by Admin master + auto-schemes"}
+            {isMrpMode
+              ? "— Billed directly on MRP minus Discount % (no PTR)"
+              : pcdProducts.length > 0
+              ? "— Select Our Products and/or PCD Medicines (PTR = 20% off MRP + Free Strips)"
+              : "— PTR = 20% off MRP + Free Strips"}
           </span>
         </label>
         <div className="space-y-2.5 min-w-0">
           {items.map((item, index) => {
             const product = products.find((p) => p.id === item.productId);
             const isPcdLine = product?.inventoryScope === "PCD";
-            const unitPrice = product ? getProductRate(product) : 0;
+            const mrpNum = product?.mrp != null ? Number(product.mrp) : 0;
+            const unitPrice = product
+              ? isMrpMode
+                ? mrpNum > 0
+                  ? mrpNum
+                  : getProductRate(product)
+                : mrpNum > 0
+                ? rateFromMrpDiscount(mrpNum, PTR_DISCOUNT_PCT)
+                : getProductRate(product)
+              : 0;
             const stock = product?.stockQty;
             const lowStock = typeof stock === "number" && stock < item.quantity;
-            const matchedScheme = item.productId
-              ? computeBestScheme(activeSchemes, item.productId, item.quantity)
-              : null;
-            const mrpNum = product?.mrp != null ? Number(product.mrp) : 0;
+            const matchedScheme =
+              !isMrpMode && item.productId
+                ? computeBestScheme(activeSchemes, item.productId, item.quantity)
+                : null;
             const useMrpDisc =
-              item.mrpDiscountPct !== undefined && item.mrpDiscountPct !== null && mrpNum > 0;
-            const effectiveRate = useMrpDisc
+              !isMrpMode && item.mrpDiscountPct !== undefined && item.mrpDiscountPct !== null && mrpNum > 0;
+            const effectiveRate = isMrpMode
+              ? rateFromMrpDiscount(unitPrice, item.discountPct || 0)
+              : useMrpDisc
               ? rateFromMrpDiscount(mrpNum, item.mrpDiscountPct!)
               : unitPrice;
-            const effectiveDisc = useMrpDisc ? 0 : matchedScheme ? matchedScheme.discountPct : item.discountPct || 0;
-            const netLine = effectiveRate * item.quantity * (1 - effectiveDisc / 100);
-            const currentMrpDisc = mrpNum > 0 ? mrpDiscountPct(mrpNum, effectiveRate * (1 - effectiveDisc / 100)) : 0;
+            const effectiveDisc = isMrpMode
+              ? item.discountPct || 0
+              : useMrpDisc
+              ? 0
+              : matchedScheme
+              ? matchedScheme.discountPct
+              : item.discountPct || 0;
+            const netLine = isMrpMode
+              ? effectiveRate * item.quantity
+              : effectiveRate * item.quantity * (1 - effectiveDisc / 100);
+            const currentMrpDisc = mrpNum > 0 ? mrpDiscountPct(mrpNum, effectiveRate * (1 - (isMrpMode ? 0 : effectiveDisc) / 100)) : 0;
             const rowPool: "ALL" | "COMPANY" | "PCD" =
               item.itemPool ?? (product ? (isPcdLine ? "PCD" : "COMPANY") : defaultLinePool);
             const filteredForRow =
@@ -3836,8 +3955,19 @@ function OrderLineItemsEditor({
                           {isPcdLine ? "PCD" : "OUR PRODUCT"}
                         </span>
                         {product.mrp && <span>MRP: {currency(product.mrp)}</span>}
-                        <span>PTR: {currency(unitPrice)}</span>
+                        {isMrpMode ? (
+                          <span className="text-emerald-700 font-semibold">
+                            Net Rate: {currency(effectiveRate)} ({item.discountPct || 0}% off MRP)
+                          </span>
+                        ) : (
+                          <span>PTR (20% off MRP): {currency(unitPrice)}</span>
+                        )}
                         {product.packSize && <span>Pack: {product.packSize}</span>}
+                        {!isMrpMode && (item.freeQty || 0) > 0 && (
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 font-bold text-[10px]">
+                            Total Strips: {item.quantity + (item.freeQty || 0)} (Free Val: {currency((item.freeQty || 0) * effectiveRate)})
+                          </span>
+                        )}
                         {typeof stock === "number" && (
                           <span
                             className={`px-1.5 py-0.5 rounded font-bold text-[10px] ${
@@ -3860,7 +3990,7 @@ function OrderLineItemsEditor({
                       <span className="font-bold text-slate-900 tabular-nums">Net: {currency(netLine)}</span>
                     </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 min-w-0">
+                    <div className={`grid grid-cols-2 ${isMrpMode ? "sm:grid-cols-3" : "sm:grid-cols-5"} gap-2 min-w-0`}>
                       <div className="min-w-0">
                         <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Batch No</label>
                         <input
@@ -3881,59 +4011,80 @@ function OrderLineItemsEditor({
                           className="block appearance-none w-full min-w-0 max-w-full border border-slate-200 bg-white rounded-lg px-2 py-1.5 text-base sm:text-xs"
                         />
                       </div>
+                      {!isMrpMode && (
+                        <>
+                          <div className="min-w-0">
+                            <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Free Qty</label>
+                            <input
+                              name="freeQty"
+                              type="number"
+                              min={0}
+                              value={item.freeQty || ""}
+                              onChange={(e) => onUpdate(index, { freeQty: Math.max(0, Number(e.target.value) || 0) })}
+                              placeholder="0"
+                              className="w-full min-w-0 max-w-full border border-slate-200 bg-white rounded-lg px-2 py-1.5 text-base sm:text-xs"
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <label className="block text-[10px] font-semibold text-emerald-700 mb-0.5 truncate" title="Calculate billed rate directly from MRP minus this %">
+                              MRP Dis% {useMrpDisc ? `(₹${effectiveRate})` : ""}
+                            </label>
+                            <input
+                              name="mrpDiscountPct"
+                              type="number"
+                              step="0.1"
+                              min={0}
+                              max={100}
+                              disabled={mrpNum <= 0}
+                              value={item.mrpDiscountPct ?? ""}
+                              onChange={(e) => {
+                                const raw = e.target.value;
+                                if (raw === "") {
+                                  onUpdate(index, { mrpDiscountPct: null });
+                                  return;
+                                }
+                                const pct = Math.min(100, Math.max(0, Number(raw) || 0));
+                                onUpdate(index, { mrpDiscountPct: pct });
+                              }}
+                              placeholder={mrpNum > 0 ? `${currentMrpDisc}%` : "—"}
+                              className="w-full min-w-0 max-w-full border border-emerald-200 bg-emerald-50/40 rounded-lg px-2 py-1.5 text-base sm:text-xs text-emerald-900 font-semibold placeholder:text-emerald-700/60 disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-400"
+                            />
+                          </div>
+                        </>
+                      )}
                       <div className="min-w-0">
-                        <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Free Qty</label>
-                        <input
-                          name="freeQty"
-                          type="number"
-                          min={0}
-                          value={item.freeQty || ""}
-                          onChange={(e) => onUpdate(index, { freeQty: Math.max(0, Number(e.target.value) || 0) })}
-                          placeholder="0"
-                          className="w-full min-w-0 max-w-full border border-slate-200 bg-white rounded-lg px-2 py-1.5 text-base sm:text-xs"
-                        />
-                      </div>
-                      <div className="min-w-0">
-                        <label className="block text-[10px] font-semibold text-emerald-700 mb-0.5 truncate" title="Calculate billed rate directly from MRP minus this %">
-                          MRP Dis% {useMrpDisc ? `(₹${effectiveRate})` : ""}
-                        </label>
-                        <input
-                          name="mrpDiscountPct"
-                          type="number"
-                          step="0.1"
-                          min={0}
-                          max={100}
-                          disabled={mrpNum <= 0}
-                          value={item.mrpDiscountPct ?? ""}
-                          onChange={(e) => {
-                            const raw = e.target.value;
-                            if (raw === "") {
-                              onUpdate(index, { mrpDiscountPct: null });
-                              return;
-                            }
-                            const pct = Math.min(100, Math.max(0, Number(raw) || 0));
-                            onUpdate(index, { mrpDiscountPct: pct });
-                          }}
-                          placeholder={mrpNum > 0 ? `${currentMrpDisc}%` : "—"}
-                          className="w-full min-w-0 max-w-full border border-emerald-200 bg-emerald-50/40 rounded-lg px-2 py-1.5 text-base sm:text-xs text-emerald-900 font-semibold placeholder:text-emerald-700/60 disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-400"
-                        />
-                      </div>
-                      <div className="min-w-0">
-                        <label className="block text-[10px] font-semibold text-slate-400 mb-0.5 truncate">
-                          Disc % {matchedScheme && !useMrpDisc ? "(Scheme)" : ""}
+                        <label
+                          className={`block text-[10px] font-semibold mb-0.5 truncate ${
+                            isMrpMode ? "text-emerald-700" : "text-slate-400"
+                          }`}
+                        >
+                          {isMrpMode
+                            ? `Discount % on MRP (₹${effectiveRate})`
+                            : `Disc % ${matchedScheme && !useMrpDisc ? "(Scheme)" : ""}`}
                         </label>
                         <input
                           name="discountPct"
                           type="number"
+                          step="0.1"
                           min={0}
                           max={100}
-                          disabled={useMrpDisc || Boolean(matchedScheme)}
-                          value={useMrpDisc ? 0 : matchedScheme ? matchedScheme.discountPct : item.discountPct || ""}
+                          disabled={!isMrpMode && (useMrpDisc || Boolean(matchedScheme))}
+                          value={
+                            !isMrpMode && useMrpDisc
+                              ? 0
+                              : !isMrpMode && matchedScheme
+                              ? matchedScheme.discountPct
+                              : item.discountPct || ""
+                          }
                           onChange={(e) =>
                             onUpdate(index, { discountPct: Math.min(100, Math.max(0, Number(e.target.value) || 0)) })
                           }
                           placeholder="0"
-                          className="w-full min-w-0 max-w-full border border-slate-200 bg-white rounded-lg px-2 py-1.5 text-base sm:text-xs disabled:bg-indigo-50 disabled:text-indigo-700 disabled:font-bold"
+                          className={`w-full min-w-0 max-w-full border rounded-lg px-2 py-1.5 text-base sm:text-xs ${
+                            isMrpMode
+                              ? "border-emerald-300 bg-emerald-50/50 text-emerald-900 font-bold"
+                              : "border-slate-200 bg-white disabled:bg-indigo-50 disabled:text-indigo-700 disabled:font-bold"
+                          }`}
                         />
                       </div>
                     </div>
@@ -3958,24 +4109,38 @@ function OrderLineItemsEditor({
         {summary.companyGross > 0 && summary.pcdGross > 0 ? (
           <>
             <div className="flex justify-between text-emerald-700">
-              <span>Our Product Subtotal (PTR)</span>
+              <span>Our Product Subtotal ({isMrpMode ? "MRP" : "PTR"})</span>
               <span className="font-semibold tabular-nums">{currency(summary.companyGross)}</span>
             </div>
             <div className="flex justify-between text-indigo-700">
-              <span>PCD Exclusive Subtotal (PTR)</span>
+              <span>PCD Exclusive Subtotal ({isMrpMode ? "MRP" : "PTR"})</span>
               <span className="font-semibold tabular-nums">{currency(summary.pcdGross)}</span>
             </div>
           </>
         ) : (
           <div className="flex justify-between text-slate-600">
-            <span>PTR Subtotal</span>
+            <span>{isMrpMode ? "Gross @ MRP" : "PTR Subtotal (20% off MRP)"}</span>
             <span className="font-semibold tabular-nums">{currency(summary.gross)}</span>
           </div>
         )}
         {summary.discount > 0 && (
           <div className="flex justify-between text-emerald-700">
-            <span>Scheme / Line Discount</span>
+            <span>{isMrpMode ? "Discount on MRP" : "Scheme / Line Discount"}</span>
             <span className="font-semibold tabular-nums">-{currency(summary.discount)}</span>
+          </div>
+        )}
+        {isMrpMode && summary.discount > 0 && (
+          <div className="flex justify-between text-slate-600">
+            <span>Taxable Value</span>
+            <span className="font-semibold tabular-nums">{currency(summary.netTaxable)}</span>
+          </div>
+        )}
+        {!isMrpMode && summary.totalFreeQty > 0 && (
+          <div className="flex justify-between text-indigo-700">
+            <span>
+              Free Strips ({summary.totalFreeQty} | Total Delivered: {summary.totalStrips})
+            </span>
+            <span className="font-semibold tabular-nums">{currency(summary.freeValue)} (info)</span>
           </div>
         )}
         <div className="flex justify-between text-slate-600">
@@ -4029,6 +4194,7 @@ function NewOrderModal({
   const [chemistId, setChemistId] = useState(initialChemistId);
   const [distributorId, setDistributorId] = useState("");
   const [doctorId, setDoctorId] = useState("");
+  const [pricingMode, setPricingMode] = useState<InvoicePricingMode>("PTR_SCHEME");
   const [items, setItems] = useState<LineItem[]>([
     { productId: "", itemPool: defaultPool, quantity: 1, batchNo: "", expDate: "", freeQty: 0, discountPct: 0 },
   ]);
@@ -4223,7 +4389,7 @@ function NewOrderModal({
     ]);
   const removeItem = (index: number) => setItems((prev) => prev.filter((_, i) => i !== index));
 
-  const totalsPreview = estimateOrderTotals(items, products, activeSchemes);
+  const totalsPreview = estimateOrderTotals(items, products, activeSchemes, pricingMode);
   const wouldExceedCredit =
     chemistCredit &&
     chemistCredit.availableHeadroom !== null &&
@@ -4242,6 +4408,7 @@ function NewOrderModal({
         chemistId,
         distributorId,
         doctorId: doctorId || undefined,
+        pricingMode,
         lrNo: lrNo.trim() || undefined,
         dueDate: dueDate || undefined,
         transport: transport.trim() || undefined,
@@ -4252,10 +4419,12 @@ function NewOrderModal({
           quantity: it.quantity,
           batchNo: it.batchNo || undefined,
           expDate: it.expDate || undefined,
-          freeQty: it.freeQty || undefined,
+          freeQty: pricingMode === "MRP_DISCOUNT" ? 0 : it.freeQty || undefined,
           discountPct: it.discountPct || undefined,
           mrpDiscountPct:
-            it.mrpDiscountPct !== undefined && it.mrpDiscountPct !== null
+            pricingMode === "MRP_DISCOUNT"
+              ? undefined
+              : it.mrpDiscountPct !== undefined && it.mrpDiscountPct !== null
               ? it.mrpDiscountPct
               : undefined,
         })),
@@ -4676,6 +4845,9 @@ function NewOrderModal({
           compactWhenMany
         />
 
+        {/* Invoice Type Selector */}
+        <InvoiceTypeToggle value={pricingMode} onChange={setPricingMode} />
+
         {/* Shared Line Item Editor */}
         <OrderLineItemsEditor
           items={items}
@@ -4683,6 +4855,7 @@ function NewOrderModal({
           activeSchemes={activeSchemes}
           isStrictAdmin={isStrictAdmin}
           defaultLinePool={defaultPool}
+          pricingMode={pricingMode}
           onUpdate={updateItem}
           onAdd={addItem}
           onRemove={removeItem}
@@ -4795,6 +4968,7 @@ function EditOrderModal({
   const [chemistName, setChemistName] = useState("");
   const [distributorName, setDistributorName] = useState("");
   const [doctorId, setDoctorId] = useState<string>("");
+  const [pricingMode, setPricingMode] = useState<InvoicePricingMode>("PTR_SCHEME");
   const [initialDoctor, setInitialDoctor] = useState<PrescribedDoctorOption | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -4821,6 +4995,7 @@ function EditOrderModal({
         setChemistName(order.chemist?.name ?? "—");
         setDistributorName(order.distributor?.name ?? "—");
         setOrderStatus(order.status ?? "PENDING");
+        setPricingMode(order.invoice?.pricingMode === "MRP_DISCOUNT" ? "MRP_DISCOUNT" : "PTR_SCHEME");
         setDoctorId(order.doctor?.id ?? order.doctorId ?? "");
         setInitialDoctor(
           order.doctor
@@ -4870,15 +5045,18 @@ function EditOrderModal({
       await apiClient.put(`/api/orders/${orderId}`, {
         status: orderStatus,
         doctorId: doctorId || null,
+        pricingMode,
         items: validItems.map((it) => ({
           productId: it.productId,
           quantity: it.quantity,
           batchNo: it.batchNo || undefined,
           expDate: it.expDate || undefined,
-          freeQty: it.freeQty || undefined,
+          freeQty: pricingMode === "MRP_DISCOUNT" ? 0 : it.freeQty || undefined,
           discountPct: it.discountPct || undefined,
           mrpDiscountPct:
-            it.mrpDiscountPct !== undefined && it.mrpDiscountPct !== null
+            pricingMode === "MRP_DISCOUNT"
+              ? undefined
+              : it.mrpDiscountPct !== undefined && it.mrpDiscountPct !== null
               ? it.mrpDiscountPct
               : undefined,
         })),
@@ -4942,11 +5120,14 @@ function EditOrderModal({
               onChange={setDoctorId}
             />
 
+            <InvoiceTypeToggle value={pricingMode} onChange={setPricingMode} />
+
             <OrderLineItemsEditor
               items={items}
               products={products}
               activeSchemes={activeSchemes}
               isStrictAdmin={isStrictAdmin}
+              pricingMode={pricingMode}
               onUpdate={updateItem}
               onAdd={addItem}
               onRemove={removeItem}
